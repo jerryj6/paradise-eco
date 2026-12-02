@@ -1,21 +1,21 @@
 <div align="center">
   <img src="web/assets/logo.svg" width="84" height="84" alt="Paradise Eco logo">
   <h1>Paradise Eco</h1>
-  <p><strong>Zero-brick power optimizer, selective multi-language compactor &amp; USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.</strong></p>
+  <p><strong>Power optimizer, selective multi-language space compactor &amp; USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.</strong></p>
 
   <p>
     <img src="https://img.shields.io/github/v/release/jerryj6/paradise-eco?style=flat-square&color=E6009E&label=Release" alt="Release">
     <img src="https://img.shields.io/github/actions/workflow/status/jerryj6/paradise-eco/ci.yml?style=flat-square&label=CI" alt="CI">
     <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-0F7A51?style=flat-square" alt="License: GPL-3.0-or-later">
-    <img src="https://img.shields.io/badge/Waves-1%20%7C%202%20%7C%203%20%7C%20MyLab-4886BC?style=flat-square" alt="Supported Hardware">
-    <img src="https://img.shields.io/badge/Brick%20Risk-0%25%20(PRAM%20Untouched)-12875A?style=flat-square" alt="0% Brick Risk">
+    <img src="https://img.shields.io/badge/Hardware-Wave%201%20%7C%202%20%7C%203%20%7C%20MyLab-4886BC?style=flat-square" alt="Supported Hardware">
   </p>
 
   <p>
     <a href="#quick-start">Quick Start</a> ·
     <a href="#verified-benchmarks">Benchmarks</a> ·
     <a href="#supported-hardware--space-savings">Space Savings</a> ·
-    <a href="#zero-brick-safety-guarantees">Zero-Brick Guarantees</a> ·
+    <a href="#pairing-with-paramix-studio--snc73410-clock--sleep">Paramix Studio &amp; Clock Scaling</a> ·
+    <a href="#safety-guarantees">Safety</a> ·
     <a href="#cli-reference">CLI</a> ·
     <a href="NOTICE.md">Clean-Room Notice</a>
   </p>
@@ -29,7 +29,7 @@
 
 ## What It Does
 
-**Paradise Eco** takes your own legally dumped 16 MiB Tamagotchi Paradise (or MyLab) `.bin` ROM — or dumps it live over a 3.3V USB-UART cable — and builds a verified, **0%-brick-risk** optimized ROM that:
+**Paradise Eco** takes your own legally dumped 16 MiB Tamagotchi Paradise (or MyLab) `.bin` ROM — or dumps it live over a 3.3V USB-UART cable — and builds a verified, battery-optimized ROM that:
 
 1. **Extends AAA battery life by ~3.5×–5× in daily care** via ARMv7-M Normal-Sleep `WFI` clock-gating, 32-strip dirty-rect partial ST7735S LCD blits (`-76.7%` SPI0 DMA), true 93.3%-OFF SAR ADC hardware power-gating, fast 1 kHz SysTick callbacks, unused debug `UART0` shutdown, dynamic auto-dim floor, and ST7735S Hardware Idle Mode (`IDMON 0x39`).
 2. **Upgrades on-device settings in Bandai's native aesthetic** with **16-step fine brightness** (`4..316` wave-calibrated PWM on Paradise, `4..100` hardware-calibrated PWM on MyLab), **11-step perceptual volume** (`0..100%` with `CT32B7` hard-stop on MUTE), and a native **`ECO`** / **`DISPLAY`** power menu inside `SETTINGS` (`DIM`, `SLEEP`, `FLOOR`, `IDLE`, `FPS` — all 5 rows shown simultaneously without scrolling on MyLab's `128×160` display!).
@@ -96,9 +96,25 @@ Verified across **all 7 real stock ROMs** (exact 70/70 symbol parity on Wave 3, 
 
 ---
 
-## Zero-Brick Safety Guarantees
+## Pairing with Paramix Studio & SNC73410 Clock / Sleep
 
-Every build runs an automated post-patch **Zero-Brick Invariant Audit** before a single byte is written to disk or UART:
+Because **Paradise Eco** reclaims **`+1.16 to +1.40 MiB`** of flash before the save partition (`2.05–2.33 MiB` free on Wave 2/3, `6.08 MiB` on Wave 1, `3.36 MiB` on MyLab), you can feed the output `.bin` straight into [**Paramix Studio**](https://github.com/mameise/Paramix-Studio) to install additional virtual pet firmware emulators (`TamaEmu` for Plus Color / iD L / P's / 4U, `T18Emu` for Meets / On, `T7Emu` for Tama-Go / Friends, `V1Emu`/`V3Emu` for P1/P2/Connection/Digimon) and homebrew/console emulators (Game Boy / GBC, Pokémon mini, Arduboy, DOOM, Wolfenstein 3D) alongside your optimized Paradise ROM.
+
+### Why Paradise Eco Uses `WFI` + `<1 µA` DPD Instead of Aggressive Clock/DSLEEP Switching
+
+Hardware work in [**Paramix Studio**](https://github.com/mameise/Paramix-Studio) (`emu/src/emu/eco.h`, `emu/src/emu/hw.c`, `t18/src/app/main.c`) has confirmed two additional SNC73410 low-power mechanisms on real devices:
+- **Dynamic AHB/APB Prescaling (`SYS_AHBCP 0x45000010`) & `IHRC 12 MHz` (`SYS_CLKCFG 0x4500000C = 0`, PLL/XTAL off → `~1.6 mA`):** Paramix Studio's emulators must stay awake in SRAM to run guest Tamagotchi clocks while the screen is off, so they dynamically divide AHB down to `12 MHz` (and drop to `12 MHz IHRC` from PRAM/SRAM while the display is off).
+- **SRAM-Retaining Deep Sleep (`PMU_CTRL 0x45000300 |= 2`, `DSLEEP_EN` → `~0.4 mA`):** Woken every `1 s` by RTC IRQ 2 or GPIO0 button IRQ 26 so emulated pets keep ticking without losing SRAM.
+
+In stock Paradise / MyLab firmware, by contrast, **Paradise Eco** intentionally leaves `SYS_CLKCFG` and `PMU_CTRL` untouched in PRAM because:
+1. Stock Paradise already enters full **`DPD` (`PMU_CTRL = 1`, `<1 µA` — 400× lower than `0.4 mA` `DSLEEP_EN`)** after `8.5s` (`6s–30s` configurable in the on-device ECO menu).
+2. Changing `SYS_CLKCFG` / disabling the PLL must run from SRAM rather than XIP flash, and dividing `SYS_AHBCP` scales every APB peripheral clock (`SPI0` LCD DMA, `CT32B2` backlight PWM, `CT32B7` buzzer pitch, `80 Hz`/`60 Hz` frame timers, and `UART1` top-prong link). Keeping the stock clock tree + Normal-Sleep `WFI` + fast `<1 µA` DPD delivers `-76%` to `-90%` CPU duty with zero peripheral timing risk.
+
+---
+
+## Safety Guarantees
+
+Every build runs an automated post-patch **Safety Invariant Audit** before a single byte is written to disk or UART:
 
 - **Boot Header (`0x000000..0x001000`) & MyLab Stage-1 Bootloader + Boot ARC2 (`0x000000..0x111000`)**: 0 bytes modified.
 - **Encrypted 64 KB PRAM (`0x001000..0x011000`) & MyLab Secondary Block (`0x198000..0x199000`)**: 0 bytes modified — no LDO undervolting, no PLL/HCLK overclocking/underclocking, no `SLEEPDEEP`, no external SPI flash `0xB9` deep power-down.
