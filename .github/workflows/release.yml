@@ -76,7 +76,7 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "Paradise Eco ${{ github.ref_name }}"
           releaseBody: "Power optimizer, selective multi-language space compactor & USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab."
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
 
   publish-extras:
@@ -86,8 +86,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Attach CLI binaries & offline HTML to release
+      - name: Attach CLI binaries and offline HTML, then publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release upload "${{ github.ref_name }}" artifacts/**/* --repo "${{ github.repository }}" --clobber
+          gh release upload "$RELEASE_TAG" artifacts/*/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
