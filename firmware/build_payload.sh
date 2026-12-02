@@ -12,6 +12,8 @@ SECTIONS {
     . = ALIGN(4);
     .text : {
         KEEP(*(.text.eco_anchor))
+        . = ALIGN(4);
+        KEEP(*(.text.sram_stub))
         *(.text*)
         *(.rodata*)
     }
@@ -98,6 +100,7 @@ def extract_elf(path: Path):
     for a, o, s, _ in secs:
         out[a - base_va : a - base_va + s] = elf[o : o + s]
     syms = {}
+    stub_sz = 0
     if symtab and strtab:
         soff, ssz = symtab
         toff, _ = strtab
@@ -108,12 +111,30 @@ def extract_elf(path: Path):
                 nm = elf[toff + st_name : end].decode("ascii", "replace")
                 if not nm.startswith("$"):
                     syms[nm] = (st_val & ~1) - base_va
-    return bytes(out), syms
+                    if nm == "eco_sram_clk_switch":
+                        stub_sz = st_sz
+    return bytes(out), syms, stub_sz
 
-b0, s0 = extract_elf(Path(sys.argv[1]))
-b1, s1 = extract_elf(Path(sys.argv[2]))
+b0, s0, stub_sz0 = extract_elf(Path(sys.argv[1]))
+b1, s1, _ = extract_elf(Path(sys.argv[2]))
 assert b0 == b1, f"PAYLOAD NOT POSITION-INDEPENDENT! len0={len(b0)} len1={len(b1)} diffs={sum(x!=y for x,y in zip(b0,b1))}"
 assert s0 == s1, "Symbol offset mismatch between link bases!"
+
+# Verify eco_sram_clk_switch fits in 104-byte SRAM buffer AND is 100% self-contained (0 PC loads / ext branches)
+assert 0 < stub_sz0 <= 104, f"eco_sram_clk_switch too large ({stub_sz0} B > 104 B)!"
+stub_off = s0["eco_sram_clk_switch"]
+stub_bytes = b0[stub_off : stub_off + stub_sz0]
+from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
+md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
+for insn in md.disasm(stub_bytes, 0):
+    if insn.mnemonic.startswith("ldr") and "pc" in insn.op_str:
+        raise AssertionError(f"Literal-pool load in eco_sram_clk_switch at +0x{insn.address:x}: {insn.mnemonic} {insn.op_str}")
+    if insn.mnemonic.startswith("b") and insn.mnemonic not in ("bx", "bic", "bics", "bfi", "bfc"):
+        # Parse branch target and confirm it stays inside [0, stub_sz0)
+        tok = insn.op_str.strip().lstrip("#")
+        if tok.startswith("0x"):
+            tgt = int(tok, 16)
+            assert 0 <= tgt < stub_sz0, f"Out-of-stub branch in eco_sram_clk_switch: {insn.mnemonic} {insn.op_str}"
 
 # Pad to 4-byte boundary
 if len(b0) % 4:
@@ -127,9 +148,10 @@ meta = {
     "position_independent_verified": True,
     "eco_cfg_offset": s0["ECO_CFG"],
     "settings_menu_table_offset": 0x10C,
+    "sram_stub": {"offset": stub_off, "size_bytes": stub_sz0},
     "exports": exports,
 }
 Path(sys.argv[4]).write_text(json.dumps(meta, indent=2) + "\n")
-print(f"OK! Built 100% position-independent eco_payload.bin ({len(b0)} B, sha256={meta['sha256'][:16]})")
+print(f"OK! Built 100% position-independent eco_payload.bin ({len(b0)} B, sram_stub={stub_sz0} B, sha256={meta['sha256'][:16]})")
 print("Exports:", json.dumps(exports, indent=2))
 PY

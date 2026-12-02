@@ -45,28 +45,28 @@
   const OFF_REG_STOCK_CFG_BYTE = 0x1FC;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 676;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 756;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1306;
-  const OFF_V2_W1_DMA_START_DIRTY = 1324;
-  const OFF_V2_IDLE_DIM_HOOK = 1444;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 1590;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 1800;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 1888;
-  const OFF_V2_BL_SET = 1952;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 2014;
-  const OFF_V2_AUDIO_SET = 2032;
-  const OFF_V2_BOOT_APPLY_SOUND = 2088;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2208;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 2346;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 2388;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 2620;
-  const OFF_V2_SOUND_INIT_HOOK = 3208;
-  const OFF_V2_SOUND_UPDATE_HOOK = 3272;
-  const OFF_V2_SOUND_DRAW_HOOK = 3548;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 3814;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 3976;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 4300;
+  const OFF_V2_DMA_START_GUARD = 788;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 868;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1426;
+  const OFF_V2_W1_DMA_START_DIRTY = 1444;
+  const OFF_V2_IDLE_DIM_HOOK = 1564;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 1906;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 2482;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 2570;
+  const OFF_V2_BL_SET = 2650;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 2726;
+  const OFF_V2_AUDIO_SET = 2744;
+  const OFF_V2_BOOT_APPLY_SOUND = 2800;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2920;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3058;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3100;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3332;
+  const OFF_V2_SOUND_INIT_HOOK = 3920;
+  const OFF_V2_SOUND_UPDATE_HOOK = 3984;
+  const OFF_V2_SOUND_DRAW_HOOK = 4260;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 4526;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 4688;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 5012;
 
   const FEAT_POWER_CORE = 1;
   const FEAT_STOCK_VISUALS = 2;
@@ -1811,13 +1811,13 @@
           hooksApplied.push('ST7735S full-window DMA guard');
           if (syms.main_adc_call !== null) {
             opt.set(t32Bl(syms.main_adc_call, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), va2f(syms.main_adc_call));
-            hooksApplied.push('True SAR ADC HW power-gating (93.3% OFF)');
+            hooksApplied.push('True SAR ADC HW + AHBCLKEN bit 12 gating (93.3% OFF)');
           }
         } else {
           writePatchPadNops(opt, xipBase, syms.fn_dma_busy, syms.fn_dma_busy + 8, t32BW(syms.fn_dma_busy, payloadVa + OFF_V2_W1_DMA_BUSY_WFI));
           writePatchPadNops(opt, xipBase, syms.fn_dma_start, syms.fn_dma_start + 0x1A, t32BW(syms.fn_dma_start, payloadVa + OFF_V2_W1_DMA_START_DIRTY));
           opt.set(t32BW(syms.fn_adc_update, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), va2f(syms.fn_adc_update));
-          hooksApplied.push('Wave 1 XIP-entry DMA WFI + 32-strip partial blit + 93% SAR ADC HW gate');
+          hooksApplied.push('Wave 1 XIP-entry DMA WFI + 32-strip + ADC/AHBCLKEN + 12 MHz IHRC idle');
         }
 
         const teOff = va2f(syms.te_wait_loop1_nop);
@@ -1847,7 +1847,7 @@
 
         if (syms.idle_epilogue_va !== null) {
           opt.set(t32BW(syms.idle_epilogue_va, idleDimTrampVa), va2f(syms.idle_epilogue_va));
-          hooksApplied.push('Dynamic auto-dim floor + ST7735S IDMON 0x39');
+          hooksApplied.push('Dynamic auto-dim + ST7735S IDMON 0x39 + SRAM 12 MHz IHRC idle');
         }
         if (syms.idle_timeouts_va !== null) {
           writePatchPadNops(opt, xipBase, syms.idle_timeouts_va, syms.idle_timeouts_va + 10, t32Bl(syms.idle_timeouts_va, payloadVa + OFF_V2_APPLY_IDLE_TIMEOUTS));

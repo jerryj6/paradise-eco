@@ -23,28 +23,28 @@ const OFF_FB_HEIGHT: usize = 0x1FA;
 const OFF_REG_STOCK_CFG_BYTE: usize = 0x1FC;
 const OFF_SETTINGS_MENU_TABLE_MYLAB: u32 = 0x200;
 
-const OFF_V2_DMA_START_GUARD: u32 = 676;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 756;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1306;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1324;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1444;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1590;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 1800;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 1888;
-const OFF_V2_BL_SET: u32 = 1952;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2014;
-const OFF_V2_AUDIO_SET: u32 = 2032;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 2088;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2208;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 2346;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 2388;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 2620;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 3208;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3272;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 3548;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 3814;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 3976;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 4300;
+const OFF_V2_DMA_START_GUARD: u32 = 788;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 868;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1426;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1444;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 1564;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1906;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2482;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2570;
+const OFF_V2_BL_SET: u32 = 2650;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2726;
+const OFF_V2_AUDIO_SET: u32 = 2744;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 2800;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2920;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3058;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3100;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3332;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 3920;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3984;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4260;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 4526;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 4688;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 5012;
 
 const FEAT_POWER_CORE: u32 = 1 << 0;
 const FEAT_STOCK_VISUALS: u32 = 1 << 1;
@@ -662,7 +662,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     let off = va2f(adc_c);
                     opt[off..off + 4]
                         .copy_from_slice(&t32_bl(adc_c, payload_va + OFF_V2_ADC_POWER_GATE_HOOK));
-                    hooks_applied.push("True SAR ADC HW power-gating (93.3% OFF)".into());
+                    hooks_applied.push("True SAR ADC HW + AHBCLKEN bit 12 gating (93.3% OFF)".into());
                 }
             } else {
                 // Wave 1 PRAM-main mode: hook XIP entry points called by PRAM every frame!
@@ -683,7 +683,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 let adc_off = va2f(syms.fn_adc_update);
                 opt[adc_off..adc_off + 4]
                     .copy_from_slice(&t32_b_w(syms.fn_adc_update, payload_va + OFF_V2_ADC_POWER_GATE_HOOK));
-                hooks_applied.push("Wave 1 XIP-entry DMA WFI + 32-strip partial blit + 93% SAR ADC HW gate".into());
+                hooks_applied.push("Wave 1 XIP-entry DMA WFI + 32-strip + ADC/AHBCLKEN + 12 MHz IHRC idle".into());
             }
 
             // TE Loop-1 WFI (nop -> wfi; Loop-2 stays polling for tear-free rising edge)
@@ -750,7 +750,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             if let Some(epi_va) = syms.idle_epilogue_va {
                 let off = va2f(epi_va);
                 opt[off..off + 4].copy_from_slice(&t32_b_w(epi_va, idle_dim_tramp_va));
-                hooks_applied.push("Dynamic auto-dim floor + ST7735S IDMON 0x39".into());
+                hooks_applied.push("Dynamic auto-dim + ST7735S IDMON 0x39 + SRAM 12 MHz IHRC idle".into());
             }
             if let Some(to_va) = syms.idle_timeouts_va {
                 write_patch_pad_nops(
