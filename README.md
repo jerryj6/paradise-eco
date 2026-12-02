@@ -23,10 +23,6 @@
 
 ---
 
-<div align="center">
-  <img src="docs/screenshots/app-main.png" width="960" alt="Paradise Eco — Bandai Gingham Pill Studio GUI">
-</div>
-
 ## What It Does
 
 **Paradise Eco** takes your own legally dumped 16 MiB Tamagotchi Paradise (or MyLab) `.bin` ROM — or dumps it live over a 3.3V USB-UART cable — and builds a verified, battery-optimized ROM that:
@@ -54,7 +50,7 @@ Choose whichever workflow fits you best — **all three produce 100% byte-for-by
 ### 3-Step Workflow
 
 1. **Drop** your 16 MiB `.bin` ROM (or click **Dump Live via UART** while holding `A + B` on the Paradise download screen).
-2. **Pick** your profile (`Safe-Max v3`, `Stock Visuals`, or `Space Only`) and click the languages you want to keep (`All 9`, `JP + EN`, `EN Only`, `EN + ZH`, `EN + KO`, or any custom mix).
+2. **Pick** your profile (`Safe-Max v3`, `Stock Visuals`, or `Space Only`) and click the languages you want to keep (`EN` by default, or click `Select All` to toggle all 9 on/off).
 3. **Click** **Build & Save Patched .bin** (compatible with Paramix Studio / ParaLab) or **Flash Directly to Paradise (Keep Saves)**.
 
 <details>

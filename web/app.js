@@ -1,12 +1,9 @@
 /**
- * Paradise Eco — Concept A Studio Controller
+ * Paradise Eco — Studio Controller
  *
  * Bridges the Bandai Gingham Pill UI to either:
  *   1. Native Tauri v2 Rust backend (`paradise-core`, native serialport UART)
  *   2. Pure browser engine (`ParadiseEcoEngine` + Web Serial `ParadiseEcoFlash`)
- *
- * Renders clean-room 128x128 pixel-art on-device screen previews (ECO Menu,
- * 16-Step Brightness, 11-Step Sound) directly onto <canvas> with zero copyrighted assets.
  */
 (function () {
   'use strict';
@@ -26,11 +23,7 @@
     fineUiEco: true,
     compactArc2: true,
     pruneFonts: true,
-    keepLangs: new Set(['JP', 'EN']),
-    previewMode: 'eco',
-    demoBlIdx: 9,
-    demoVolIdx: 5,
-    demoEcoRow: 0,
+    keepLangs: new Set(['EN']),
     uartBusy: false,
     uartCancel: false,
   };
@@ -50,6 +43,7 @@
     valArc2Est: document.getElementById('val-arc2-est'),
     valFontEst: document.getElementById('val-font-est'),
     langGrid: document.getElementById('lang-grid'),
+    btnLangToggleAll: document.getElementById('btn-lang-toggle-all'),
     langSummary: document.getElementById('lang-summary'),
     langSavingsEst: document.getElementById('lang-savings-est'),
     freeHighlight: document.getElementById('free-highlight'),
@@ -66,9 +60,6 @@
     btnFlash: document.getElementById('btn-flash-uart'),
     btnDump: document.getElementById('btn-dump-uart'),
     openWiringBtn: document.getElementById('open-wiring-btn'),
-    lcdPrimary: document.getElementById('lcd-primary'),
-    lcdSecondary: document.getElementById('lcd-secondary'),
-    previewHint: document.getElementById('preview-hint'),
     uartDialog: document.getElementById('uart-dialog'),
     nativePortRow: document.getElementById('native-port-row'),
     portSelect: document.getElementById('serial-port-select'),
@@ -83,168 +74,6 @@
     dialogRunDump: document.getElementById('dialog-run-dump'),
     dialogRunFlash: document.getElementById('dialog-run-flash'),
   };
-
-  /* ---- Clean-Room 5x7 Pixel Font & Authentic Bandai-Style 128x128 LCD Preview ---- */
-  const FONT5X7 = {
-    ' ': [0, 0, 0, 0, 0, 0, 0],
-    '0': [14, 17, 19, 21, 25, 17, 14], '1': [4, 12, 4, 4, 4, 4, 14], '2': [14, 17, 1, 2, 4, 8, 31],
-    '3': [31, 2, 4, 2, 1, 17, 14], '4': [2, 6, 10, 18, 31, 2, 2], '5': [31, 16, 30, 1, 1, 17, 14],
-    '6': [6, 8, 16, 30, 17, 17, 14], '7': [31, 1, 2, 4, 8, 8, 8], '8': [14, 17, 17, 14, 17, 17, 14],
-    '9': [14, 17, 17, 15, 1, 2, 12], '%': [25, 25, 2, 4, 8, 19, 19], '/': [1, 2, 2, 4, 8, 8, 16],
-    '.': [0, 0, 0, 0, 0, 12, 12], '-': [0, 0, 0, 14, 0, 0, 0], '+': [0, 4, 4, 31, 4, 4, 0], ':': [0, 12, 12, 0, 12, 12, 0],
-    'A': [14, 17, 17, 31, 17, 17, 17], 'B': [30, 17, 17, 30, 17, 17, 30], 'C': [14, 17, 16, 16, 16, 17, 14],
-    'D': [28, 18, 17, 17, 17, 18, 28], 'E': [31, 16, 16, 30, 16, 16, 31], 'F': [31, 16, 16, 30, 16, 16, 16],
-    'G': [14, 17, 16, 23, 17, 17, 15], 'H': [17, 17, 17, 31, 17, 17, 17], 'I': [14, 4, 4, 4, 4, 4, 14],
-    'K': [17, 18, 20, 24, 20, 18, 17], 'L': [16, 16, 16, 16, 16, 16, 31], 'M': [17, 27, 21, 21, 17, 17, 17],
-    'N': [17, 25, 21, 19, 17, 17, 17], 'O': [14, 17, 17, 17, 17, 17, 14], 'P': [30, 17, 17, 30, 16, 16, 16],
-    'R': [30, 17, 17, 30, 20, 18, 17], 'S': [15, 16, 16, 14, 1, 1, 30], 'T': [31, 4, 4, 4, 4, 4, 4],
-    'U': [17, 17, 17, 17, 17, 17, 14], 'V': [17, 17, 17, 17, 17, 10, 4], 'W': [17, 17, 17, 21, 21, 27, 17],
-    'X': [17, 17, 10, 4, 10, 17, 17], 'Y': [17, 17, 10, 4, 4, 4, 4], 'Z': [31, 1, 2, 4, 8, 16, 31],
-  };
-
-  const FINE_BL_DUTIES = [4, 7, 10, 15, 20, 25, 30, 37, 45, 55, 68, 85, 110, 150, 220, 316];
-  const FINE_VOL_GAINS = [0, 5, 10, 16, 24, 34, 46, 60, 74, 88, 100];
-
-  function drawGinghamBg(ctx) {
-    for (let y = 0; y < 128; y += 8) {
-      for (let x = 0; x < 128; x += 8) {
-        const rx = (x >> 3) & 1;
-        const ry = (y >> 3) & 1;
-        ctx.fillStyle = (rx && ry) ? '#F9C4DE' : (rx || ry) ? '#FFE0EF' : '#FFF6FA';
-        ctx.fillRect(x, y, 8, 8);
-      }
-    }
-  }
-
-  function drawBandaiPill(ctx, x, y, w, h, selected) {
-    ctx.fillStyle = '#0B1254';
-    ctx.fillRect(x + 2, y + 3, w - 2, h - 1);
-    ctx.fillStyle = selected ? '#4886BC' : '#7FAAD0';
-    ctx.fillRect(x + 1, y, w - 2, h);
-    ctx.fillRect(x, y + 1, w, h - 2);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
-  }
-
-  function drawPixelText(ctx, text, x, y, color) {
-    ctx.fillStyle = color;
-    const up = text.toUpperCase();
-    for (let i = 0; i < up.length; i++) {
-      const g = FONT5X7[up[i]] || FONT5X7[' '];
-      for (let r = 0; r < 7; r++) {
-        for (let c = 0; c < 5; c++) {
-          if (g[r] & (1 << (4 - c))) ctx.fillRect(x + i * 6 + c, y + r, 1, 1);
-        }
-      }
-    }
-  }
-
-  function drawPinkCursor(ctx, x, y) {
-    ctx.fillStyle = '#E6009E';
-    for (let i = 0; i < 4; i++) ctx.fillRect(x + i, y + i, 1, 7 - 2 * i);
-  }
-
-  function renderEcoScreen(ctx) {
-    drawGinghamBg(ctx);
-    drawBandaiPill(ctx, 8, 5, 112, 16, true);
-    drawPixelText(ctx, 'ECO POWER', 37, 10, '#0B1254');
-
-    const rows = [
-      ['DIM', '4.5S'],
-      ['SLEEP', '8.5S'],
-      ['FLOOR', '2%'],
-      ['IDLE', 'IDM'],
-      ['FPS', '26.7'],
-    ];
-    for (let i = 0; i < rows.length; i++) {
-      const y = 26 + i * 19;
-      const sel = i === state.demoEcoRow;
-      drawBandaiPill(ctx, 7, y, 114, 16, sel);
-      if (sel) drawPinkCursor(ctx, 12, y + 4);
-      drawPixelText(ctx, rows[i][0], 21, y + 5, '#0B1254');
-      drawPixelText(ctx, rows[i][1], 88, y + 5, sel ? '#C8147F' : '#12875A');
-    }
-  }
-
-  function renderBrightnessScreen(ctx) {
-    drawGinghamBg(ctx);
-    drawBandaiPill(ctx, 8, 8, 112, 18, true);
-    drawPixelText(ctx, 'BRIGHTNESS', 34, 14, '#0B1254');
-
-    drawBandaiPill(ctx, 8, 34, 112, 56, true);
-    const duty = FINE_BL_DUTIES[state.demoBlIdx];
-    drawPixelText(ctx, `LVL ${String(state.demoBlIdx + 1).padStart(2, '0')}/16`, 16, 44, '#0B1254');
-    drawPixelText(ctx, `PWM ${duty}`, 74, 44, '#C8147F');
-
-    // 16-segment golden bevel bar
-    ctx.fillStyle = '#0B1254';
-    ctx.fillRect(14, 58, 100, 18);
-    ctx.fillStyle = '#D8E2EE';
-    ctx.fillRect(16, 60, 96, 14);
-    for (let i = 0; i < 16; i++) {
-      const sx = 17 + i * 6;
-      if (i <= state.demoBlIdx) {
-        ctx.fillStyle = '#FFE033';
-        ctx.fillRect(sx, 61, 5, 6);
-        ctx.fillStyle = '#F5B800';
-        ctx.fillRect(sx, 67, 5, 6);
-      } else {
-        ctx.fillStyle = '#B8C6D8';
-        ctx.fillRect(sx, 61, 5, 12);
-      }
-    }
-
-    drawBandaiPill(ctx, 14, 98, 100, 18, false);
-    drawPixelText(ctx, 'A:-  B:OK  C:+', 22, 104, '#38417A');
-  }
-
-  function renderSoundScreen(ctx) {
-    drawGinghamBg(ctx);
-    drawBandaiPill(ctx, 8, 8, 112, 18, true);
-    drawPixelText(ctx, 'SOUND VOL', 37, 14, '#0B1254');
-
-    drawBandaiPill(ctx, 8, 34, 112, 56, true);
-    const gain = FINE_VOL_GAINS[state.demoVolIdx];
-    const lbl = gain === 0 ? 'MUTE' : `${gain}%`;
-    drawPixelText(ctx, `STEP ${String(state.demoVolIdx).padStart(2, '0')}/10`, 16, 44, '#0B1254');
-    drawPixelText(ctx, lbl, 86, 44, gain === 0 ? '#B4193E' : '#007799');
-
-    // 10-segment aqua cyan bevel bar
-    ctx.fillStyle = '#0B1254';
-    ctx.fillRect(14, 58, 100, 18);
-    ctx.fillStyle = '#D8E2EE';
-    ctx.fillRect(16, 60, 96, 14);
-    for (let i = 0; i < 10; i++) {
-      const sx = 17 + i * 9.5;
-      if (i < state.demoVolIdx) {
-        ctx.fillStyle = '#29D9FF';
-        ctx.fillRect(Math.round(sx), 61, 8, 6);
-        ctx.fillStyle = '#00A8D6';
-        ctx.fillRect(Math.round(sx), 67, 8, 6);
-      } else {
-        ctx.fillStyle = '#B8C6D8';
-        ctx.fillRect(Math.round(sx), 61, 8, 12);
-      }
-    }
-
-    drawBandaiPill(ctx, 14, 98, 100, 18, false);
-    drawPixelText(ctx, gain === 0 ? 'CT32B7 HALTED' : 'PIEZO SMOOTH', 24, 104, '#0F7A51');
-  }
-
-  function renderPreviews() {
-    const c1 = el.lcdPrimary.getContext('2d');
-    const c2 = el.lcdSecondary.getContext('2d');
-    if (state.previewMode === 'eco') {
-      renderEcoScreen(c1);
-      renderBrightnessScreen(c2);
-    } else if (state.previewMode === 'brightness') {
-      renderBrightnessScreen(c1);
-      renderSoundScreen(c2);
-    } else {
-      renderSoundScreen(c1);
-      renderEcoScreen(c2);
-    }
-  }
 
   /* ---- Live Flash Space & Power Estimators ---- */
   function fmtMiB(bytes) {
@@ -354,7 +183,6 @@
     el.btnBuild.disabled = !state.romBytes;
     el.btnFlash.disabled = !state.romBytes;
     el.dialogRunFlash.disabled = !state.romBytes;
-    renderPreviews();
   }
 
   function setStatus(msg, kind = '') {
@@ -415,7 +243,7 @@
   async function runPatchBuild() {
     if (!state.romBytes) throw new Error('Load or dump a 16 MiB ROM first.');
     const opts = buildPatchOptions();
-    setStatus('Applying Safe-Max-Save v3 + ARC2 compaction + Zero-Brick audit...');
+    setStatus('Applying Safe-Max-Save v3 + ARC2 compaction + safety audit...');
     el.btnBuild.disabled = true;
     el.btnFlash.disabled = true;
 
@@ -436,7 +264,7 @@
       state.lastReport = report;
       setStatus(
         `✓ Built <strong>${report.edition} (${report.wave_label})</strong> in ${ms}ms — reclaimed <strong>+${fmtKiB(report.total_space_saved_bytes)}</strong>, ` +
-        `<strong>${fmtMiB(report.free_flash_before_saves)}</strong> free! Zero-Brick Audit PASSED.`,
+        `<strong>${fmtMiB(report.free_flash_before_saves)}</strong> free! Safety Audit PASSED.`,
         'success'
       );
       refreshUI();
@@ -695,40 +523,12 @@
       });
     });
 
-    document.querySelectorAll('[data-lang-preset]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const spec = btn.dataset.langPreset;
-        state.keepLangs = new Set(spec === 'ALL' ? ALL_LANGS : spec.split(','));
-        document.querySelectorAll('[data-lang-preset]').forEach((b) => b.classList.toggle('active', b === btn));
-        syncLangChips();
-        state.lastReport = null;
-        refreshUI();
-      });
-    });
-
-    // Live interactive preview tabs + canvas click cycling
-    document.querySelectorAll('.lcd-tab').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        state.previewMode = tab.dataset.preview;
-        document.querySelectorAll('.lcd-tab').forEach((t) => {
-          const sel = t === tab;
-          t.classList.toggle('sel', sel);
-          t.setAttribute('aria-selected', String(sel));
-        });
-        renderPreviews();
-      });
-    });
-    const cyclePreview = () => {
-      if (state.previewMode === 'eco') state.demoEcoRow = (state.demoEcoRow + 1) % 5;
-      else if (state.previewMode === 'brightness') state.demoBlIdx = (state.demoBlIdx + 1) % 16;
-      else state.demoVolIdx = (state.demoVolIdx + 1) % 11;
-      renderPreviews();
-    };
-    el.lcdPrimary.addEventListener('click', cyclePreview);
-    el.lcdSecondary.addEventListener('click', () => {
-      state.demoBlIdx = (state.demoBlIdx + 2) % 16;
-      state.demoVolIdx = (state.demoVolIdx + 2) % 11;
-      renderPreviews();
+    el.btnLangToggleAll.addEventListener('click', () => {
+      const allSelected = state.keepLangs.size === ALL_LANGS.length;
+      state.keepLangs = new Set(allSelected ? ['EN'] : ALL_LANGS);
+      syncLangChips();
+      state.lastReport = null;
+      refreshUI();
     });
 
     // Main CTA buttons
@@ -769,8 +569,12 @@
       chip.classList.toggle('keep', keep);
       chip.setAttribute('aria-pressed', String(keep));
     });
+    const allSelected = state.keepLangs.size === ALL_LANGS.length;
+    el.btnLangToggleAll.classList.toggle('active', allSelected);
+    el.btnLangToggleAll.setAttribute('aria-pressed', String(allSelected));
   }
 
   bindEvents();
+  syncLangChips();
   refreshUI();
 })();

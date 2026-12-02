@@ -3,7 +3,7 @@ name = "paradise-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Clean-room zero-brick power optimizer, lossless ARC2 compactor, multi-language pruner, and UART flasher for Tamagotchi Paradise"
+description = "Clean-room power optimizer, lossless ARC2 compactor, multi-language pruner, and UART flasher for Tamagotchi Paradise"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -5,7 +5,7 @@
  * COBS-framed PAU1 flasher protocol spoken by `firmware/flashapp.bin` (GPL-3.0-or-later,
  * originally from Paramix Studio — see NOTICE.md).
  *
- * Zero-brick safety defaults:
+ * Built-in hardware & save safety defaults:
  *   - Delta-only sector writes (never touches unchanged Boot/PRAM/DPD sectors)
  *   - Keep Saves enabled by default (upper flash >= 0xD29000 untouched)
  *   - Post-write 64 KB CRC-32 verification across every written region

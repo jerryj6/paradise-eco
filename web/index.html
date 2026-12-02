@@ -20,7 +20,6 @@
         </div>
       </div>
       <div class="header-pills">
-        <span class="pill-badge safe" id="safety-badge">✓ Bootloader &amp; Saves Protected</span>
         <button type="button" class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide">
           ⚡ <span id="runtime-badge-text">UART 460800 Ready</span>
         </button>
@@ -111,21 +110,21 @@
           </div>
         </section>
 
+      </div>
+
+      <!-- Right Column: Language Selector + Flash Budget + Actions -->
+      <div class="col">
         <!-- Step 3: Selective 1-9 Language Picker -->
         <section class="bandai-card" aria-labelledby="step3-title">
           <div class="card-title">
             <h2 id="step3-title"><span class="arrow-tri" aria-hidden="true"></span> 3. Keep Languages (Any 1–9)</h2>
-            <div class="preset-row" role="group" aria-label="Language presets">
-              <button type="button" class="mini-chip" data-lang-preset="ALL">All 9</button>
-              <button type="button" class="mini-chip active" data-lang-preset="JP,EN">JP + EN</button>
-              <button type="button" class="mini-chip" data-lang-preset="EN">EN Only</button>
-              <button type="button" class="mini-chip" data-lang-preset="EN,ZH">EN + ZH</button>
-              <button type="button" class="mini-chip" data-lang-preset="EN,KO">EN + KO</button>
+            <div class="preset-row" role="group" aria-label="Language toggle">
+              <button type="button" class="mini-chip" id="btn-lang-toggle-all" aria-pressed="false">Select All</button>
             </div>
           </div>
 
           <div class="lang-grid" id="lang-grid" role="group" aria-label="Languages to keep in firmware">
-            <button type="button" class="lang-chip keep" data-lang="JP" aria-pressed="true">JP</button>
+            <button type="button" class="lang-chip" data-lang="JP" aria-pressed="false">JP</button>
             <button type="button" class="lang-chip keep" data-lang="EN" aria-pressed="true">EN</button>
             <button type="button" class="lang-chip" data-lang="FR" aria-pressed="false">FR</button>
             <button type="button" class="lang-chip" data-lang="DE" aria-pressed="false">DE</button>
@@ -137,26 +136,8 @@
           </div>
 
           <div class="lang-note">
-            <span id="lang-summary">Keeping <strong>JP + EN</strong> (dropped slots safely aliased to EN)</span>
-            <span id="lang-savings-est">Reclaims <strong>~+760 KB</strong> (strings + glyphs)</span>
-          </div>
-        </section>
-      </div>
-
-      <!-- Right Column: Live Paradise Screen Preview + Flash Budget + Actions -->
-      <div class="col">
-        <section class="preview-bezel" aria-label="Interactive on-device UI preview">
-          <div class="lcd-frame">
-            <canvas id="lcd-primary" class="lcd-screen" width="128" height="128" aria-label="Primary Tamagotchi Paradise screen preview"></canvas>
-            <canvas id="lcd-secondary" class="lcd-screen" width="128" height="128" aria-label="Secondary Tamagotchi Paradise screen preview"></canvas>
-          </div>
-          <div class="lcd-controls">
-            <div class="lcd-tabs" role="tablist" aria-label="Device preview screens">
-              <button type="button" class="lcd-tab sel" role="tab" aria-selected="true" data-preview="eco">ECO Menu</button>
-              <button type="button" class="lcd-tab" role="tab" aria-selected="false" data-preview="brightness">Brightness 16</button>
-              <button type="button" class="lcd-tab" role="tab" aria-selected="false" data-preview="sound">Sound 11</button>
-            </div>
-            <span class="preview-hint" id="preview-hint">Click screen to cycle demo step</span>
+            <span id="lang-summary">Keeping <strong>EN</strong> (dropped slots safely aliased to EN)</span>
+            <span id="lang-savings-est">Reclaims <strong>~+1.09 MB</strong> (strings + glyphs)</span>
           </div>
         </section>
 
@@ -190,7 +171,7 @@
           </div>
 
           <div class="status-banner" id="status-banner" role="status" aria-live="polite">
-            Ready — drop any Wave 1 / 2 / 3 stock .bin ROM or click <strong>Dump Live via UART</strong>.
+            Ready — drop any Wave 1 / 2 / 3 or MyLab stock .bin ROM or click <strong>Dump Live via UART</strong>.
           </div>
 
           <div class="action-stack">

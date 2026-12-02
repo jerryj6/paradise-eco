@@ -12,7 +12,7 @@ use paradise_core::{
 #[command(
     name = "paradise-eco",
     version,
-    about = "Clean-room zero-brick power optimizer, multi-language compactor & UART flasher for Tamagotchi Paradise"
+    about = "Clean-room power optimizer, multi-language compactor & UART flasher for Tamagotchi Paradise"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -23,7 +23,7 @@ struct Cli {
 enum CliProfile {
     /// Full Safe-Max-Save v3 + 16-step Brightness + 11-step Sound + native 5-row ECO menu
     SafeMaxV3,
-    /// Identical stock visuals/frame-rate with zero-brick WFI, DMA, ADC, UART0 & ARC2 savings
+    /// Identical stock visuals/frame-rate with WFI, DMA, ADC, UART0 & ARC2 savings
     StockVisuals,
     /// ARC2 lossless DP-RLE8 compaction & language pruning only (zero XIP code changes)
     SpaceCompactor,
@@ -209,7 +209,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 for h in &report.hooks_applied {
                     println!("  - {h}");
                 }
-                println!("Zero-Brick Audit:   PASSED (Boot/PRAM/DPD/Saves/BL-LUT untouched, ARC2 checksum OK)");
+                println!("Safety Audit:       PASSED (Boot/PRAM/DPD/Saves/BL-LUT untouched, ARC2 checksum OK)");
             }
         }
         Command::Ports { json } => {

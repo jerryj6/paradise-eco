@@ -6,7 +6,7 @@
  *   - Safe-Max-Save v3 PIC payload configurator & hook injector
  *   - Wave-3-safe lossless ARC2 DP-RLE8 compactor + sprite dedup
  *   - Selective 1–9 language & zero-index-shift font pruner
- *   - Strict Zero-Brick invariant auditor
+ *   - Strict hardware/save safety invariant auditor
  *
  * Verified byte-for-byte identical (matching SHA-256) against the native Rust CLI.
  */
@@ -1945,7 +1945,7 @@
       hooksApplied.push(`MyLab 24-section lossless ARC2 compaction + ${locStats.kept_languages.length} language(s) kept (21 DLC packs preserved verbatim; Stage-1 Bootloader, SD Loader & Saves untouched)`);
     }
 
-    // Zero-Brick Safety Audit
+    // Safety Audit
     const verifiedArc = parseArc2(opt, arcOff);
     const safetyAudit = mylab ? {
       boot_header_untouched: bytesEq(origRom, 0, opt, 0, MYLAB_XIP_FILE_START),
@@ -1965,7 +1965,7 @@
       arc2_fits_before_saves: arcOff + verifiedArc.totalSize <= SAVE_AREA_START,
     };
     if (!Object.values(safetyAudit).every(Boolean)) {
-      throw new Error(`Zero-brick invariant failed: ${JSON.stringify(safetyAudit)}`);
+      throw new Error(`Safety invariant failed: ${JSON.stringify(safetyAudit)}`);
     }
 
     const wave = mylab ? 'MyLab' : (syms ? syms.wave : 'Unknown');

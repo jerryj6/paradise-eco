@@ -31,7 +31,7 @@ pub enum EcoError {
     SignatureNotFound { symbol: &'static str, reason: String },
     #[error("Patch site verification mismatch at 0x{va:08x} ({desc})")]
     PatchMismatch { va: u32, desc: String },
-    #[error("Zero-brick invariant violated: {0}")]
+    #[error("Safety invariant violated: {0}")]
     BrickSafetyViolation(String),
     #[error("At least one language must be kept")]
     NoLanguagesSelected,
