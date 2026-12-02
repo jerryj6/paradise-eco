@@ -47,6 +47,7 @@
     optPruneFonts: document.getElementById('opt-prune-fonts'),
     valArc2Est: document.getElementById('val-arc2-est'),
     valLz4Est: document.getElementById('val-lz4-est'),
+    valLz4Extra: document.getElementById('val-lz4-extra'),
     valFontEst: document.getElementById('val-font-est'),
     langGrid: document.getElementById('lang-grid'),
     btnLangToggleAll: document.getElementById('btn-lang-toggle-all'),
@@ -62,9 +63,12 @@
     legSaved: document.getElementById('leg-saved'),
     legFree: document.getElementById('leg-free'),
     xipUsedInfo: document.getElementById('xip-used-info'),
+    xipFreeInfo: document.getElementById('xip-free-info'),
     xipDeltaInfo: document.getElementById('xip-delta-info'),
-    statBattery: document.getElementById('stat-battery'),
-    statDma: document.getElementById('stat-dma'),
+    statClock: document.getElementById('stat-clock'),
+    statClockDetail: document.getElementById('stat-clock-detail'),
+    statLcd: document.getElementById('stat-lcd'),
+    statLcdDetail: document.getElementById('stat-lcd-detail'),
     statusBanner: document.getElementById('status-banner'),
     btnBuild: document.getElementById('btn-build-save'),
     btnFlash: document.getElementById('btn-flash-uart'),
@@ -85,7 +89,7 @@
     dialogRunFlash: document.getElementById('dialog-run-flash'),
   };
 
-  /* ---- Live Flash Space & Power Estimators ---- */
+  /* ---- Live Flash Space & Hardware Settings ---- */
   function fmtMiB(bytes) {
     return `${(bytes / 1048576).toFixed(2)} MiB`;
   }
@@ -154,6 +158,26 @@
     el.segFree.title = `Original Stock Free Before Saves: ${fmtMiB(origFree)} (${origFree.toLocaleString()} B · ${freePct.toFixed(1)}%)`;
   }
 
+  function refreshHardwareStats(opts) {
+    const slowIdle = opts.power_core && opts.profile !== 'stock_visuals';
+    el.statClock.textContent = slowIdle ? '12 / 96 MHz' : '96 MHz';
+    el.statClockDetail.textContent = slowIdle ? 'MAX idle / active' : 'Stock clock policy';
+
+    const isMyLab = state.inspection?.wave === 'MyLab';
+    const rows = isMyLab ? 160 : 128;
+    const frameKiB = rows * 128 * 2 / 1024;
+    if (!state.inspection) {
+      el.statLcd.textContent = opts.power_core ? '0–40 KiB' : '32–40 KiB';
+      el.statLcdDetail.textContent = 'Varies by device';
+    } else if (opts.power_core) {
+      el.statLcd.textContent = `0–${frameKiB} KiB`;
+      el.statLcdDetail.textContent = `${frameKiB / 32} KiB per ${rows / 32} rows`;
+    } else {
+      el.statLcd.textContent = `${frameKiB} KiB`;
+      el.statLcdDetail.textContent = `${rows}-row full frame`;
+    }
+  }
+
   function refreshUI() {
     const keptArr = ALL_LANGS.filter((c) => state.keepLangs.has(c));
     const fallback = keptArr.includes('EN') ? 'EN' : keptArr[0];
@@ -165,8 +189,7 @@
       el.langSummary.innerHTML = `Keeping <strong>${keptArr.join(' + ')}</strong> (dropped slots safely aliased to ${fallback})`;
     }
 
-    el.statBattery.textContent = state.powerCore ? 'Unmeasured' : 'Stock';
-    el.statDma.textContent = state.powerCore ? 'Dirty strips' : 'Stock';
+    refreshHardwareStats(opts);
     el.optFineUi.disabled = !state.powerCore;
     el.optWave3Lz4.disabled = !state.compactArc2;
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
@@ -194,20 +217,18 @@
         el.valLz4Est.textContent = 'Wave 3 only';
       } else if (!state.compactArc2) {
         el.valLz4Est.textContent = 'Off';
-      } else if (state.wave3Lz4All) {
-        el.valLz4Est.textContent = `${prefix}+${fmtSizeCompact(sp.sec1_lz4_bytes_saved)}`;
       } else {
-        el.valLz4Est.textContent = `${prefix}+${fmtSizeCompact(sp.sec1_lz4_bytes_saved)} (+${fmtSizeCompact(sp.char_lz4_extra_saved)} char avail)`;
+        el.valLz4Est.textContent = `${prefix}+${fmtSizeCompact(sp.sec1_lz4_bytes_saved)}`;
       }
+      el.valLz4Extra.textContent = lz4Supported && state.compactArc2 && !state.wave3Lz4All && sp.char_lz4_extra_saved > 0
+        ? `${prefix}+${fmtSizeCompact(sp.char_lz4_extra_saved)} more`
+        : '';
       el.valFontEst.textContent = state.pruneFonts ? `+${fmtSizeCompact(sp.sec1_font_bytes_saved)}` : 'Off';
       el.langSavingsEst.innerHTML = `Reclaims <strong>+${fmtSizeCompact(sp.sec2_lang_bytes_saved + sp.sec1_font_bytes_saved)}</strong> (strings + glyphs)`;
 
       const reclaimedPos = Math.max(0, sp.arc2_reclaimed_bytes);
-      const pctUsed = ((sp.new_arc2_bytes / Math.max(1, sp.flash_budget_bytes)) * 100).toFixed(1);
-      el.budgetTitle.textContent = sp.mylab
-        ? `MyLab Flash Space Before Saves (${fmtMiB(sp.flash_budget_bytes)})`
-        : `16 MiB Flash Space Before Saves (${fmtMiB(sp.flash_budget_bytes)})`;
-      el.freeHighlight.textContent = `${prefix}${fmtMiB(sp.free_flash_before_saves)} Free (+${fmtSizeCompact(reclaimedPos)})`;
+      el.budgetTitle.textContent = `${sp.mylab ? 'MyLab flash' : 'Flash'} space before saves (${fmtMiB(sp.flash_budget_bytes)})`;
+      el.freeHighlight.textContent = `${prefix}${fmtMiB(sp.free_flash_before_saves)} free`;
       if (sp.exact) {
         el.spaceModeBadge.textContent = 'Exact';
         el.spaceModeBadge.className = 'meter-badge';
@@ -217,42 +238,43 @@
       }
 
       setMeterSegments(sp.new_arc2_bytes, reclaimedPos, sp.orig_free_bytes, sp.flash_budget_bytes);
-      el.legUsed.textContent = `■ ARC2 ${prefix}${fmtMiB(sp.new_arc2_bytes)} (${pctUsed}%)`;
-      el.legSaved.textContent = `■ Reclaimed ${prefix}+${fmtSizeCompact(reclaimedPos)}`;
-      el.legFree.textContent = `■ Stock Free ${fmtMiB(sp.orig_free_bytes)}`;
+      el.legUsed.textContent = `${prefix}${fmtMiB(sp.new_arc2_bytes)}`;
+      el.legSaved.textContent = `${prefix}+${fmtSizeCompact(reclaimedPos)}`;
+      el.legFree.textContent = fmtMiB(sp.orig_free_bytes);
 
       const xipFreeAfter = Math.max(0, sp.xip_slack_total_bytes - sp.xip_slack_added_bytes);
       el.xipUsedInfo.textContent = sp.xip_slack_added_bytes > 0
-        ? `XIP Code Slack: +${fmtSizeCompact(sp.xip_slack_added_bytes)} used · ${fmtSizeCompact(xipFreeAfter)} free`
-        : `XIP Code: Untouched (${fmtSizeCompact(sp.xip_slack_total_bytes)} slack free)`;
+        ? `+${fmtSizeCompact(sp.xip_slack_added_bytes)}`
+        : '0 B';
+      el.xipFreeInfo.textContent = fmtSizeCompact(xipFreeAfter);
       const netPrefix = sp.total_space_saved_bytes >= 0 ? '+' : '';
-      el.xipDeltaInfo.textContent = `Net Saved: ${prefix}${netPrefix}${fmtSizeCompact(sp.total_space_saved_bytes)}`;
+      el.xipDeltaInfo.textContent = `${prefix}${netPrefix}${fmtSizeCompact(sp.total_space_saved_bytes)}`;
     } else {
       const est = estimatePreviewSavings();
       el.optWave3Lz4.disabled = !state.compactArc2;
       el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
       el.valArc2Est.textContent = state.compactArc2 ? `~+${fmtSizeCompact(est.arc2Base)}` : 'Off';
-      el.valLz4Est.textContent = !state.compactArc2
-        ? 'Off'
-        : state.wave3Lz4All
-          ? `~+${fmtSizeCompact(est.lz4Est)}`
-          : `~+${fmtSizeCompact(est.lz4Est)} (+${fmtSizeCompact(est.lz4Extra)} char avail)`;
+      el.valLz4Est.textContent = state.compactArc2 ? `~+${fmtSizeCompact(est.lz4Est)}` : 'Off';
+      el.valLz4Extra.textContent = state.compactArc2 && !state.wave3Lz4All
+        ? `~+${fmtSizeCompact(est.lz4Extra)} more`
+        : '';
       el.valFontEst.textContent = state.pruneFonts ? `~+${fmtSizeCompact(est.fontSaved)}` : 'Off';
       el.langSavingsEst.innerHTML = `Reclaims <strong>~+${fmtSizeCompact(est.langTextSaved + est.fontSaved)}</strong> (strings + glyphs)`;
 
-      const pctUsed = ((est.newArc / est.totalBudget) * 100).toFixed(1);
-      el.budgetTitle.textContent = `16 MiB Flash Space Before Saves (${fmtMiB(est.totalBudget)})`;
-      el.freeHighlight.textContent = `~${fmtMiB(est.freeAfter)} Free (~+${fmtSizeCompact(est.reclaimed)})`;
+      el.budgetTitle.textContent = `Flash space before saves (${fmtMiB(est.totalBudget)})`;
+      el.freeHighlight.textContent = `~${fmtMiB(est.freeAfter)} free`;
       el.spaceModeBadge.textContent = 'Preview';
       el.spaceModeBadge.className = 'meter-badge preview';
       setMeterSegments(est.newArc, est.reclaimed, est.origFree, est.totalBudget);
-      el.legUsed.textContent = `■ Est. ARC2 ~${fmtMiB(est.newArc)} (${pctUsed}%)`;
-      el.legSaved.textContent = `■ Est. Reclaimed ~+${fmtSizeCompact(est.reclaimed)}`;
-      el.legFree.textContent = `■ Stock Free ~${fmtMiB(est.origFree)}`;
+      el.legUsed.textContent = `~${fmtMiB(est.newArc)}`;
+      el.legSaved.textContent = `~+${fmtSizeCompact(est.reclaimed)}`;
+      el.legFree.textContent = `~${fmtMiB(est.origFree)}`;
       el.xipUsedInfo.textContent = est.xipAdded > 0
-        ? `XIP Code Slack (Wave 3 ref): ~+${fmtSizeCompact(est.xipAdded)} used`
-        : 'XIP Code: Untouched (0 B added)';
-      el.xipDeltaInfo.textContent = 'Load ROM for exact bytes';
+        ? `~+${fmtSizeCompact(est.xipAdded)}`
+        : '0 B';
+      el.xipFreeInfo.textContent = '—';
+      const netPrefix = est.netSaved >= 0 ? '+' : '';
+      el.xipDeltaInfo.textContent = `~${netPrefix}${fmtSizeCompact(est.netSaved)}`;
     }
 
     state.buildError = buildError;
@@ -289,6 +311,7 @@
     const token = ++state.analyzerToken;
     state.romBytes = null;
     state.inspection = null;
+    refreshHardwareStats(buildPatchOptions());
     el.btnBuild.disabled = el.btnFlash.disabled = el.dialogRunFlash.disabled = true;
     try {
       if (state.spaceAnalyzer) {

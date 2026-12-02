@@ -6,7 +6,7 @@
   <title>Paradise Eco — Tamagotchi Paradise Power Optimizer, Language Compactor &amp; UART Flasher</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=1.4.0-2">
 </head>
 <body>
   <div class="app-shell">
@@ -65,58 +65,49 @@
 
           <div class="pill-list">
             <label class="opt-pill" for="opt-power-core">
-              <div class="opt-left">
-                <input id="opt-power-core" type="checkbox" switch>
-                <div>
-                  <div class="opt-title">Safe-Max-Save v3 Power Engine</div>
-                  <div class="opt-desc">WFI clock-gate, 32-strip partial LCD blits, 93% ADC analog+AHBCLKEN gate, 12 MHz IHRC dimmed-idle, fast SysTick, UART0 off</div>
-                </div>
-              </div>
-              <span class="opt-val">-76% CPU</span>
+              <input id="opt-power-core" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Safe-Max-Save v3 Power Engine</span>
+                <span class="opt-desc">Clock gating, partial LCD updates, and a lower CPU clock in dimmed MAX idle with Safe-Max.</span>
+              </span>
             </label>
 
             <label class="opt-pill" for="opt-fine-ui">
-              <div class="opt-left">
-                <input id="opt-fine-ui" type="checkbox" switch disabled>
-                <div>
-                  <div class="opt-title">Fine Controls &amp; Native ECO Menu</div>
-                  <div class="opt-desc">16-step Brightness, 11-step Sound, 5-row ECO menu (DIM / SLEEP / FLOOR / IDLE / FPS)</div>
-                </div>
-              </div>
-              <span class="opt-val">ST7735 IDMON</span>
+              <input id="opt-fine-ui" type="checkbox" switch disabled>
+              <span>
+                <span class="opt-title">Fine Controls &amp; Native ECO Menu</span>
+                <span class="opt-desc">16-step Brightness, 11-step Sound, 5-row ECO menu (DIM / SLEEP / FLOOR / IDLE / FPS)</span>
+              </span>
             </label>
 
             <label class="opt-pill" for="opt-compact-arc2">
-              <div class="opt-left">
-                <input id="opt-compact-arc2" type="checkbox" switch checked>
-                <div>
-                  <div class="opt-title">Lossless ARC2 Sprite Compaction</div>
-                  <div class="opt-desc">DP-RLE8 packing + duplicate sprite/LZ4-frame dedup + dead zero-table strip</div>
-                </div>
-              </div>
-              <span class="opt-val" id="val-arc2-est">+410 KB</span>
+              <input id="opt-compact-arc2" type="checkbox" switch checked>
+              <span>
+                <span class="opt-title">Lossless ARC2 Sprite Compaction</span>
+                <span class="opt-desc">DP-RLE8 packing + duplicate sprite/LZ4-frame dedup + dead zero-table strip</span>
+              </span>
+              <span class="opt-savings"><span class="opt-val" id="val-arc2-est">~+404 KB</span></span>
             </label>
 
             <label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
-              <div class="opt-left">
-                <input id="opt-wave3-lz4" type="checkbox" switch>
-                <div>
-                  <div class="opt-title">Max Character Compression</div>
-                  <div class="opt-desc">Connection Fidelity preserves encoded character assets. Max can repack bodies and mouths. Playdate and breeding compatibility are unverified.</div>
-                </div>
-              </div>
-              <span class="opt-val" id="val-lz4-est">+1.31 MB</span>
+              <input id="opt-wave3-lz4" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Max Character Compression</span>
+                <span class="opt-desc">Connection Fidelity preserves encoded character assets. Max can repack bodies and mouths. Playdate and breeding compatibility are unverified.</span>
+              </span>
+              <span class="opt-savings">
+                <span class="opt-val" id="val-lz4-est">~+361 KB</span>
+                <span class="opt-savings-extra" id="val-lz4-extra">~+979 KB more</span>
+              </span>
             </label>
 
             <label class="opt-pill" for="opt-prune-fonts">
-              <div class="opt-left">
-                <input id="opt-prune-fonts" type="checkbox" switch>
-                <div>
-                  <div class="opt-title">Prune Font Glyphs</div>
-                  <div class="opt-desc">Blanks glyphs unused by static text. Names, visitors and downloaded content can need additional glyphs.</div>
-                </div>
-              </div>
-              <span class="opt-val" id="val-font-est">+590 KB</span>
+              <input id="opt-prune-fonts" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Prune Font Glyphs</span>
+                <span class="opt-desc">Blanks glyphs unused by static text. Names, visitors and downloaded content can need additional glyphs.</span>
+              </span>
+              <span class="opt-savings"><span class="opt-val" id="val-font-est">Off</span></span>
             </label>
           </div>
         </section>
@@ -155,7 +146,7 @@
         <section class="bandai-card output-card" aria-labelledby="budget-title">
           <div class="meter-block">
             <div class="meter-head">
-              <span id="budget-title">16 MiB Flash Space (Before Saves)</span>
+              <span id="budget-title">Flash space before saves</span>
               <span class="meter-highlight">
                 <span id="free-highlight">Load a ROM to calculate</span>
                 <span class="meter-badge preview" id="space-mode-badge">Preview</span>
@@ -167,24 +158,27 @@
               <div class="seg-free" id="seg-free" style="width: 17%"></div>
             </div>
             <div class="legend">
-              <span id="leg-used">■ ARC2</span>
-              <span class="leg-saved" id="leg-saved">■ Reclaimed</span>
-              <span class="leg-free" id="leg-free">■ Free Before Saves</span>
+              <span>■ ARC2 <strong id="leg-used">—</strong></span>
+              <span class="leg-saved">■ Reclaimed <strong id="leg-saved">—</strong></span>
+              <span class="leg-free">■ Stock free <strong id="leg-free">—</strong></span>
             </div>
-            <div class="xip-meta" id="xip-meta">
-              <span id="xip-used-info">XIP Code Slack: Load ROM to inspect</span>
-              <span id="xip-delta-info"></span>
+            <div class="xip-meta">
+              <span>XIP added <strong id="xip-used-info">—</strong></span>
+              <span>XIP free <strong id="xip-free-info">—</strong></span>
+              <span>Net saved <strong id="xip-delta-info">—</strong></span>
             </div>
           </div>
 
           <div class="stat-duo">
             <div class="stat-box">
-              <div class="stat-val" id="stat-battery">Stock</div>
-              <div class="stat-lbl">Battery Runtime</div>
+              <div class="stat-val" id="stat-clock">96 MHz</div>
+              <div class="stat-lbl">CPU clock</div>
+              <div class="stat-detail" id="stat-clock-detail">Stock clock policy</div>
             </div>
             <div class="stat-box">
-              <div class="stat-val" id="stat-dma">Stock</div>
-              <div class="stat-lbl">SPI0 LCD DMA Traffic</div>
+              <div class="stat-val" id="stat-lcd">32–40 KiB</div>
+              <div class="stat-lbl">LCD pixel data per update</div>
+              <div class="stat-detail" id="stat-lcd-detail">Varies by device</div>
             </div>
           </div>
 
@@ -266,6 +260,6 @@
 
   <script src="./engine-web.js"></script>
   <script src="./flash-web.js"></script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=1.4.0-2"></script>
 </body>
 </html>
