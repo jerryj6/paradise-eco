@@ -65,10 +65,10 @@
     xipUsedInfo: document.getElementById('xip-used-info'),
     xipFreeInfo: document.getElementById('xip-free-info'),
     xipDeltaInfo: document.getElementById('xip-delta-info'),
-    statClock: document.getElementById('stat-clock'),
-    statClockDetail: document.getElementById('stat-clock-detail'),
-    statLcd: document.getElementById('stat-lcd'),
-    statLcdDetail: document.getElementById('stat-lcd-detail'),
+    statPower: document.getElementById('stat-power'),
+    statPowerDetail: document.getElementById('stat-power-detail'),
+    statDma: document.getElementById('stat-dma'),
+    statDmaDetail: document.getElementById('stat-dma-detail'),
     statusBanner: document.getElementById('status-banner'),
     btnBuild: document.getElementById('btn-build-save'),
     btnFlash: document.getElementById('btn-flash-uart'),
@@ -158,24 +158,29 @@
     el.segFree.title = `Original Stock Free Before Saves: ${fmtMiB(origFree)} (${origFree.toLocaleString()} B · ${freePct.toFixed(1)}%)`;
   }
 
-  function refreshHardwareStats(opts) {
-    const slowIdle = opts.power_core && opts.profile !== 'stock_visuals';
-    el.statClock.textContent = slowIdle ? '12 / 96 MHz' : '96 MHz';
-    el.statClockDetail.textContent = slowIdle ? 'MAX idle / active' : 'Stock clock policy';
-
-    const isMyLab = state.inspection?.wave === 'MyLab';
-    const rows = isMyLab ? 160 : 128;
-    const frameKiB = rows * 128 * 2 / 1024;
-    if (!state.inspection) {
-      el.statLcd.textContent = opts.power_core ? '0–40 KiB' : '32–40 KiB';
-      el.statLcdDetail.textContent = 'Varies by device';
-    } else if (opts.power_core) {
-      el.statLcd.textContent = `0–${frameKiB} KiB`;
-      el.statLcdDetail.textContent = `${frameKiB / 32} KiB / ${rows / 32} rows`;
-    } else {
-      el.statLcd.textContent = `${frameKiB} KiB`;
-      el.statLcdDetail.textContent = `${rows}-row full frame`;
+  function refreshImpactStats(opts) {
+    if (!opts.power_core) {
+      el.statPower.textContent = '0%';
+      el.statPowerDetail.textContent = 'Stock firmware path';
+      el.statPower.title = 'The Power Engine is disabled, so this build uses the stock power path.';
+      el.statDma.textContent = 'Stock';
+      el.statDmaDetail.textContent = 'Full-frame stock updates';
+      el.statDma.title = 'The Power Engine is disabled, so LCD traffic uses the stock full-frame path.';
+      return;
     }
+
+    if (opts.profile === 'safe_max_v3') {
+      el.statPower.textContent = '~82–87%';
+      el.statPowerDetail.textContent = 'Dim-idle MCU estimate';
+      el.statPower.title = 'Estimated MCU draw reduction in dimmed MAX idle (~1.6 mA vs ~9–12 mA). Physical battery runtime remains unmeasured.';
+    } else {
+      el.statPower.textContent = '~74–80%';
+      el.statPowerDetail.textContent = 'CPU-time estimate';
+      el.statPower.title = 'Estimated CPU active-time reduction from WFI clock gating (100% to 19.7–26.2%). Physical battery runtime remains unmeasured.';
+    }
+    el.statDma.textContent = '−76.7%';
+    el.statDmaDetail.textContent = '32-strip dirty updates';
+    el.statDma.title = 'Estimated SPI0 LCD DMA traffic reduction from dirty-strip partial updates.';
   }
 
   function refreshUI() {
@@ -189,7 +194,7 @@
       el.langSummary.innerHTML = `Keeping <strong>${keptArr.join(' + ')}</strong> (dropped slots safely aliased to ${fallback})`;
     }
 
-    refreshHardwareStats(opts);
+    refreshImpactStats(opts);
     el.optFineUi.disabled = !state.powerCore;
     el.optWave3Lz4.disabled = !state.compactArc2;
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
@@ -311,7 +316,7 @@
     const token = ++state.analyzerToken;
     state.romBytes = null;
     state.inspection = null;
-    refreshHardwareStats(buildPatchOptions());
+    refreshImpactStats(buildPatchOptions());
     el.btnBuild.disabled = el.btnFlash.disabled = el.dialogRunFlash.disabled = true;
     try {
       if (state.spaceAnalyzer) {
