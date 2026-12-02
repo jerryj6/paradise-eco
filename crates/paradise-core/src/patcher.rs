@@ -6,10 +6,10 @@ use crate::arc2::{
 };
 use crate::locale::{build_pruned_locale, parse_font_tables, ALL_LANG_CODES};
 use crate::rom::{
-    detect_edition, is_mylab_rom, sha256_hex, va_to_file, validate_sonix_rom,
+    detect_edition, is_mylab_rom, sha256_hex, va_to_file_at, validate_sonix_rom,
     verify_zero_brick_invariants, xip_used_end, EcoError, Result, RomInspection, SafetyAudit, Wave,
-    ARC2_MAIN_OFFSET, MYLAB_MAIN_ARC2_OFFSET, MYLAB_SAVE_AREA_START, SAVE_AREA_START, XIP_FILE_END,
-    XIP_FILE_START,
+    ARC2_MAIN_OFFSET, MYLAB_MAIN_ARC2_OFFSET, MYLAB_SAVE_AREA_START, MYLAB_XIP_FILE_START,
+    SAVE_AREA_START, XIP_FILE_END, XIP_FILE_START,
 };
 use crate::signatures::{resolve_symbols, ResolvedRomSymbols};
 
@@ -18,33 +18,41 @@ pub const ECO_PAYLOAD_BIN: &[u8] = include_bytes!("../../../firmware/eco_payload
 
 // Export offsets verified by firmware/build_payload.sh (eco_payload_meta.json)
 const OFF_SETTINGS_MENU_TABLE: u32 = 0x10C;
-const OFF_V2_DMA_START_GUARD: u32 = 620;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 696;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1184;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1202;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1322;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1468;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 1678;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 1766;
-const OFF_V2_BL_SET: u32 = 1830;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 1892;
-const OFF_V2_AUDIO_SET: u32 = 1910;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 1966;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2088;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 2208;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 2250;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 2452;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 2926;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 2990;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 3236;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 3530;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 3644;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 3944;
+const OFF_STR_FPS_VAL: usize = 0x1AE;
+const OFF_FB_HEIGHT: usize = 0x1FA;
+const OFF_REG_STOCK_CFG_BYTE: usize = 0x1FC;
+const OFF_SETTINGS_MENU_TABLE_MYLAB: u32 = 0x200;
+
+const OFF_V2_DMA_START_GUARD: u32 = 676;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 756;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1306;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1324;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 1444;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1590;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 1800;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 1888;
+const OFF_V2_BL_SET: u32 = 1952;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2014;
+const OFF_V2_AUDIO_SET: u32 = 2032;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 2088;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2208;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 2346;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 2388;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 2620;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 3208;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3272;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 3548;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 3814;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 3976;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 4300;
 
 const FEAT_POWER_CORE: u32 = 1 << 0;
 const FEAT_STOCK_VISUALS: u32 = 1 << 1;
 const FEAT_FINE_UI_ECO: u32 = 1 << 2;
 const FEAT_WAVE1_PRAM: u32 = 1 << 3;
+const FEAT_MYLAB: u32 = 1 << 4;
+
+const MYLAB_FINE_BL_LUT: [u16; 16] = [4, 7, 10, 14, 18, 23, 29, 35, 42, 50, 58, 67, 76, 85, 93, 100];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,34 +192,36 @@ fn t32_movt(rd: u8, imm16: u16) -> [u8; 4] {
 
 /* ---- Minimal Thumb-2 Helper Emitters ---- */
 
-/// 8-word (32 B/iter) `stmia.w` framebuffer fill helper (fills 32,768 B in 1,024 bursts).
-fn build_fill8k_helper() -> Vec<u8> {
-    // push {r4-r10, lr}; mov r2,r1; mov r3,r1; mov r4,r1; mov r5,r1; mov r6,r1; mov r7,r1; mov r8,r1; mov r9,r1;
-    // mov.w r10, #0x400; loop: stmia.w r0!, {r2-r9}; subs r10, #1; bne loop; pop {r4-r10, pc}
+/// 8-word (32 B/iter) `stmia.w` framebuffer fill helper (`r0 = pixel32, r1 = fb_ptr`).
+/// `bursts = 0x400` for 32 KB (128x128 Paradise) or `0x500` for 40 KB (128x160 MyLab).
+fn build_fill_fb_helper(bursts: u16) -> Vec<u8> {
     let mut c = Vec::new();
     c.extend_from_slice(&[0x2D, 0xE9, 0xF0, 0x47]); // push.w {r4-r10, lr}
-    c.extend_from_slice(&[0x0A, 0x46]); // mov r2, r1
-    c.extend_from_slice(&[0x0B, 0x46]); // mov r3, r1
-    c.extend_from_slice(&[0x0C, 0x46]); // mov r4, r1
-    c.extend_from_slice(&[0x0D, 0x46]); // mov r5, r1
-    c.extend_from_slice(&[0x0E, 0x46]); // mov r6, r1
-    c.extend_from_slice(&[0x0F, 0x46]); // mov r7, r1
-    c.extend_from_slice(&[0x88, 0x46]); // mov r8, r1
-    c.extend_from_slice(&[0x89, 0x46]); // mov r9, r1
-    c.extend_from_slice(&[0x4F, 0xF4, 0x80, 0x6A]); // mov.w r10, #0x400
+    c.extend_from_slice(&[0x02, 0x46]); // mov r2, r0
+    c.extend_from_slice(&[0x03, 0x46]); // mov r3, r0
+    c.extend_from_slice(&[0x04, 0x46]); // mov r4, r0
+    c.extend_from_slice(&[0x05, 0x46]); // mov r5, r0
+    c.extend_from_slice(&[0x06, 0x46]); // mov r6, r0
+    c.extend_from_slice(&[0x07, 0x46]); // mov r7, r0
+    c.extend_from_slice(&[0x80, 0x46]); // mov r8, r0
+    c.extend_from_slice(&[0x81, 0x46]); // mov r9, r0
+    c.extend_from_slice(&t32_movw(10, bursts)); // movw r10, #bursts
     // loop:
-    c.extend_from_slice(&[0xA0, 0xE8, 0xFC, 0x03]); // stmia.w r0!, {r2-r9}
+    c.extend_from_slice(&[0xA1, 0xE8, 0xFC, 0x03]); // stmia.w r1!, {r2-r9}
     c.extend_from_slice(&[0xBA, 0xF1, 0x01, 0x0A]); // subs.w r10, r10, #1
     c.extend_from_slice(&[0xFA, 0xD1]); // bne loop (-8 bytes)
     c.extend_from_slice(&[0xBD, 0xE8, 0xF0, 0x87]); // pop.w {r4-r10, pc}
     c
 }
 
-fn build_layer0_trampoline(tramp_va: u32, fill8k_va: u32, ret_va: u32) -> Vec<u8> {
-    // push {r0, lr}; bl fill8k; pop {r0, lr}; b.w ret_va
+fn build_layer0_trampoline(tramp_va: u32, fill_va: u32, ret_va: u32) -> Vec<u8> {
+    // On entry: r0 = layer_cfg (live!), ip = reg_fb_ptr (live!), r2 = pixel32, r3 = fb_ptr.
+    // push {r0, lr}; mov r0, r2; mov r1, r3; bl fill_fb; pop {r0, lr}; b.w ret_va
     let mut c = Vec::new();
     c.extend_from_slice(&[0x01, 0xB5]); // push {r0, lr}
-    c.extend_from_slice(&t32_bl(tramp_va + c.len() as u32, fill8k_va));
+    c.extend_from_slice(&[0x10, 0x46]); // mov r0, r2
+    c.extend_from_slice(&[0x19, 0x46]); // mov r1, r3
+    c.extend_from_slice(&t32_bl(tramp_va + c.len() as u32, fill_va));
     c.extend_from_slice(&[0x5D, 0xF8, 0x04, 0x0B]); // ldr r0, [sp], #4
     c.extend_from_slice(&[0x5D, 0xF8, 0x04, 0xEB]); // ldr lr, [sp], #4
     c.extend_from_slice(&t32_b_w(tramp_va + c.len() as u32, ret_va));
@@ -232,7 +242,7 @@ fn build_dma_lcd_clear_helper(
     c.extend_from_slice(&t32_bl(va + c.len() as u32, fn_dma_start));
     let wait_va = va + c.len() as u32;
     c.extend_from_slice(&t32_bl(wait_va, fn_dma_busy));
-    c.extend_from_slice(&[0x18, 0xB1]); // cbz r0, +6 (done)
+    c.extend_from_slice(&[0x08, 0xB1]); // cbz r0, +2 (skips 2B wfi + 2B b -> pop {r7, pc})
     c.extend_from_slice(&t16_wfi());
     c.extend_from_slice(&t16_b(va + c.len() as u32, wait_va));
     c.extend_from_slice(&[0x80, 0xBD]); // pop {r7, pc}
@@ -265,6 +275,9 @@ fn populate_eco_config(
     }
     if syms.pram_main_mode {
         feat |= FEAT_WAVE1_PRAM;
+    }
+    if syms.is_mylab {
+        feat |= FEAT_MYLAB;
     }
 
     wr_u32(payload, 0x008, feat);
@@ -316,30 +329,66 @@ fn populate_eco_config(
     wr_u32(payload, 0x0B0, thumb(syms.fn_menu_get_item));
     wr_u32(payload, 0x0B4, 0);
 
-    // Customize max duty entry [15] of fine_bl_lut to match exact wave hardware max (281 / 290 / 316)
-    wr_u16(payload, 0x0B8 + 15 * 2, syms.stock_bl_max_duty);
+    wr_u16(payload, OFF_FB_HEIGHT, syms.fb_height);
+    wr_u32(payload, OFF_REG_STOCK_CFG_BYTE, syms.reg_stock_cfg_byte);
 
-    // Copy stock 3-row SETTINGS menu table verbatim + append 4th ECO row (string ID 49)
-    for r in 0..3 {
+    if syms.is_mylab {
+        // MyLab Timer2 PWM clamps duty to 0..100 -> smooth 16-step curve 4..100
+        for (i, &d) in MYLAB_FINE_BL_LUT.iter().enumerate() {
+            wr_u16(payload, 0x0B8 + i * 2, d);
+        }
+        // MyLab active FPS labels (60 Hz tick: 60/3=20, 60/4=15, 60/5=12)
+        let mylab_fps: [[u8; 4]; 3] = [*b"20\0\0", *b"15\0\0", *b"12\0\0"];
+        for (i, s) in mylab_fps.iter().enumerate() {
+            payload[OFF_STR_FPS_VAL + i * 4..OFF_STR_FPS_VAL + (i + 1) * 4].copy_from_slice(s);
+        }
+        // Copy stock 4-row MyLab SETTINGS table verbatim + append 5th ECO row (str_id 9 = "DISPLAY" in all 9 langs)
+        for r in 0..4 {
+            wr_u32(
+                payload,
+                OFF_SETTINGS_MENU_TABLE_MYLAB as usize + r * 8,
+                syms.stock_mylab_settings_rows[r][0],
+            );
+            wr_u32(
+                payload,
+                OFF_SETTINGS_MENU_TABLE_MYLAB as usize + r * 8 + 4,
+                syms.stock_mylab_settings_rows[r][1],
+            );
+        }
+        wr_u32(payload, OFF_SETTINGS_MENU_TABLE_MYLAB as usize + 4 * 8, 9);
+        wr_u32(payload, OFF_SETTINGS_MENU_TABLE_MYLAB as usize + 4 * 8 + 4, 0);
+    } else {
+        // Customize max duty entry [15] of fine_bl_lut to match exact wave hardware max (281 / 290 / 316)
+        wr_u16(payload, 0x0B8 + 15 * 2, syms.stock_bl_max_duty);
+
+        // Copy stock 3-row SETTINGS menu table verbatim + append 4th ECO row (string ID 49)
+        for r in 0..3 {
+            for c in 0..6 {
+                wr_u16(
+                    payload,
+                    OFF_SETTINGS_MENU_TABLE as usize + (r * 6 + c) * 2,
+                    syms.stock_settings_rows[r][c],
+                );
+            }
+        }
+        let eco_row: [u16; 6] = [49, 0, 0, 0, 0, 0];
         for c in 0..6 {
             wr_u16(
                 payload,
-                OFF_SETTINGS_MENU_TABLE as usize + (r * 6 + c) * 2,
-                syms.stock_settings_rows[r][c],
+                OFF_SETTINGS_MENU_TABLE as usize + (3 * 6 + c) * 2,
+                eco_row[c],
             );
         }
     }
-    let eco_row: [u16; 6] = [49, 0, 0, 0, 0, 0];
-    for c in 0..6 {
-        wr_u16(
-            payload,
-            OFF_SETTINGS_MENU_TABLE as usize + (3 * 6 + c) * 2,
-            eco_row[c],
-        );
-    }
 }
 
-fn write_patch_pad_nops(opt: &mut [u8], va: u32, end_va: u32, code: &[u8]) -> Result<()> {
+fn write_patch_pad_nops(
+    opt: &mut [u8],
+    xip_file_start: usize,
+    va: u32,
+    end_va: u32,
+    code: &[u8],
+) -> Result<()> {
     let span = (end_va.saturating_sub(va)) as usize;
     if code.len() > span || (span - code.len()) % 2 != 0 {
         return Err(EcoError::PatchMismatch {
@@ -347,7 +396,7 @@ fn write_patch_pad_nops(opt: &mut [u8], va: u32, end_va: u32, code: &[u8]) -> Re
             desc: format!("code len {} does not fit span {}", code.len(), span),
         });
     }
-    let off = va_to_file(va);
+    let off = va_to_file_at(va, xip_file_start);
     opt[off..off + code.len()].copy_from_slice(code);
     let mut p = off + code.len();
     while p < off + span {
@@ -394,7 +443,7 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
     }
 
     let (xip_used, xip_slack) = if mylab {
-        let mx = &rom[0x111000..0x211000];
+        let mx = &rom[MYLAB_XIP_FILE_START..MYLAB_XIP_FILE_START + 0x87000];
         let mut end = mx.len();
         while end > 0 && mx[end - 1] == 0xFF {
             end -= 1;
@@ -404,17 +453,22 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
         let u = xip_used_end(rom);
         (u, (XIP_FILE_END - XIP_FILE_START).saturating_sub(u))
     };
-    let already_patched = !mylab
-        && rom[XIP_FILE_START..XIP_FILE_END]
+    let already_patched = if mylab {
+        rom[MYLAB_XIP_FILE_START..MYLAB_XIP_FILE_START + 0x87000]
             .windows(4)
-            .any(|w| w == b"PECO");
-
-    let (wave, stock_bl_max_duty, pram_main_mode) = if mylab {
-        (Wave::MyLab, 160, false)
+            .any(|w| w == b"PECO")
     } else {
-        match resolve_symbols(rom) {
-            Ok(s) => (s.wave, s.stock_bl_max_duty, s.pram_main_mode),
-            Err(_) => {
+        rom[XIP_FILE_START..XIP_FILE_END]
+            .windows(4)
+            .any(|w| w == b"PECO")
+    };
+
+    let (wave, stock_bl_max_duty, pram_main_mode) = match resolve_symbols(rom) {
+        Ok(s) => (s.wave, s.stock_bl_max_duty, s.pram_main_mode),
+        Err(_) => {
+            if mylab {
+                (Wave::MyLab, 160, false)
+            } else {
                 let w = if sprite_count >= 2500 {
                     Wave::Wave3
                 } else if sprite_count >= 1900 {
@@ -480,13 +534,10 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     let mut opt = orig_rom.to_vec();
     let mut hooks_applied = Vec::new();
 
-    let want_xip = !mylab
-        && opts.profile != PatchProfile::SpaceCompactor
+    let want_xip = opts.profile != PatchProfile::SpaceCompactor
         && (opts.power_core || opts.fine_ui_eco);
 
-    let syms_opt = if mylab {
-        None
-    } else if want_xip {
+    let syms_opt = if want_xip {
         Some(resolve_symbols(orig_rom)?)
     } else {
         resolve_symbols(orig_rom).ok()
@@ -496,9 +547,13 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
     if want_xip {
         let syms = syms_opt.as_ref().expect("resolved above");
+        let xip_base = syms.xip_file_start;
+        let va2f = |va: u32| va_to_file_at(va, xip_base);
+
         let mut cur_va = syms.xip_slack_va;
-        let slack_file_start = va_to_file(cur_va);
-        if orig_rom[slack_file_start..XIP_FILE_END]
+        let slack_file_start = va2f(cur_va);
+        let slack_file_end = va2f(syms.xip_slack_end_va);
+        if orig_rom[slack_file_start..slack_file_end]
             .iter()
             .any(|&b| b != 0xFF)
         {
@@ -510,13 +565,14 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         let mut slack = Vec::with_capacity(6144);
 
         // 1. Minimal ASM helpers
-        let fill8k_va = cur_va;
-        let fill8k_code = build_fill8k_helper();
-        slack.extend_from_slice(&fill8k_code);
-        cur_va += fill8k_code.len() as u32;
+        let fill_va = cur_va;
+        let fill_bursts: u16 = if syms.fb_height >= 160 { 0x500 } else { 0x400 };
+        let fill_code = build_fill_fb_helper(fill_bursts);
+        slack.extend_from_slice(&fill_code);
+        cur_va += fill_code.len() as u32;
 
         let tramp_l0_va = cur_va;
-        let tramp_l0_code = build_layer0_trampoline(tramp_l0_va, fill8k_va, syms.fb_layer0_ret);
+        let tramp_l0_code = build_layer0_trampoline(tramp_l0_va, fill_va, syms.fb_layer0_ret);
         slack.extend_from_slice(&tramp_l0_code);
         cur_va += tramp_l0_code.len() as u32;
 
@@ -539,7 +595,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         // Optional Wave-1 non-recursive ADC trampoline (copies first 4 bytes of fn_adc_update + B.W +4)
         let w1_adc_tramp_va = if syms.pram_main_mode {
             let v = cur_va;
-            let off = va_to_file(syms.fn_adc_update);
+            let off = va2f(syms.fn_adc_update);
             // Copy 4-byte prologue (`push {r7, lr}; sub sp, #N` = two 16-bit instructions) + `b.w fn_adc_update+4`
             slack.extend_from_slice(&orig_rom[off..off + 4]);
             slack.extend_from_slice(&t32_b_w(v + 4, syms.fn_adc_update + 4));
@@ -570,23 +626,31 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         let idle_tramp = build_idle_dim_trampoline(idle_dim_tramp_va, payload_va + OFF_V2_IDLE_DIM_HOOK);
         slack[idle_tramp_idx..idle_tramp_idx + 8].copy_from_slice(&idle_tramp);
 
+        if slack_file_start + slack.len() > slack_file_end {
+            return Err(EcoError::BrickSafetyViolation(format!(
+                "Payload ({} B) exceeds safe XIP slack window ({} B)",
+                slack.len(),
+                slack_file_end - slack_file_start
+            )));
+        }
         xip_slack_added_bytes = slack.len();
         opt[slack_file_start..slack_file_start + slack.len()].copy_from_slice(&slack);
 
         // ---- Apply Power Core Hooks ----
         if opts.power_core {
             if !syms.pram_main_mode {
-                // Wave 2 & Wave 3: unified 32-strip partial blit + adaptive WFI in main()
+                // Wave 2, Wave 3 & MyLab: unified 32-strip partial blit + adaptive WFI in main()
                 if let (Some(s), Some(e)) = (syms.main_sync_start, syms.main_sync_end) {
                     let mut h = Vec::with_capacity(6);
                     h.extend_from_slice(&t32_bl(s, payload_va + OFF_V2_DIRTY_SYNC_AND_BLIT));
                     h.extend_from_slice(&t16_b(s + 4, e));
-                    write_patch_pad_nops(&mut opt, s, e, &h)?;
+                    write_patch_pad_nops(&mut opt, xip_base, s, e, &h)?;
                     hooks_applied.push("32-strip dirty-rect partial LCD blit + adaptive WFI".into());
                 }
                 // Guard direct FN_DMA_START callers
                 write_patch_pad_nops(
                     &mut opt,
+                    xip_base,
                     syms.fn_dma_start,
                     syms.fn_dma_start + 0x1A,
                     &t32_b_w(syms.fn_dma_start, payload_va + OFF_V2_DMA_START_GUARD),
@@ -595,7 +659,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
                 // Main-loop SAR ADC hardware power-gating
                 if let Some(adc_c) = syms.main_adc_call {
-                    let off = va_to_file(adc_c);
+                    let off = va2f(adc_c);
                     opt[off..off + 4]
                         .copy_from_slice(&t32_bl(adc_c, payload_va + OFF_V2_ADC_POWER_GATE_HOOK));
                     hooks_applied.push("True SAR ADC HW power-gating (93.3% OFF)".into());
@@ -604,24 +668,26 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 // Wave 1 PRAM-main mode: hook XIP entry points called by PRAM every frame!
                 write_patch_pad_nops(
                     &mut opt,
+                    xip_base,
                     syms.fn_dma_busy,
                     syms.fn_dma_busy + 8,
                     &t32_b_w(syms.fn_dma_busy, payload_va + OFF_V2_W1_DMA_BUSY_WFI),
                 )?;
                 write_patch_pad_nops(
                     &mut opt,
+                    xip_base,
                     syms.fn_dma_start,
                     syms.fn_dma_start + 0x1A,
                     &t32_b_w(syms.fn_dma_start, payload_va + OFF_V2_W1_DMA_START_DIRTY),
                 )?;
-                let adc_off = va_to_file(syms.fn_adc_update);
+                let adc_off = va2f(syms.fn_adc_update);
                 opt[adc_off..adc_off + 4]
                     .copy_from_slice(&t32_b_w(syms.fn_adc_update, payload_va + OFF_V2_ADC_POWER_GATE_HOOK));
                 hooks_applied.push("Wave 1 XIP-entry DMA WFI + 32-strip partial blit + 93% SAR ADC HW gate".into());
             }
 
             // TE Loop-1 WFI (nop -> wfi; Loop-2 stays polling for tear-free rising edge)
-            let te_off = va_to_file(syms.te_wait_loop1_nop);
+            let te_off = va2f(syms.te_wait_loop1_nop);
             if opt[te_off..te_off + 2] == t16_nop() {
                 opt[te_off..te_off + 2].copy_from_slice(&t16_wfi());
                 hooks_applied.push("TE sync Loop-1 WFI".into());
@@ -629,29 +695,29 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
             // 1-DMA Boot / Wake LCD Clear
             if let (Some(entry), Some(clr_va)) = (syms.dma_clear_entry, dma_clr_va) {
-                let off = va_to_file(entry);
+                let off = va2f(entry);
                 opt[off..off + 4].copy_from_slice(&t32_b_w(entry, clr_va));
                 hooks_applied.push("1-DMA boot/wake LCD clear".into());
             }
 
             // 32-byte stmia.w FB Clear Acceleration
-            write_patch_pad_nops(&mut opt, syms.fb_clear_rgb, syms.fb_clear_rgb + 0x10, &t32_b_w(syms.fb_clear_rgb, fill8k_va))?;
-            write_patch_pad_nops(&mut opt, syms.fb_layer0, syms.fb_layer0 + 0x10, &t32_b_w(syms.fb_layer0, tramp_l0_va))?;
-            write_patch_pad_nops(&mut opt, syms.fb_layer1, syms.fb_layer1 + 0x12, &t32_b_w(syms.fb_layer1, fill8k_va))?;
+            write_patch_pad_nops(&mut opt, xip_base, syms.fb_clear_rgb, syms.fb_clear_rgb + 0x10, &t32_b_w(syms.fb_clear_rgb, fill_va))?;
+            write_patch_pad_nops(&mut opt, xip_base, syms.fb_layer0, syms.fb_layer0 + 0x10, &t32_b_w(syms.fb_layer0, tramp_l0_va))?;
+            write_patch_pad_nops(&mut opt, xip_base, syms.fb_layer1, syms.fb_layer1 + 0x12, &t32_b_w(syms.fb_layer1, fill_va))?;
             hooks_applied.push("32-byte stmia.w framebuffer clear burst".into());
 
             // Debug UART0 Shutdown (reclaims 256 B scratch RAM; UART1 top-prong 100% untouched!)
             for &(va, _) in &syms.uart0_bx_lr_sites {
-                let off = va_to_file(va);
+                let off = va2f(va);
                 opt[off..off + 2].copy_from_slice(&t16_bx_lr());
             }
             for &(va, _) in &syms.uart0_printf_sites {
-                let off = va_to_file(va);
+                let off = va2f(va);
                 opt[off..off + 2].copy_from_slice(&t16_bx_lr());
                 opt[off + 2..off + 4].copy_from_slice(&t16_nop());
             }
             {
-                let off = va_to_file(syms.boot_printf_va);
+                let off = va2f(syms.boot_printf_va);
                 opt[off..off + 2].copy_from_slice(&t16_movs_imm(0, 0));
                 opt[off + 2..off + 4].copy_from_slice(&t16_bx_lr());
             }
@@ -659,29 +725,37 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
             // Ultra-Fast 1 kHz SysTick XIP Callbacks (single-LDR P2.0/P2.1 dial + MUTE CT32B7 stop)
             {
-                let off = va_to_file(syms.dial_systick_va);
-                opt[off..off + 4].copy_from_slice(&t32_b_w(
-                    syms.dial_systick_va,
-                    payload_va + OFF_V2_DIAL_SYSTICK_HOOK,
-                ));
+                if syms.dial_systick_va != 0 {
+                    let off = va2f(syms.dial_systick_va);
+                    opt[off..off + 4].copy_from_slice(&t32_b_w(
+                        syms.dial_systick_va,
+                        payload_va + OFF_V2_DIAL_SYSTICK_HOOK,
+                    ));
+                }
                 write_patch_pad_nops(
                     &mut opt,
+                    xip_base,
                     syms.audio_systick_va,
                     syms.audio_systick_va + 6,
                     &t32_b_w(syms.audio_systick_va, payload_va + OFF_V2_AUDIO_SYSTICK_HOOK),
                 )?;
-                hooks_applied.push("Fast 1 kHz SysTick dial + MUTE CT32B7 stop".into());
+                hooks_applied.push(if syms.dial_systick_va != 0 {
+                    "Fast 1 kHz SysTick dial + MUTE CT32B7 stop".into()
+                } else {
+                    "Fast 1 kHz SysTick MUTE CT32B7 stop".into()
+                });
             }
 
-            // Dynamic Auto-Dim + ST7735S IDMON 0x39 + Faster <1 uA DPD Tail (Wave 2/3)
+            // Dynamic Auto-Dim + ST7735S IDMON 0x39 + Faster <1 uA DPD Tail (Wave 2/3 & MyLab)
             if let Some(epi_va) = syms.idle_epilogue_va {
-                let off = va_to_file(epi_va);
+                let off = va2f(epi_va);
                 opt[off..off + 4].copy_from_slice(&t32_b_w(epi_va, idle_dim_tramp_va));
                 hooks_applied.push("Dynamic auto-dim floor + ST7735S IDMON 0x39".into());
             }
             if let Some(to_va) = syms.idle_timeouts_va {
                 write_patch_pad_nops(
                     &mut opt,
+                    xip_base,
                     to_va,
                     to_va + 10,
                     &t32_bl(to_va, payload_va + OFF_V2_APPLY_IDLE_TIMEOUTS),
@@ -693,25 +767,41 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         // ---- Apply 16-Step Brightness, 11-Step Sound & Native 5-Row ECO Menu ----
         if opts.fine_ui_eco {
             // 16-step brightness driver + preserve 4-bit preset in FN_BL_ON
-            let bl_off = va_to_file(syms.fn_bl_set);
+            let bl_off = va2f(syms.fn_bl_set);
             opt[bl_off..bl_off + 4]
                 .copy_from_slice(&t32_b_w(syms.fn_bl_set, payload_va + OFF_V2_BL_SET));
-            let ubfx_off = va_to_file(syms.fn_bl_on_ubfx);
+            let ubfx_off = va2f(syms.fn_bl_on_ubfx);
             opt[ubfx_off..ubfx_off + 4].copy_from_slice(&[0xC0, 0xF3, 0x43, 0x00]); // ubfx #1, #4
             if let Some((s, e)) = syms.boot_contrast_site {
-                write_patch_pad_nops(&mut opt, s, e, &t32_bl(s, payload_va + OFF_V2_BOOT_APPLY_CONTRAST))?;
+                let mut code = Vec::with_capacity(8);
+                code.extend_from_slice(&t32_bl(s, payload_va + OFF_V2_BOOT_APPLY_CONTRAST));
+                if syms.boot_contrast_sound_combined {
+                    code.extend_from_slice(&t32_bl(s + 4, payload_va + OFF_V2_BOOT_APPLY_SOUND));
+                }
+                write_patch_pad_nops(&mut opt, xip_base, s, e, &code)?;
+            }
+            for &(s, e, comb) in &syms.extra_boot_contrast_sites {
+                let mut code = Vec::with_capacity(8);
+                code.extend_from_slice(&t32_bl(s, payload_va + OFF_V2_BOOT_APPLY_CONTRAST));
+                if comb {
+                    code.extend_from_slice(&t32_bl(s + 4, payload_va + OFF_V2_BOOT_APPLY_SOUND));
+                }
+                write_patch_pad_nops(&mut opt, xip_base, s, e, &code)?;
             }
             for &m3_va in &syms.setup_bl_mov3_sites {
-                let off = va_to_file(m3_va);
-                opt[off..off + 2].copy_from_slice(&t16_movs_imm(0, 9)); // duty 55
+                let off = va2f(m3_va);
+                opt[off..off + 2].copy_from_slice(&t16_movs_imm(0, 9)); // mid-duty
             }
 
             // 11-step volume driver
-            let aud_off = va_to_file(syms.fn_audio_set);
+            let aud_off = va2f(syms.fn_audio_set);
             opt[aud_off..aud_off + 4]
                 .copy_from_slice(&t32_b_w(syms.fn_audio_set, payload_va + OFF_V2_AUDIO_SET));
             if let Some((s, e)) = syms.boot_sound_site {
-                write_patch_pad_nops(&mut opt, s, e, &t32_bl(s, payload_va + OFF_V2_BOOT_APPLY_SOUND))?;
+                write_patch_pad_nops(&mut opt, xip_base, s, e, &t32_bl(s, payload_va + OFF_V2_BOOT_APPLY_SOUND))?;
+            }
+            for &(s, e) in &syms.extra_boot_sound_sites {
+                write_patch_pad_nops(&mut opt, xip_base, s, e, &t32_bl(s, payload_va + OFF_V2_BOOT_APPLY_SOUND))?;
             }
 
             // Brightness UI (16 steps)
@@ -721,15 +811,15 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 code.extend_from_slice(&t32_bl(s, payload_va + OFF_V2_BRIGHTNESS_INIT_HOOK));
                 code.extend_from_slice(&t16_movs_imm(0, 0));
                 code.extend_from_slice(&t16_movs_imm(1, 0));
-                write_patch_pad_nops(&mut opt, s, e, &code)?;
+                write_patch_pad_nops(&mut opt, xip_base, s, e, &code)?;
 
                 let (us, ue) = syms.bl_ui_update_patch;
-                let uoff = va_to_file(us);
+                let uoff = va2f(us);
                 opt[uoff..uoff + 4]
                     .copy_from_slice(&t32_bl(us, payload_va + OFF_V2_BRIGHTNESS_UPDATE_HOOK));
                 opt[uoff + 4..uoff + 6].copy_from_slice(&t16_b(us + 4, ue));
 
-                let doff = va_to_file(syms.bl_ui_draw);
+                let doff = va2f(syms.bl_ui_draw);
                 opt[doff..doff + 4]
                     .copy_from_slice(&t32_b_w(syms.bl_ui_draw, payload_va + OFF_V2_BRIGHTNESS_DRAW_HOOK));
             }
@@ -741,41 +831,65 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 code.extend_from_slice(&t32_bl(s, payload_va + OFF_V2_SOUND_INIT_HOOK));
                 code.extend_from_slice(&t16_movs_imm(0, 0));
                 code.extend_from_slice(&t16_movs_imm(1, 0));
-                write_patch_pad_nops(&mut opt, s, e, &code)?;
+                write_patch_pad_nops(&mut opt, xip_base, s, e, &code)?;
 
                 let (us, ue) = syms.snd_ui_update_patch;
-                let uoff = va_to_file(us);
+                let uoff = va2f(us);
                 opt[uoff..uoff + 4]
                     .copy_from_slice(&t32_bl(us, payload_va + OFF_V2_SOUND_UPDATE_HOOK));
                 opt[uoff + 4..uoff + 6].copy_from_slice(&t16_b(us + 4, ue));
 
-                let doff = va_to_file(syms.snd_ui_draw);
+                let doff = va2f(syms.snd_ui_draw);
                 opt[doff..doff + 4]
                     .copy_from_slice(&t32_b_w(syms.snd_ui_draw, payload_va + OFF_V2_SOUND_DRAW_HOOK));
             }
 
-            // Native 4th "ECO" item in SETTINGS + 5-row scrollable ECO menu
+            // Native ECO item in SETTINGS (4th on Paradise, 5th on MyLab) + 5-row ECO menu
             {
-                let menu_tbl_va = payload_va + OFF_SETTINGS_MENU_TABLE;
-                let toff = va_to_file(syms.set_menu_tbl_va);
+                let menu_tbl_va = payload_va
+                    + if syms.is_mylab {
+                        OFF_SETTINGS_MENU_TABLE_MYLAB
+                    } else {
+                        OFF_SETTINGS_MENU_TABLE
+                    };
+                let toff = va2f(syms.set_menu_tbl_va);
                 opt[toff..toff + 4].copy_from_slice(&t32_movw(1, (menu_tbl_va & 0xFFFF) as u16));
                 opt[toff + 4..toff + 8].copy_from_slice(&t32_movt(1, (menu_tbl_va >> 16) as u16));
-                let coff = va_to_file(syms.set_menu_cnt_va);
-                opt[coff..coff + 2].copy_from_slice(&t16_movs_imm(1, 4));
+                let coff = va2f(syms.set_menu_cnt_va);
+                opt[coff..coff + 2].copy_from_slice(&t16_movs_imm(1, if syms.is_mylab { 5 } else { 4 }));
+
+                if let Some(ref2_va) = syms.set_menu_tbl_ref2_va {
+                    let r2off = va2f(ref2_va);
+                    opt[r2off..r2off + 4].copy_from_slice(&t32_movw(1, (menu_tbl_va & 0xFFFF) as u16));
+                    opt[r2off + 4..r2off + 8].copy_from_slice(&t32_movt(1, (menu_tbl_va >> 16) as u16));
+                }
+                if let Some(cnt2_va) = syms.set_menu_cnt_ref2_va {
+                    let c2off = va2f(cnt2_va);
+                    opt[c2off..c2off + 2].copy_from_slice(&[0x04, 0x28]); // cmp r0, #4
+                }
 
                 let (ss, se, sbr) = syms.set_item_sel_patch;
-                let mut sc = Vec::with_capacity(6);
-                sc.extend_from_slice(&t32_bl(ss, payload_va + OFF_V2_SETTINGS_SELECT_HOOK));
-                sc.extend_from_slice(&t16_b(ss + 4, sbr));
-                write_patch_pad_nops(&mut opt, ss, se, &sc)?;
+                if syms.is_mylab {
+                    // MyLab: bl select_hook; cbz r0, +0 (fall through to stock fade+0x7FE0); b skip_exit
+                    let mut sc = Vec::with_capacity(8);
+                    sc.extend_from_slice(&t32_bl(ss, payload_va + OFF_V2_SETTINGS_SELECT_HOOK));
+                    sc.extend_from_slice(&[0x00, 0xB1]); // cbz r0, ss+8 (skips 2-byte B below)
+                    sc.extend_from_slice(&t16_b(ss + 6, sbr));
+                    write_patch_pad_nops(&mut opt, xip_base, ss, se, &sc)?;
+                } else {
+                    let mut sc = Vec::with_capacity(6);
+                    sc.extend_from_slice(&t32_bl(ss, payload_va + OFF_V2_SETTINGS_SELECT_HOOK));
+                    sc.extend_from_slice(&t16_b(ss + 4, sbr));
+                    write_patch_pad_nops(&mut opt, xip_base, ss, se, &sc)?;
+                }
 
                 let (ts, te, tbr) = syms.set_switch_tail_patch;
                 let mut tc = Vec::with_capacity(6);
                 tc.extend_from_slice(&t32_bl(ts, payload_va + OFF_V2_SETTINGS_SWITCH_TAIL));
                 tc.extend_from_slice(&t16_b(ts + 4, tbr));
-                write_patch_pad_nops(&mut opt, ts, te, &tc)?;
+                write_patch_pad_nops(&mut opt, xip_base, ts, te, &tc)?;
 
-                let doff = va_to_file(syms.set_ui_draw);
+                let doff = va2f(syms.set_ui_draw);
                 opt[doff..doff + 4].copy_from_slice(&t32_b_w(
                     syms.set_ui_draw,
                     payload_va + OFF_V2_SETTINGS_DRAW_HOOK,
@@ -848,7 +962,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
     if mylab {
         hooks_applied.push(format!(
-            "MyLab 24-section lossless ARC2 compaction + {} language(s) kept (21 DLC packs preserved verbatim, Boot/XIP/SD-Loader/Saves untouched)",
+            "MyLab 24-section lossless ARC2 compaction + {} language(s) kept (21 DLC packs preserved verbatim; Stage-1 Bootloader, SD Loader & Saves untouched)",
             loc_stats.kept_languages.len()
         ));
     }
@@ -856,12 +970,23 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     // Re-parse written ARC2 to verify byte-sum checksum!
     let verified_arc = parse_arc2(&opt, arc_off)?;
     let safety_audit = if mylab {
+        let bl_lut_untouched = match syms_opt.as_ref() {
+            Some(s) => {
+                let off = va_to_file_at(s.stock_bl_lut_va, MYLAB_XIP_FILE_START);
+                orig_rom[off..off + 16] == opt[off..off + 16]
+            }
+            None => true,
+        };
         let audit = SafetyAudit {
-            boot_header_untouched: orig_rom[0..0x211000] == opt[0..0x211000],
-            encrypted_pram_untouched: orig_rom[0x1000..0x11000] == opt[0x1000..0x11000],
-            dpd_header_untouched: orig_rom[0x110000..0x111000] == opt[0x110000..0x111000],
+            // Entire Stage-1 Bootloader + Stage-1 Boot ARC2 (0x000000..0x111000) 100% untouched!
+            boot_header_untouched: orig_rom[0..MYLAB_XIP_FILE_START] == opt[0..MYLAB_XIP_FILE_START],
+            // Secondary 4 KB XIP block (0x198000..0x199000) 100% untouched!
+            encrypted_pram_untouched: orig_rom[0x198000..0x199000] == opt[0x198000..0x199000],
+            // Entire 60 KB SD Loader / .tamastate module (0x1AE000..0x1BD000) 100% untouched!
+            dpd_header_untouched: orig_rom[0x1AE000..0x1BD000] == opt[0x1AE000..0x1BD000],
+            // Entire Save Area (0xCA0000..16 MiB) 100% untouched!
             save_area_untouched: orig_rom[MYLAB_SAVE_AREA_START..] == opt[MYLAB_SAVE_AREA_START..],
-            stock_bl_lut_untouched: true,
+            stock_bl_lut_untouched: bl_lut_untouched,
             arc2_checksum_valid: verified_arc.checksum_ok(),
             arc2_fits_before_saves: arc_off + verified_arc.total_size() <= MYLAB_SAVE_AREA_START,
         };

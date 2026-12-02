@@ -14,6 +14,8 @@ pub const DPD_END: usize = 0x111000;
 pub const ARC2_MAIN_OFFSET: usize = 0x111000;
 pub const SAVE_AREA_START: usize = 0xD29000;
 pub const MYLAB_BOOT_ARC2_OFFSET: usize = 0x051000;
+pub const MYLAB_XIP_FILE_START: usize = 0x111000;
+pub const MYLAB_XIP_FILE_END: usize = 0x211000;
 pub const MYLAB_MAIN_ARC2_OFFSET: usize = 0x211000;
 pub const MYLAB_SAVE_AREA_START: usize = 0xCA0000;
 
@@ -137,6 +139,10 @@ pub fn validate_sonix_rom(rom: &[u8]) -> Result<()> {
 
 pub fn va_to_file(va: u32) -> usize {
     (va.saturating_sub(XIP_VA_BASE)) as usize + XIP_FILE_START
+}
+
+pub fn va_to_file_at(va: u32, xip_file_start: usize) -> usize {
+    (va.saturating_sub(XIP_VA_BASE)) as usize + xip_file_start
 }
 
 pub fn file_to_va(off: usize) -> u32 {

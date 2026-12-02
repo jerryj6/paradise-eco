@@ -1,11 +1,18 @@
 use crate::arc2::{rd_u16, rd_u32};
-use crate::rom::{EcoError, Result, Wave, XIP_FILE_END, XIP_FILE_START, XIP_VA_BASE};
+use crate::rom::{
+    is_mylab_rom, EcoError, Result, Wave, MYLAB_XIP_FILE_END, MYLAB_XIP_FILE_START, XIP_FILE_END,
+    XIP_FILE_START, XIP_VA_BASE,
+};
 
 /// Dynamically resolved ROM layout, hook targets, helper functions, and SRAM globals
-/// discovered purely via ARMv7-M Thumb-2 structural signatures (works across Wave 1, 2, 3+).
+/// discovered purely via ARMv7-M Thumb-2 structural signatures (works across Wave 1, 2, 3, and MyLab).
 #[derive(Debug, Clone)]
 pub struct ResolvedRomSymbols {
     pub wave: Wave,
+    pub is_mylab: bool,
+    pub xip_file_start: usize,
+    pub xip_slack_end_va: u32,
+    pub fb_height: u16,
     pub pram_main_mode: bool,
     pub xip_slack_va: u32,
     pub stock_bl_lut_va: u32,
@@ -13,9 +20,11 @@ pub struct ResolvedRomSymbols {
     pub rom_font_bitmaps: u32,
     pub bg_obj_id: u32,
     pub stock_settings_rows: [[u16; 6]; 3],
+    pub stock_mylab_settings_rows: [[u32; 2]; 4],
 
     // SRAM globals
     pub reg_save_cfg: u32,
+    pub reg_stock_cfg_byte: u32,
     pub reg_audio_gain: u32,
     pub reg_idle_base: u32,
     pub reg_bl_state: u32,
@@ -82,9 +91,12 @@ pub struct ResolvedRomSymbols {
     pub fn_bl_set: u32,
     pub fn_bl_on_ubfx: u32,
     pub boot_contrast_site: Option<(u32, u32)>,
+    pub boot_contrast_sound_combined: bool,
+    pub extra_boot_contrast_sites: Vec<(u32, u32, bool)>,
     pub setup_bl_mov3_sites: Vec<u32>,
     pub fn_audio_set: u32,
     pub boot_sound_site: Option<(u32, u32)>,
+    pub extra_boot_sound_sites: Vec<(u32, u32)>,
     pub bl_ui_init_patch: (u32, u32),
     pub bl_ui_update_patch: (u32, u32),
     pub bl_ui_draw: u32,
@@ -93,6 +105,8 @@ pub struct ResolvedRomSymbols {
     pub snd_ui_draw: u32,
     pub set_menu_tbl_va: u32,
     pub set_menu_cnt_va: u32,
+    pub set_menu_tbl_ref2_va: Option<u32>,
+    pub set_menu_cnt_ref2_va: Option<u32>,
     pub set_item_sel_patch: (u32, u32, u32), // (start, end, branch_target)
     pub set_switch_tail_patch: (u32, u32, u32),
     pub set_ui_draw: u32,
@@ -264,6 +278,9 @@ fn err_sig(symbol: &'static str, msg: impl Into<String>) -> EcoError {
 
 /// Resolve every required XIP hook site, helper function, and SRAM global dynamically.
 pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
+    if is_mylab_rom(rom) {
+        return resolve_mylab_symbols(rom);
+    }
     let xip = &rom[XIP_FILE_START..XIP_FILE_END];
 
     // 1. Slack base (64-byte aligned past end of stock XIP)
@@ -882,6 +899,10 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
 
     Ok(ResolvedRomSymbols {
         wave,
+        is_mylab: false,
+        xip_file_start: XIP_FILE_START,
+        xip_slack_end_va: XIP_VA_BASE + (XIP_FILE_END - XIP_FILE_START) as u32,
+        fb_height: 128,
         pram_main_mode,
         xip_slack_va,
         stock_bl_lut_va,
@@ -889,7 +910,9 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         rom_font_bitmaps,
         bg_obj_id,
         stock_settings_rows,
+        stock_mylab_settings_rows: [[0u32; 2]; 4],
         reg_save_cfg,
+        reg_stock_cfg_byte: 0,
         reg_audio_gain,
         reg_idle_base,
         reg_bl_state,
@@ -952,9 +975,12 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         fn_bl_set,
         fn_bl_on_ubfx,
         boot_contrast_site,
+        boot_contrast_sound_combined: false,
+        extra_boot_contrast_sites: Vec::new(),
         setup_bl_mov3_sites,
         fn_audio_set,
         boot_sound_site,
+        extra_boot_sound_sites: Vec::new(),
         bl_ui_init_patch,
         bl_ui_update_patch: (bl_upd_start, bl_upd_epi),
         bl_ui_draw,
@@ -963,8 +989,661 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         snd_ui_draw,
         set_menu_tbl_va,
         set_menu_cnt_va,
+        set_menu_tbl_ref2_va: None,
+        set_menu_cnt_ref2_va: None,
         set_item_sel_patch: (set_item_sel_va, set_item_sel_end, set_item_sel_branch),
         set_switch_tail_patch: (set_switch_tail_va, set_switch_tail_va + 12, set_switch_exit),
+        set_ui_draw,
+    })
+}
+
+/// Dynamically resolve all Tamagotchi MyLab (`128x160`) Main XIP (`0x111000..0x211000`) symbols.
+fn resolve_mylab_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
+    let xip = &rom[MYLAB_XIP_FILE_START..MYLAB_XIP_FILE_END];
+
+    // 1. Safe erased slack window before secondary 4 KB block at VA 0x10087000 (file 0x198000)
+    //    Leaves 0x198000..0x199000 AND SD Loader 0x1AE000..0x1BD000 100% untouched!
+    let slack_limit = 0x87000usize;
+    let mut xip_end = slack_limit;
+    while xip_end > 0 && xip[xip_end - 1] == 0xFF {
+        xip_end -= 1;
+    }
+    let xip_slack_va = XIP_VA_BASE + (((xip_end + 63) & !63) as u32);
+    let xip_slack_end_va = XIP_VA_BASE + slack_limit as u32;
+
+    // 2. Stock Backlight LUT (15, 30, 45, 55, 65, 80, 95, 160; Timer2 PWM clamps to 100)
+    let bl_lut_prefix: [u8; 14] = [15, 0, 30, 0, 45, 0, 55, 0, 65, 0, 80, 0, 95, 0];
+    let stock_bl_lut_va = *find_exact(xip, &bl_lut_prefix)
+        .first()
+        .ok_or_else(|| err_sig("stock_bl_lut", "MyLab 15..95 backlight LUT not found"))?;
+    let stock_bl_max_duty = rd_u16(xip, (stock_bl_lut_va - XIP_VA_BASE) as usize + 14);
+
+    // 3. Built-in 8x8 2bpp ASCII font bitmap table
+    let font8x8_sig: [u8; 48] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x40, 0x02, 0x40, 0x02, 0x40, 0x02, 0x40, 0x02, 0x80, 0x02, 0x40, 0x02, 0x40, 0x02,
+        0x80, 0x02, 0x54, 0x09, 0xA0, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00,
+    ];
+    let rom_font_bitmaps = *find_exact(xip, &font8x8_sig)
+        .first()
+        .ok_or_else(|| err_sig("rom_font_bitmaps", "MyLab 8x8 ASCII font bitmap not found"))?;
+
+    // 4. 128x160 DMA / TE LCD primitives (`movs r2,#0x7f; movs r3,#0x9f`)
+    let dma_start_sig: [u8; 18] = [
+        0x80, 0xB5, 0x82, 0xB0, 0x84, 0x46, 0x00, 0x20, 0x00, 0x21, 0x7F, 0x22, 0x9F, 0x23, 0xCD,
+        0xF8, 0x00, 0xC0,
+    ];
+    let fn_dma_start = *find_exact(xip, &dma_start_sig)
+        .first()
+        .ok_or_else(|| err_sig("fn_dma_start", "MyLab 128x160 LCD DMA start wrapper not found"))?;
+    let fn_lcd_dma_rect = decode_t32_bl(xip, fn_dma_start + 18)
+        .ok_or_else(|| err_sig("fn_lcd_dma_rect", "BL inside MyLab fn_dma_start invalid"))?;
+    let fn_dma_busy = fn_dma_start - 0x14;
+    let fn_dma_busy_inner = decode_t32_bl(xip, fn_dma_busy + 2)
+        .ok_or_else(|| err_sig("fn_dma_busy_inner", "BL inside MyLab fn_dma_busy invalid"))?;
+
+    let te_sig: [u8; 6] = [0x80, 0xB5, 0x00, 0xBF, 0x1C, 0x20]; // MyLab TE GPIO 0x1C
+    let fn_te_wait = find_exact(
+        &xip[(fn_dma_start - XIP_VA_BASE) as usize..(fn_dma_start - XIP_VA_BASE) as usize + 0x40],
+        &te_sig,
+    )
+    .first()
+    .map(|&rel| fn_dma_start + (rel - XIP_VA_BASE))
+    .ok_or_else(|| err_sig("fn_te_wait", "MyLab TE sync helper not found"))?;
+    let te_wait_loop1_nop = fn_te_wait + 0x0C;
+
+    let dma_clear_entry = decode_t32_branch(xip, fn_dma_busy - 4)
+        .filter(|&t| (XIP_VA_BASE..XIP_VA_BASE + 0x0008_4000).contains(&t))
+        .map(|t| (fn_dma_busy - 4, t));
+
+    let lcd_rect_bls = find_bls_in_range(xip, fn_lcd_dma_rect, 0x40);
+    let fn_lcd_write_cmd = lcd_rect_bls
+        .iter()
+        .map(|&(_, t)| t)
+        .find(|&t| t > fn_lcd_dma_rect && t < fn_lcd_dma_rect + 0x100)
+        .ok_or_else(|| err_sig("fn_lcd_write_cmd", "MyLab LCD cmd helper not found"))?;
+    let set_win_sig: [u8; 6] = [0x2D, 0xE9, 0xF0, 0x41, 0x82, 0xB0];
+    let fn_lcd_set_window = find_exact(
+        &xip[(fn_lcd_write_cmd - XIP_VA_BASE) as usize
+            ..(fn_lcd_write_cmd - XIP_VA_BASE) as usize + 0x120],
+        &set_win_sig,
+    )
+    .first()
+    .map(|&rel| fn_lcd_write_cmd + (rel - XIP_VA_BASE))
+    .ok_or_else(|| err_sig("fn_lcd_set_window", "MyLab CASET/RASET window setter not found"))?;
+
+    let reg_spi_lcd_handle = *find_movw_movt_sram(xip, fn_lcd_write_cmd, 0x80)
+        .first()
+        .ok_or_else(|| err_sig("reg_spi_lcd_handle", "MyLab SPI handle not found"))?;
+    let win_bls = find_bls_in_range(xip, fn_lcd_write_cmd, 0x80);
+    if win_bls.len() < 6 {
+        return Err(err_sig("spi_helpers", "Expected >=6 BLs in MyLab fn_lcd_write_cmd"));
+    }
+    let fn_spi_ready = win_bls[0].1;
+    let fn_spi_reconf = win_bls[2].1;
+    let fn_gpio_set = win_bls[4].1;
+    let fn_spi_tx = win_bls[5].1;
+
+    // 5. 40 KB (128x160 RGB565 = 0x2800 words) framebuffer clear functions
+    let fb_clr_sig: [u8; 16] = [
+        0x04, 0x39, 0x4F, 0xF4, 0x20, 0x52, 0x00, 0xBF, 0x01, 0x3A, 0x41, 0xF8, 0x04, 0x0F, 0xFB,
+        0xD1,
+    ];
+    let fb_clear_rgb = *find_exact(xip, &fb_clr_sig)
+        .first()
+        .ok_or_else(|| err_sig("fb_clear_rgb", "MyLab 40 KB framebuffer clear loop not found"))?;
+    let fb_layer0 = fb_clear_rgb + 0x3A;
+    let fb_layer0_ret = fb_clear_rgb + 0x4A;
+    let fb_layer1 = fb_clear_rgb + 0x62;
+    let reg_fb_ptr = *find_movw_movt_sram(xip, fb_clear_rgb - 0x40, 0x40)
+        .first()
+        .ok_or_else(|| err_sig("reg_fb_ptr", "MyLab REG_FB_PTR not found"))?;
+    let fn_fb_zero_fill = fb_clear_rgb - 0x3C;
+    let fn_fb_get_ptr = (0..xip.len().saturating_sub(12))
+        .step_by(2)
+        .find_map(|o| {
+            let va = XIP_VA_BASE + o as u32;
+            if decode_movw_movt(xip, va) == Some(reg_fb_ptr)
+                && rd_u16(xip, o + 8) == 0x6800
+                && rd_u16(xip, o + 10) == 0x4770
+            {
+                Some(va)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
+
+    // 6. Backlight & Audio hardware drivers (anchor fn_bl_set on stock_bl_lut_va reference!)
+    let bl_lut_ref = (0..slack_limit.saturating_sub(8))
+        .step_by(2)
+        .find_map(|o| {
+            let va = XIP_VA_BASE + o as u32;
+            (decode_movw_movt(xip, va) == Some(stock_bl_lut_va)).then_some(va)
+        })
+        .ok_or_else(|| err_sig("fn_bl_set", "MyLab reference to stock_bl_lut_va not found"))?;
+    let fn_bl_set = (2..=0x80u32)
+        .step_by(2)
+        .find_map(|d| {
+            let cand = bl_lut_ref - d;
+            let o = (cand - XIP_VA_BASE) as usize;
+            if rd_u16(xip, o) == 0xB580 && (rd_u16(xip, o + 2) & 0xFF80) == 0xB080 {
+                Some(cand)
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| err_sig("fn_bl_set", "MyLab fn_bl_set prologue not found"))?;
+    let fn_bl_on_ubfx = find_exact(
+        &xip[(fn_bl_set - XIP_VA_BASE) as usize..(fn_bl_set - XIP_VA_BASE) as usize + 0x240],
+        &[0xC0, 0xF3, 0x42, 0x00],
+    )
+    .first()
+    .map(|&rel| fn_bl_set + (rel - XIP_VA_BASE))
+    .ok_or_else(|| err_sig("fn_bl_on_ubfx", "MyLab ubfx r0,r0,#1,#3 not found"))?;
+    let reg_bl_state = *find_movw_movt_sram(xip, fn_bl_set, 0x60)
+        .first()
+        .ok_or_else(|| err_sig("reg_bl_state", "MyLab REG_BL_STATE not found"))?;
+    // Last two BLs before fn_bl_set epilogue (`0x1000383C`, `0x10003848`) are timer_cfg_ptr & timer_apply!
+    let bl_set_bls = find_bls_in_range(xip, fn_bl_set, (fn_bl_on_ubfx - fn_bl_set - 0x20) as usize);
+    if bl_set_bls.len() < 2 {
+        return Err(err_sig("fn_timer_cfg_ptr", "Expected >=2 BLs in MyLab fn_bl_set"));
+    }
+    let fn_timer_cfg_ptr = bl_set_bls[bl_set_bls.len() - 2].1;
+    let fn_timer_apply = bl_set_bls[bl_set_bls.len() - 1].1;
+    let fn_timer_stop = fn_timer_apply + 0x54;
+
+    let aud_set_sig: [u8; 16] = [
+        0x85, 0xB0, 0x04, 0x90, 0x64, 0x20, 0xAD, 0xF8, 0x0E, 0x00, 0x04, 0x98, 0x02, 0x90, 0x03,
+        0x28,
+    ];
+    let fn_audio_set = *find_exact(xip, &aud_set_sig)
+        .first()
+        .ok_or_else(|| err_sig("fn_audio_set", "MyLab fn_audio_set not found"))?;
+    let reg_audio_gain = *find_movw_movt_sram(xip, fn_audio_set + 0x68, 0x30)
+        .first()
+        .ok_or_else(|| err_sig("reg_audio_gain", "MyLab REG_AUDIO_GAIN not found"))?;
+
+    // 7. fn_save_flash
+    let save_caller_sig: [u8; 12] = [
+        0x00, 0x79, 0x40, 0x08, 0xC0, 0x07, 0x58, 0xB1, 0xFF, 0xE7, 0x01, 0x20,
+    ];
+    let save_caller = *find_exact(xip, &save_caller_sig)
+        .first()
+        .ok_or_else(|| err_sig("fn_save_flash", "MyLab save-flash caller pattern not found"))?;
+    let fn_save_flash = decode_t32_bl(xip, save_caller + 12)
+        .ok_or_else(|| err_sig("fn_save_flash", "MyLab BL to fn_save_flash invalid"))?;
+
+    // 8. 1 kHz audio SysTick + SAR ADC update (MyLab has no rotary dial -> dial_systick_va = 0)
+    let aud_st_inner: [u8; 6] = [0xC9, 0x88, 0x88, 0x42, 0x00, 0xDB];
+    let aud_st_inner_msk: [u8; 6] = [0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xFF];
+    let aud_st_hit = find_masked(xip, &aud_st_inner, &aud_st_inner_msk)
+        .into_iter()
+        .find(|&va| !find_bls_in_range(xip, va, 0x18).is_empty())
+        .ok_or_else(|| err_sig("audio_systick", "MyLab audio SysTick callback not found"))?;
+    let audio_systick_va = (2..=0x50u32)
+        .step_by(2)
+        .find_map(|d| {
+            let cand = aud_st_hit - d;
+            let o = (cand - XIP_VA_BASE) as usize;
+            if rd_u16(xip, o) == 0xB580
+                && (o < 2
+                    || rd_u16(xip, o - 2) == 0x0000
+                    || rd_u16(xip, o - 2) == 0xBD80
+                    || rd_u16(xip, o - 2) == 0x4770)
+            {
+                Some(cand)
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| err_sig("audio_systick_entry", "MyLab audio_systick prologue not found"))?;
+    let aud_st_sram = find_movw_movt_sram(xip, audio_systick_va, 0x60);
+    let reg_snd_tick = *aud_st_sram
+        .first()
+        .ok_or_else(|| err_sig("reg_snd_tick", "MyLab REG_SND_TICK not found"))?;
+    let reg_snd_tempo_div = aud_st_sram
+        .get(1)
+        .map(|&v| v + 6)
+        .ok_or_else(|| err_sig("reg_snd_tempo_div", "MyLab REG_SND_TEMPO_DIV not found"))?;
+    let fn_audio_step = find_bls_in_range(xip, aud_st_hit, 0x18)
+        .first()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_audio_step", "MyLab fn_audio_step BL not found"))?;
+
+    // MyLab snd_init is loaded first in fn_audio_step (`reg_adc_ready_flag + 2`)
+    let snd_init_va = *find_movw_movt_sram(xip, fn_audio_step, 0x20)
+        .first()
+        .ok_or_else(|| err_sig("reg_adc_ready_flag", "MyLab snd_init not found in fn_audio_step"))?;
+    let reg_adc_ready_flag = snd_init_va - 2;
+    let fn_adc_update = (0..slack_limit.saturating_sub(0x30))
+        .step_by(2)
+        .find_map(|o| {
+            let va = XIP_VA_BASE + o as u32;
+            if rd_u16(xip, o) == 0xB580 {
+                let srams = find_movw_movt_sram(xip, va, 0x34);
+                if srams.len() >= 2
+                    && srams[0] == reg_adc_ready_flag + 1
+                    && srams[1] == reg_adc_ready_flag
+                {
+                    return Some(va);
+                }
+            }
+            None
+        })
+        .ok_or_else(|| err_sig("fn_adc_update", "MyLab SAR ADC update routine not found"))?;
+
+    // 9. MyLab SETTINGS (4-item 8B stride -> 5-item), BRIGHTNESS & SOUND Scene Hooks
+    let sw_tail_sig: [u8; 8] = [0x06, 0x98, 0x47, 0xF6, 0xF0, 0x71, 0x88, 0x42];
+    let tbl_cnt_sig: [u8; 6] = [0x51, 0x60, 0x04, 0x21, 0x11, 0x60];
+    let set_switch_tail_va = find_exact(xip, &sw_tail_sig)
+        .into_iter()
+        .find(|&va| {
+            let o = (va - XIP_VA_BASE) as usize;
+            o + 0x3A <= xip.len() && xip[o + 0x34..o + 0x3A] == tbl_cnt_sig
+        })
+        .ok_or_else(|| err_sig("set_switch_tail", "MyLab SETTINGS 0x7ff0 switch tail not found"))?;
+    let set_menu_tbl_va = set_switch_tail_va + 0x2C;
+    let set_menu_cnt_va = set_menu_tbl_va + 0x0A;
+    let set_menu_cnt_ref2_va = set_switch_tail_va + 0xD6;
+    let set_menu_tbl_ref2_va = set_switch_tail_va + 0xE2;
+    let set_item_sel_va = set_switch_tail_va + 0x1A4;
+    let set_item_sel_end = set_item_sel_va + 0x22;
+    let set_item_sel_skip = set_item_sel_va + 0x64;
+
+    let decode_t16_b = |va: u32| -> u32 {
+        let hw = rd_u16(xip, (va - XIP_VA_BASE) as usize);
+        let mut imm = ((hw & 0x7FF) as i32) << 1;
+        if (imm & 0x800) != 0 {
+            imm -= 0x1000;
+        }
+        (va as i64 + 4 + imm as i64) as u32
+    };
+    let set_switch_exit = decode_t16_b(set_switch_tail_va + 12);
+
+    let stock_menu_tbl_va = decode_movw_movt(xip, set_menu_tbl_va)
+        .ok_or_else(|| err_sig("stock_menu_tbl", "MyLab SETTINGS menu table MOVW/MOVT invalid"))?;
+    let mut stock_mylab_settings_rows = [[0u32; 2]; 4];
+    for r in 0..4 {
+        let base = (stock_menu_tbl_va - XIP_VA_BASE) as usize + r * 8;
+        stock_mylab_settings_rows[r][0] = rd_u32(xip, base);
+        stock_mylab_settings_rows[r][1] = rd_u32(xip, base + 4);
+    }
+    let snd_scene_id = stock_mylab_settings_rows[0][1];
+    let bl_scene_id = stock_mylab_settings_rows[1][1];
+
+    let ptr_settings_obj = *find_movw_movt_sram(xip, set_switch_tail_va + 0x0E, 0x20)
+        .first()
+        .ok_or_else(|| err_sig("ptr_settings_obj", "MyLab PTR_SETTINGS_OBJ not found"))?;
+    let sel_bls = find_bls_in_range(xip, set_item_sel_va, 0x44);
+    if sel_bls.len() < 3 {
+        return Err(err_sig("settings_helpers", "Expected >=3 BLs at MyLab set_item_sel"));
+    }
+    let fn_set_next_scene = sel_bls[0].1;
+    let fn_state_set = sel_bls[2].1;
+    let fn_substate_set = fn_state_set + 0x30;
+
+    // Scene table lookup via PSID_SETTING_SETSOUNDLEVEL
+    let psid_snd_str = find_exact(xip, b"PSID_SETTING_SETSOUNDLEVEL\x00")
+        .into_iter()
+        .next()
+        .ok_or_else(|| err_sig("scene_table", "MyLab PSID_SETTING_SETSOUNDLEVEL not found"))?;
+    let psid_snd_ref = find_exact(xip, &psid_snd_str.to_le_bytes())
+        .into_iter()
+        .next()
+        .ok_or_else(|| err_sig("scene_table_ptr", "MyLab scene table pointer not found"))?;
+    let scan_start = ((psid_snd_ref - XIP_VA_BASE) as usize).saturating_sub(28 * 35);
+    let scan_end = ((psid_snd_ref - XIP_VA_BASE) as usize + 28 * 10).min(slack_limit - 28);
+
+    let find_scene = |sid: u32| -> Option<(u32, u32, u32)> {
+        let mut o = scan_start;
+        while o + 24 <= scan_end {
+            if rd_u32(xip, o + 4) == sid {
+                let init = rd_u32(xip, o + 8) & !1;
+                let upd = rd_u32(xip, o + 12) & !1;
+                let draw = rd_u32(xip, o + 16) & !1;
+                if (XIP_VA_BASE..XIP_VA_BASE + 0x0008_4000).contains(&init)
+                    && (XIP_VA_BASE..XIP_VA_BASE + 0x0008_4000).contains(&draw)
+                {
+                    return Some((init, upd, draw));
+                }
+            }
+            o += 4;
+        }
+        None
+    };
+    let (snd_scene_init, snd_scene_upd, snd_ui_draw) =
+        find_scene(snd_scene_id).ok_or_else(|| err_sig("snd_scene", "MyLab SOUND scene not found"))?;
+    let (bl_scene_init, bl_scene_upd, bl_ui_draw) =
+        find_scene(bl_scene_id).ok_or_else(|| err_sig("bl_scene", "MyLab BRIGHTNESS scene not found"))?;
+
+    let fn_scene_draw = find_bls_in_range(xip, bl_ui_draw, 0x18)
+        .first()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_scene_draw", "MyLab fn_scene_draw not found"))?;
+    let fn_spr_clear_all = fn_scene_draw - 0x1A4;
+
+    let set_ui_draw = (0..slack_limit.saturating_sub(0x18))
+        .step_by(2)
+        .find_map(|o| {
+            let va = XIP_VA_BASE + o as u32;
+            if rd_u16(xip, o) == 0xB580
+                && decode_movw_movt(xip, va + 2) == Some(ptr_settings_obj)
+                && decode_t32_bl(xip, va + 0x0E) == Some(fn_scene_draw)
+            {
+                Some(va)
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| err_sig("set_ui_draw", "MyLab SETTINGS draw callback not found"))?;
+
+    let bl_init_sram = find_movw_movt_sram(xip, bl_scene_init, 0xF0);
+    if bl_init_sram.len() < 3 {
+        return Err(err_sig("bl_init_sram", "MyLab SRAM globals missing in bl_scene_init"));
+    }
+    let ptr_contrast_obj = bl_init_sram[0];
+    let reg_idle_base = bl_init_sram[1];
+    let save_base = bl_init_sram[2];
+    // Collision-free v2 eco word at save_base + 0x34 (0x180006A8: 0 refs in MyLab XIP, inside 4KB flash save struct);
+    // Stock BL/Vol bits [2:0] & [4:3] live at save_base + 0x0C (0x18000680) without touching bits [6:5]!
+    let reg_stock_cfg_byte = save_base + 0x0C;
+    let reg_save_cfg = save_base + 0x34;
+
+    let ptr_sound_obj = *find_movw_movt_sram(xip, snd_scene_init, 0x80)
+        .first()
+        .ok_or_else(|| err_sig("ptr_sound_obj", "MyLab PTR_SOUND_OBJ not found"))?;
+
+    let bl_init_bls = find_bls_in_range(xip, bl_scene_init, 0xE0);
+    let fn_spr_spawn = bl_init_bls
+        .get(5)
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_spr_spawn", "MyLab fn_spr_spawn not found"))?;
+
+    let first_spawn_call = bl_init_bls[5].0;
+    let mut bg_obj_id = 0x151u32;
+    for back in (4..=20u32).step_by(2) {
+        let o = (first_spawn_call - back - XIP_VA_BASE) as usize;
+        let h1 = rd_u16(xip, o);
+        let h2 = rd_u16(xip, o + 2);
+        if (h1 & 0xFBF0) == 0xF240 && (h2 & 0x8000) == 0 && ((h2 >> 8) & 0xF) == 2 {
+            bg_obj_id = (((h1 & 0xF) as u32) << 12)
+                | ((((h1 >> 10) & 1) as u32) << 11)
+                | ((((h2 >> 12) & 7) as u32) << 8)
+                | ((h2 & 0xFF) as u32);
+            break;
+        }
+    }
+
+    let find_init_save_patch = |init_va: u32| -> Option<(u32, u32)> {
+        let base = (init_va - XIP_VA_BASE) as usize;
+        let tail_sig: [u8; 6] = [0x00, 0x68, 0x41, 0x63, 0x08, 0x46];
+        for rel in (0x60..0x140).step_by(2) {
+            let va = init_va + rel as u32;
+            if decode_movw_movt(xip, va) == Some(save_base) {
+                let s = base + rel;
+                for end_rel in (0x20..=0x44).step_by(2) {
+                    if s + end_rel + 6 <= xip.len() && xip[s + end_rel..s + end_rel + 6] == tail_sig {
+                        return Some((va, va + (end_rel + 6) as u32));
+                    }
+                }
+            }
+        }
+        None
+    };
+    let bl_ui_init_patch = find_init_save_patch(bl_scene_init)
+        .ok_or_else(|| err_sig("bl_ui_init_patch", "MyLab bl_ui_init save site not found"))?;
+    let snd_ui_init_patch = find_init_save_patch(snd_scene_init)
+        .ok_or_else(|| err_sig("snd_ui_init_patch", "MyLab snd_ui_init save site not found"))?;
+
+    let bl_upd_inner = find_bls_in_range(xip, bl_scene_upd, 0x48)
+        .get(1)
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("bl_upd_inner", "MyLab bl_upd_inner not found"))?;
+    let snd_upd_inner = find_bls_in_range(xip, snd_scene_upd, 0x48)
+        .get(1)
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("snd_upd_inner", "MyLab snd_upd_inner not found"))?;
+
+    let find_upd_hook = |fn_va: u32| -> Option<(u32, u32, u32, u32)> {
+        let base = (fn_va - XIP_VA_BASE) as usize;
+        let mut hook_start = None;
+        let mut btn_trig = 0u32;
+        let mut sfx_play = 0u32;
+        let mut epi = None;
+        for rel in (0x60..0x240).step_by(2) {
+            let va = fn_va + rel as u32;
+            let o = base + rel;
+            if hook_start.is_none() && rd_u16(xip, o) == 0x2001 {
+                if let Some(t) = decode_t32_bl(xip, va + 2) {
+                    hook_start = Some(va);
+                    btn_trig = t;
+                }
+            }
+            if hook_start.is_some() && sfx_play == 0 && rd_u16(xip, o) == 0x2164 {
+                if let Some(t) = decode_t32_bl(xip, va + 2) {
+                    sfx_play = t;
+                }
+            }
+            if rd_u16(xip, o) == 0xB00A && rd_u16(xip, o + 2) == 0xBD80 {
+                epi = Some(va);
+                break;
+            }
+        }
+        Some((hook_start?, epi?, btn_trig, sfx_play))
+    };
+    let (bl_upd_start, bl_upd_epi, fn_btn_trig, fn_sfx_play) =
+        find_upd_hook(bl_upd_inner).ok_or_else(|| err_sig("bl_ui_update", "MyLab bl_ui_update not found"))?;
+    let (snd_upd_start, snd_upd_epi, _, _) =
+        find_upd_hook(snd_upd_inner).ok_or_else(|| err_sig("snd_ui_update", "MyLab snd_ui_update not found"))?;
+
+    // 10. UART0 shutdown & reclaimed 256 B scratch RAM
+    let scratch_base = reg_fb_ptr + 0x0C;
+    let boot_pf_sig: [u8; 14] = [
+        0x83, 0xB0, 0x80, 0xB5, 0x85, 0xB0, 0x09, 0x93, 0x08, 0x92, 0x07, 0x91, 0x03, 0x90,
+    ];
+    let boot_printf_va = *find_exact(xip, &boot_pf_sig)
+        .first()
+        .ok_or_else(|| err_sig("boot_printf", "MyLab boot printf not found"))?;
+    let u0_mmio_sig: [u8; 10] = [0x4A, 0xF2, 0x00, 0x01, 0xC4, 0xF2, 0x00, 0x01, 0x11, 0x60];
+    let uart0_hw_init = find_exact(xip, &u0_mmio_sig)
+        .first()
+        .map(|&va| va - 16)
+        .ok_or_else(|| err_sig("uart0_hw_init", "MyLab UART0 init not found"))?;
+    let mut uart0_bx_lr_sites: Vec<(u32, &'static str)> = vec![(uart0_hw_init, "UART0 hw/IRQ0x24 init off")];
+    let mut uart0_printf_sites: Vec<(u32, &'static str)> = Vec::new();
+    {
+        let u0_off = (uart0_hw_init - XIP_VA_BASE) as usize;
+        let mut pfs = Vec::new();
+        for rel in (0x300..0x560).step_by(2) {
+            if u0_off + rel + 4 <= xip.len()
+                && &xip[u0_off + rel..u0_off + rel + 4] == [0x83, 0xB0, 0x80, 0xB5]
+            {
+                pfs.push(uart0_hw_init + rel as u32);
+            }
+        }
+        if pfs.len() >= 2 {
+            uart0_printf_sites.push((pfs[0], "UART0 printf_1 off"));
+            uart0_printf_sites.push((pfs[1], "UART0 printf_2 off"));
+            if rd_u16(xip, (pfs[0] - 0x38 - XIP_VA_BASE) as usize) == 0xB580 {
+                uart0_bx_lr_sites.push((pfs[0] - 0x38, "UART0 loop RX enable off"));
+            }
+        }
+        for (off_a, off_b, label) in [
+            (0x7Cu32, 0x6Cu32, "UART0 monitor banner/init off"),
+            (0xE8u32, 0xD8u32, "UART0 432B heap alloc off"),
+            (0x100u32, 0xF0u32, "UART0 per-frame poll off"),
+        ] {
+            if rd_u16(xip, (uart0_hw_init + off_a - XIP_VA_BASE) as usize) == 0xB580 {
+                uart0_bx_lr_sites.push((uart0_hw_init + off_a, label));
+            } else if rd_u16(xip, (uart0_hw_init + off_b - XIP_VA_BASE) as usize) == 0xB580 {
+                uart0_bx_lr_sites.push((uart0_hw_init + off_b, label));
+            }
+        }
+    }
+
+    // 11. Main loop sync + ADC + idle timeouts/epilogue
+    let te_callers = find_callers_of(xip, fn_te_wait);
+    let main_sync_start = *te_callers
+        .first()
+        .ok_or_else(|| err_sig("main_sync_start", "MyLab main loop TE caller not found"))?;
+    let reg_tick_80hz = *find_movw_movt_sram(xip, main_sync_start + 4, 0x20)
+        .first()
+        .ok_or_else(|| err_sig("reg_tick_80hz", "MyLab REG_TICK_60HZ not found"))?;
+    let reg_fps_stat = reg_tick_80hz - 0x14;
+    let main_sync_end = main_sync_start + 0x6C;
+    let main_adc_call = find_callers_of(xip, fn_adc_update)
+        .into_iter()
+        .find(|&c| c < main_sync_start && main_sync_start - c < 0x140)
+        .ok_or_else(|| err_sig("main_adc_call", "MyLab main-loop ADC call not found"))?;
+    let idle_to_sig: [u8; 10] = [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81];
+    let idle_timeouts_va = find_exact(xip, &idle_to_sig).into_iter().next();
+    let idle_epilogue_va = idle_timeouts_va.map(|va| va - 0x40);
+
+    // 12. Boot/wake contrast + sound restore sites & safe setup movs r0, #3 sites (ONLY immediate co-2 == 0x2003!)
+    let mut setup_bl_mov3_sites = Vec::new();
+    let mut all_boot_contrast: Vec<(u32, u32, bool)> = Vec::new();
+    for &c in &find_callers_of(xip, fn_bl_set) {
+        let co = (c - XIP_VA_BASE) as usize;
+        // CRITICAL: Only patch `movs r0, #3` immediately preceding `bl fn_bl_set`!
+        // Never patch `movs r0, #3; str r0, [sp, #0xc]; bl fn_bl_set` where [sp,#0xc] is reused by SPI flash read!
+        if rd_u16(xip, co - 2) == 0x2003 {
+            setup_bl_mov3_sites.push(c - 2);
+        }
+        if c >= XIP_VA_BASE + 0x14 && find_movw_movt_sram(xip, c - 0x12, 0x12).contains(&save_base) {
+            for back in (8..=0x14u32).step_by(2) {
+                if decode_movw_movt(xip, c - back) == Some(save_base) {
+                    if decode_t32_bl(xip, c + 14) == Some(fn_audio_set) {
+                        all_boot_contrast.push((c - back, c + 18, true));
+                    } else {
+                        all_boot_contrast.push((c - back, c + 4, false));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    let (boot_contrast_site, boot_contrast_sound_combined, extra_boot_contrast_sites) =
+        if let Some(&(s, e, comb)) = all_boot_contrast.first() {
+            (Some((s, e)), comb, all_boot_contrast[1..].to_vec())
+        } else {
+            (None, false, Vec::new())
+        };
+
+    let mut all_boot_sound: Vec<(u32, u32)> = Vec::new();
+    for &c in &find_callers_of(xip, fn_audio_set) {
+        if c >= XIP_VA_BASE + 0x14 && find_movw_movt_sram(xip, c - 0x12, 0x12).contains(&save_base) {
+            for back in (8..=0x14u32).step_by(2) {
+                if decode_movw_movt(xip, c - back) == Some(save_base) {
+                    all_boot_sound.push((c - back, c + 4));
+                    break;
+                }
+            }
+        }
+    }
+    let (boot_sound_site, extra_boot_sound_sites) = if let Some(&first) = all_boot_sound.first() {
+        (Some(first), all_boot_sound[1..].to_vec())
+    } else {
+        (None, Vec::new())
+    };
+
+    Ok(ResolvedRomSymbols {
+        wave: Wave::MyLab,
+        is_mylab: true,
+        xip_file_start: MYLAB_XIP_FILE_START,
+        xip_slack_end_va,
+        fb_height: 160,
+        pram_main_mode: false,
+        xip_slack_va,
+        stock_bl_lut_va,
+        stock_bl_max_duty,
+        rom_font_bitmaps,
+        bg_obj_id,
+        stock_settings_rows: [[0u16; 6]; 3],
+        stock_mylab_settings_rows,
+        reg_save_cfg,
+        reg_stock_cfg_byte,
+        reg_audio_gain,
+        reg_idle_base,
+        reg_bl_state,
+        reg_snd_tempo_div,
+        reg_dial_prev: 0,
+        reg_adc_ready_flag,
+        reg_snd_tick,
+        reg_fps_stat,
+        reg_tick_80hz,
+        reg_fb_ptr,
+        reg_spi_lcd_handle,
+        ptr_settings_obj,
+        ptr_sound_obj,
+        ptr_contrast_obj,
+        scratch_base,
+        fn_adc_update,
+        fn_lcd_dma_rect,
+        fn_lcd_set_window,
+        fn_timer_cfg_ptr,
+        fn_timer_apply,
+        fn_timer_stop,
+        fn_btn_trig,
+        fn_sfx_play,
+        fn_state_set,
+        fn_substate_set,
+        fn_scene_draw,
+        fn_spr_clear_all,
+        fn_spr_spawn,
+        fn_dma_busy,
+        fn_dma_busy_inner,
+        fn_dma_start,
+        fn_te_wait,
+        fn_audio_step,
+        fn_save_flash,
+        fn_spi_ready,
+        fn_spi_reconf,
+        fn_spi_tx,
+        fn_gpio_set,
+        fn_set_next_scene,
+        fn_menu_get_item: 0,
+        fn_fb_zero_fill,
+        fn_fb_get_ptr,
+        main_sync_start: Some(main_sync_start),
+        main_sync_end: Some(main_sync_end),
+        main_adc_call: Some(main_adc_call),
+        dma_clear_entry: dma_clear_entry.map(|x| x.0),
+        dma_clear_orig_target: dma_clear_entry.map(|x| x.1),
+        te_wait_loop1_nop,
+        fb_clear_rgb,
+        fb_layer0,
+        fb_layer0_ret,
+        fb_layer1,
+        uart0_bx_lr_sites,
+        uart0_printf_sites,
+        boot_printf_va,
+        dial_systick_va: 0,
+        audio_systick_va,
+        idle_epilogue_va,
+        idle_timeouts_va,
+        fn_bl_set,
+        fn_bl_on_ubfx,
+        boot_contrast_site,
+        boot_contrast_sound_combined,
+        extra_boot_contrast_sites,
+        setup_bl_mov3_sites,
+        fn_audio_set,
+        boot_sound_site,
+        extra_boot_sound_sites,
+        bl_ui_init_patch,
+        bl_ui_update_patch: (bl_upd_start, bl_upd_epi),
+        bl_ui_draw,
+        snd_ui_init_patch,
+        snd_ui_update_patch: (snd_upd_start, snd_upd_epi),
+        snd_ui_draw,
+        set_menu_tbl_va,
+        set_menu_cnt_va,
+        set_menu_tbl_ref2_va: Some(set_menu_tbl_ref2_va),
+        set_menu_cnt_ref2_va: Some(set_menu_cnt_ref2_va),
+        set_item_sel_patch: (set_item_sel_va, set_item_sel_end, set_item_sel_skip),
+        set_switch_tail_patch: (set_switch_tail_va, set_switch_tail_va + 14, set_switch_exit),
         set_ui_draw,
     })
 }
@@ -1090,5 +1769,70 @@ mod tests {
                 assert_eq!(rd_u16(&rom, off + 2) & 0xFF80, 0xB080, "W1 fn_adc_update sub sp,#N");
             }
         }
+    }
+
+    #[test]
+    fn verify_mylab_symbols_if_present() {
+        let Ok(path_str) = std::env::var("PARADISE_TEST_MYLAB_ROM") else {
+            return;
+        };
+        let p = Path::new(&path_str);
+        if !p.exists() {
+            return;
+        }
+        let rom = std::fs::read(p).unwrap();
+        let s = resolve_symbols(&rom).expect("MyLab symbols");
+        assert_eq!(s.wave, Wave::MyLab);
+        assert!(s.is_mylab);
+        assert_eq!(s.fb_height, 160);
+        assert_eq!(s.xip_file_start, MYLAB_XIP_FILE_START);
+        assert_eq!(s.xip_slack_va, 0x10084000);
+        assert_eq!(s.xip_slack_end_va, 0x10087000);
+        assert_eq!(s.stock_bl_lut_va, 0x100697B0);
+        assert_eq!(s.rom_font_bitmaps, 0x10073054);
+        assert_eq!(s.bg_obj_id, 0x151);
+        assert_eq!(s.reg_stock_cfg_byte, 0x18000680);
+        assert_eq!(s.reg_save_cfg, 0x180006A8);
+        assert_eq!(s.reg_audio_gain, 0x18000298);
+        assert_eq!(s.reg_idle_base, 0x18001708);
+        assert_eq!(s.reg_bl_state, 0x18005770);
+        assert_eq!(s.reg_snd_tempo_div, 0x1800E65A);
+        assert_eq!(s.reg_adc_ready_flag, 0x18011BAC);
+        assert_eq!(s.reg_snd_tick, 0x18011BB4);
+        assert_eq!(s.reg_fps_stat, 0x1801BDFC);
+        assert_eq!(s.reg_tick_80hz, 0x1801BE10);
+        assert_eq!(s.reg_fb_ptr, 0x1801C664);
+        assert_eq!(s.scratch_base, 0x1801C670);
+        assert_eq!(s.reg_spi_lcd_handle, 0x1801C920);
+        assert_eq!(s.ptr_settings_obj, 0x18011A4C);
+        assert_eq!(s.ptr_sound_obj, 0x180119B8);
+        assert_eq!(s.ptr_contrast_obj, 0x180119B4);
+        assert_eq!(s.fn_adc_update, 0x1000453C);
+        assert_eq!(s.fn_dma_start, 0x100537A4);
+        assert_eq!(s.fn_dma_busy, 0x10053790);
+        assert_eq!(s.fn_te_wait, 0x100537C0);
+        assert_eq!(s.te_wait_loop1_nop, 0x100537CC);
+        assert_eq!(s.fn_bl_set, 0x100036D8);
+        assert_eq!(s.fn_bl_on_ubfx, 0x10003886);
+        assert_eq!(s.fn_audio_set, 0x100208B4);
+        assert_eq!(s.fn_save_flash, 0x10068B1A);
+        assert_eq!(s.audio_systick_va, 0x10068A00);
+        assert_eq!(s.dial_systick_va, 0);
+        assert_eq!(s.main_sync_start, Some(0x1004501A));
+        assert_eq!(s.main_sync_end, Some(0x10045086));
+        assert_eq!(s.main_adc_call, Some(0x10044F76));
+        assert_eq!(s.idle_epilogue_va, Some(0x10018B9A));
+        assert_eq!(s.idle_timeouts_va, Some(0x10018BDA));
+        assert_eq!(s.boot_contrast_site, Some((0x10009FB8, 0x10009FDA)));
+        assert!(s.boot_contrast_sound_combined);
+        assert_eq!(s.extra_boot_contrast_sites, vec![(0x10029000, 0x10029012, false)]);
+        assert_eq!(s.boot_sound_site, Some((0x10031B0E, 0x10031B22)));
+        assert_eq!(s.extra_boot_sound_sites, vec![(0x10044EA2, 0x10044EB6)]);
+        assert_eq!(s.setup_bl_mov3_sites, vec![0x1000A0B0, 0x1003E5E2]);
+        assert_eq!(s.set_menu_tbl_va, 0x10037B44);
+        assert_eq!(s.set_menu_cnt_va, 0x10037B4E);
+        assert_eq!(s.set_item_sel_patch, (0x10037CBC, 0x10037CDE, 0x10037D20));
+        assert_eq!(s.set_switch_tail_patch, (0x10037B18, 0x10037B26, 0x10037D24));
+        assert_eq!(s.set_ui_draw, 0x10017E1C);
     }
 }

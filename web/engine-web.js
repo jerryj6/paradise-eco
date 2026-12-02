@@ -25,6 +25,8 @@
   const ARC2_MAIN_OFFSET = 0x111000;
   const SAVE_AREA_START = 0xD29000;
   const MYLAB_BOOT_ARC2_OFFSET = 0x051000;
+  const MYLAB_XIP_FILE_START = 0x111000;
+  const MYLAB_XIP_FILE_END = 0x211000;
   const MYLAB_MAIN_ARC2_OFFSET = 0x211000;
   const MYLAB_SAVE_AREA_START = 0xCA0000;
 
@@ -38,33 +40,41 @@
   const ALL_LANG_CODES = ['JP', 'EN', 'FR', 'DE', 'PT', 'ES', 'IT', 'ZH', 'KO'];
 
   const OFF_SETTINGS_MENU_TABLE = 0x10C;
-  const OFF_V2_DMA_START_GUARD = 620;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 696;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1184;
-  const OFF_V2_W1_DMA_START_DIRTY = 1202;
-  const OFF_V2_IDLE_DIM_HOOK = 1322;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 1468;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 1678;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 1766;
-  const OFF_V2_BL_SET = 1830;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 1892;
-  const OFF_V2_AUDIO_SET = 1910;
-  const OFF_V2_BOOT_APPLY_SOUND = 1966;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2088;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 2208;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 2250;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 2452;
-  const OFF_V2_SOUND_INIT_HOOK = 2926;
-  const OFF_V2_SOUND_UPDATE_HOOK = 2990;
-  const OFF_V2_SOUND_DRAW_HOOK = 3236;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 3530;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 3644;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 3944;
+  const OFF_STR_FPS_VAL = 0x1AE;
+  const OFF_FB_HEIGHT = 0x1FA;
+  const OFF_REG_STOCK_CFG_BYTE = 0x1FC;
+  const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
+
+  const OFF_V2_DMA_START_GUARD = 676;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 756;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1306;
+  const OFF_V2_W1_DMA_START_DIRTY = 1324;
+  const OFF_V2_IDLE_DIM_HOOK = 1444;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 1590;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 1800;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 1888;
+  const OFF_V2_BL_SET = 1952;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 2014;
+  const OFF_V2_AUDIO_SET = 2032;
+  const OFF_V2_BOOT_APPLY_SOUND = 2088;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2208;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 2346;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 2388;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 2620;
+  const OFF_V2_SOUND_INIT_HOOK = 3208;
+  const OFF_V2_SOUND_UPDATE_HOOK = 3272;
+  const OFF_V2_SOUND_DRAW_HOOK = 3548;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 3814;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 3976;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 4300;
 
   const FEAT_POWER_CORE = 1;
   const FEAT_STOCK_VISUALS = 2;
   const FEAT_FINE_UI_ECO = 4;
   const FEAT_WAVE1_PRAM = 8;
+  const FEAT_MYLAB = 16;
+
+  const MYLAB_FINE_BL_LUT = [4, 7, 10, 14, 18, 23, 29, 35, 42, 50, 58, 67, 76, 85, 93, 100];
 
   // Embedded base64 placeholder populated by scripts/build_single_html.mjs
   const EMBEDDED_PAYLOAD_B64 = '__PARADISE_ECO_PAYLOAD_B64__';
@@ -105,6 +115,7 @@
   function wr16(b, o, v) { b[o] = v & 0xFF; b[o + 1] = (v >>> 8) & 0xFF; }
   function wr32(b, o, v) { b[o] = v & 0xFF; b[o + 1] = (v >>> 8) & 0xFF; b[o + 2] = (v >>> 16) & 0xFF; b[o + 3] = (v >>> 24) & 0xFF; }
   const vaToFile = (va) => ((va - XIP_VA_BASE) >>> 0) + XIP_FILE_START;
+  const vaToFileAt = (va, xipStart) => ((va - XIP_VA_BASE) >>> 0) + xipStart;
 
   function bytesEq(a, aOff, b, bOff, len) {
     for (let i = 0; i < len; i++) if (a[aOff + i] !== b[bOff + i]) return false;
@@ -792,6 +803,7 @@
   }
 
   function resolveSymbols(rom) {
+    if (isMyLabRom(rom)) return resolveMyLabSymbols(rom);
     const xip = rom.subarray(XIP_FILE_START, XIP_FILE_END);
     const xipEnd = xipUsedEnd(rom);
     const xip_slack_va = (XIP_VA_BASE + ((xipEnd + 63) & ~63)) >>> 0;
@@ -1123,8 +1135,11 @@
 
     const wave = pram_main_mode ? 'Wave1' : (stock_bl_max_duty >= 310 ? 'Wave3' : 'Wave2');
     return {
-      wave, pram_main_mode, xip_slack_va, stock_bl_lut_va, stock_bl_max_duty, rom_font_bitmaps, bg_obj_id,
-      stock_settings_rows, reg_save_cfg, reg_audio_gain, reg_idle_base, reg_bl_state, reg_snd_tempo_div,
+      wave, is_mylab: false, xip_file_start: XIP_FILE_START,
+      xip_slack_end_va: (XIP_VA_BASE + (XIP_FILE_END - XIP_FILE_START)) >>> 0,
+      fb_height: 128, pram_main_mode, xip_slack_va, stock_bl_lut_va, stock_bl_max_duty, rom_font_bitmaps, bg_obj_id,
+      stock_settings_rows, stock_mylab_settings_rows: [[0, 0], [0, 0], [0, 0], [0, 0]],
+      reg_save_cfg, reg_stock_cfg_byte: 0, reg_audio_gain, reg_idle_base, reg_bl_state, reg_snd_tempo_div,
       reg_dial_prev, reg_adc_ready_flag, reg_snd_tick, reg_fps_stat, reg_tick_80hz, reg_fb_ptr, reg_spi_lcd_handle,
       ptr_settings_obj, ptr_sound_obj, ptr_contrast_obj, scratch_base, fn_adc_update, fn_lcd_dma_rect,
       fn_lcd_set_window, fn_timer_cfg_ptr, fn_timer_apply, fn_timer_stop, fn_btn_trig, fn_sfx_play, fn_state_set,
@@ -1133,12 +1148,360 @@
       fn_set_next_scene, fn_menu_get_item, fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end,
       main_adc_call, dma_clear_entry, te_wait_loop1_nop, fb_clear_rgb, fb_layer0, fb_layer0_ret, fb_layer1,
       uart0_bx_lr_sites, uart0_printf_sites, boot_printf_va, dial_systick_va, audio_systick_va, idle_epilogue_va,
-      idle_timeouts_va, fn_bl_set, fn_bl_on_ubfx, boot_contrast_site, setup_bl_mov3_sites, fn_audio_set,
-      boot_sound_site, bl_ui_init_patch, bl_ui_update_patch: [blUpdStart, blUpdEpi], bl_ui_draw,
-      snd_ui_init_patch, snd_ui_update_patch: [sndUpdStart, sndUpdEpi], snd_ui_draw,
-      set_menu_tbl_va, set_menu_cnt_va,
+      idle_timeouts_va, fn_bl_set, fn_bl_on_ubfx, boot_contrast_site, boot_contrast_sound_combined: false,
+      extra_boot_contrast_sites: [], setup_bl_mov3_sites, fn_audio_set, boot_sound_site, extra_boot_sound_sites: [], bl_ui_init_patch, bl_ui_update_patch: [blUpdStart, blUpdEpi],
+      bl_ui_draw, snd_ui_init_patch, snd_ui_update_patch: [sndUpdStart, sndUpdEpi], snd_ui_draw,
+      set_menu_tbl_va, set_menu_cnt_va, set_menu_tbl_ref2_va: null, set_menu_cnt_ref2_va: null,
       set_item_sel_patch: [set_item_sel_va, set_item_sel_end, set_item_sel_branch],
       set_switch_tail_patch: [set_switch_tail_va, (set_switch_tail_va + 12) >>> 0, set_switch_exit],
+      set_ui_draw,
+    };
+  }
+
+  function resolveMyLabSymbols(rom) {
+    const xip = rom.subarray(MYLAB_XIP_FILE_START, MYLAB_XIP_FILE_END);
+    const slackLimit = 0x87000;
+    let xipEnd = slackLimit;
+    while (xipEnd > 0 && xip[xipEnd - 1] === 0xFF) xipEnd--;
+    const xip_slack_va = (XIP_VA_BASE + ((xipEnd + 63) & ~63)) >>> 0;
+    const xip_slack_end_va = (XIP_VA_BASE + slackLimit) >>> 0;
+
+    const blLutPrefix = [15, 0, 30, 0, 45, 0, 55, 0, 65, 0, 80, 0, 95, 0];
+    const stock_bl_lut_va = findExact(xip, blLutPrefix)[0];
+    if (!stock_bl_lut_va) throw new Error('Signature not found: MyLab stock_bl_lut');
+    const stock_bl_max_duty = rd16(xip, (stock_bl_lut_va - XIP_VA_BASE) + 14);
+
+    const font8x8Sig = [
+      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0x40, 0x02, 0x40, 0x02, 0x40, 0x02, 0x40, 0x02, 0x80, 0x02, 0x40, 0x02, 0x40, 0x02, 0x80, 0x02,
+      0x54, 0x09, 0xA0, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    const rom_font_bitmaps = findExact(xip, font8x8Sig)[0];
+    if (!rom_font_bitmaps) throw new Error('Signature not found: MyLab rom_font_bitmaps');
+
+    const dmaStartSig = [0x80, 0xB5, 0x82, 0xB0, 0x84, 0x46, 0x00, 0x20, 0x00, 0x21, 0x7F, 0x22, 0x9F, 0x23, 0xCD, 0xF8, 0x00, 0xC0];
+    const fn_dma_start = findExact(xip, dmaStartSig)[0];
+    if (!fn_dma_start) throw new Error('Signature not found: MyLab fn_dma_start');
+    const fn_lcd_dma_rect = decodeT32Bl(xip, fn_dma_start + 18);
+    const fn_dma_busy = (fn_dma_start - 0x14) >>> 0;
+    const fn_dma_busy_inner = decodeT32Bl(xip, fn_dma_busy + 2);
+
+    const teSig = [0x80, 0xB5, 0x00, 0xBF, 0x1C, 0x20];
+    const dsOff = fn_dma_start - XIP_VA_BASE;
+    const fn_te_wait = findExact(xip.subarray(dsOff, dsOff + 0x40), teSig, fn_dma_start)[0];
+    if (!fn_te_wait) throw new Error('Signature not found: MyLab fn_te_wait');
+    const te_wait_loop1_nop = (fn_te_wait + 0x0C) >>> 0;
+
+    let dma_clear_entry = null;
+    const dcTgt = decodeT32Branch(xip, fn_dma_busy - 4);
+    if (dcTgt !== null && dcTgt >= XIP_VA_BASE && dcTgt < XIP_VA_BASE + 0x84000) {
+      dma_clear_entry = (fn_dma_busy - 4) >>> 0;
+    }
+
+    const lcdRectBls = findBlsInRange(xip, fn_lcd_dma_rect, 0x40);
+    const fn_lcd_write_cmd = lcdRectBls.map((x) => x[1]).find((t) => t > fn_lcd_dma_rect && t < fn_lcd_dma_rect + 0x100);
+    const setWinSig = [0x2D, 0xE9, 0xF0, 0x41, 0x82, 0xB0];
+    const wcOff = fn_lcd_write_cmd - XIP_VA_BASE;
+    const fn_lcd_set_window = findExact(xip.subarray(wcOff, wcOff + 0x120), setWinSig, fn_lcd_write_cmd)[0];
+    if (!fn_lcd_set_window) throw new Error('Signature not found: MyLab fn_lcd_set_window');
+
+    const reg_spi_lcd_handle = findMovwMovtSram(xip, fn_lcd_write_cmd, 0x80)[0];
+    const winBls = findBlsInRange(xip, fn_lcd_write_cmd, 0x80);
+    const fn_spi_ready = winBls[0][1], fn_spi_reconf = winBls[2][1], fn_gpio_set = winBls[4][1], fn_spi_tx = winBls[5][1];
+
+    const fbClrSig = [0x04, 0x39, 0x4F, 0xF4, 0x20, 0x52, 0x00, 0xBF, 0x01, 0x3A, 0x41, 0xF8, 0x04, 0x0F, 0xFB, 0xD1];
+    const fb_clear_rgb = findExact(xip, fbClrSig)[0];
+    const fb_layer0 = (fb_clear_rgb + 0x3A) >>> 0;
+    const fb_layer0_ret = (fb_clear_rgb + 0x4A) >>> 0;
+    const fb_layer1 = (fb_clear_rgb + 0x62) >>> 0;
+    const reg_fb_ptr = findMovwMovtSram(xip, fb_clear_rgb - 0x40, 0x40)[0];
+    const fn_fb_zero_fill = (fb_clear_rgb - 0x3C) >>> 0;
+    let fn_fb_get_ptr = 0;
+    for (let o = 0; o + 12 <= xip.length; o += 2) {
+      const va = (XIP_VA_BASE + o) >>> 0;
+      if (decodeMovwMovt(xip, va) === reg_fb_ptr && rd16(xip, o + 8) === 0x6800 && rd16(xip, o + 10) === 0x4770) {
+        fn_fb_get_ptr = va;
+        break;
+      }
+    }
+
+    let blLutRef = 0;
+    for (let o = 0; o + 8 <= slackLimit; o += 2) {
+      const va = (XIP_VA_BASE + o) >>> 0;
+      if (decodeMovwMovt(xip, va) === stock_bl_lut_va) { blLutRef = va; break; }
+    }
+    let fn_bl_set = 0;
+    for (let d = 2; d <= 0x80; d += 2) {
+      const cand = (blLutRef - d) >>> 0;
+      const o = cand - XIP_VA_BASE;
+      if (rd16(xip, o) === 0xB580 && (rd16(xip, o + 2) & 0xFF80) === 0xB080) { fn_bl_set = cand; break; }
+    }
+    if (!fn_bl_set) throw new Error('Signature not found: MyLab fn_bl_set');
+    const blOff = fn_bl_set - XIP_VA_BASE;
+    const fn_bl_on_ubfx = findExact(xip.subarray(blOff, blOff + 0x240), [0xC0, 0xF3, 0x42, 0x00], fn_bl_set)[0];
+    const reg_bl_state = findMovwMovtSram(xip, fn_bl_set, 0x60)[0];
+    const blSetBls = findBlsInRange(xip, fn_bl_set, (fn_bl_on_ubfx - fn_bl_set - 0x20));
+    const fn_timer_cfg_ptr = blSetBls[blSetBls.length - 2][1], fn_timer_apply = blSetBls[blSetBls.length - 1][1], fn_timer_stop = (fn_timer_apply + 0x54) >>> 0;
+
+    const audSetSig = [0x85, 0xB0, 0x04, 0x90, 0x64, 0x20, 0xAD, 0xF8, 0x0E, 0x00, 0x04, 0x98, 0x02, 0x90, 0x03, 0x28];
+    const fn_audio_set = findExact(xip, audSetSig)[0];
+    const reg_audio_gain = findMovwMovtSram(xip, fn_audio_set + 0x68, 0x30)[0];
+
+    const saveCallerSig = [0x00, 0x79, 0x40, 0x08, 0xC0, 0x07, 0x58, 0xB1, 0xFF, 0xE7, 0x01, 0x20];
+    const saveCaller = findExact(xip, saveCallerSig)[0];
+    const fn_save_flash = decodeT32Bl(xip, saveCaller + 12);
+
+    const audStHit = findMasked(xip, [0xC9, 0x88, 0x88, 0x42, 0x00, 0xDB], [0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xFF])
+      .find((va) => findBlsInRange(xip, va, 0x18).length > 0);
+    let audio_systick_va = 0;
+    for (let d = 2; d <= 0x50; d += 2) {
+      const cand = (audStHit - d) >>> 0;
+      const o = cand - XIP_VA_BASE;
+      const prev = o >= 2 ? rd16(xip, o - 2) : 0;
+      if (rd16(xip, o) === 0xB580 && (o < 2 || prev === 0 || prev === 0xBD80 || prev === 0x4770)) {
+        audio_systick_va = cand;
+        break;
+      }
+    }
+    const audStSram = findMovwMovtSram(xip, audio_systick_va, 0x60);
+    const reg_snd_tick = audStSram[0];
+    const reg_snd_tempo_div = (audStSram[1] + 6) >>> 0;
+    const fn_audio_step = findBlsInRange(xip, audStHit, 0x18)[0][1];
+
+    const sndInitVa = findMovwMovtSram(xip, fn_audio_step, 0x20)[0];
+    const reg_adc_ready_flag = (sndInitVa - 2) >>> 0;
+    let fn_adc_update = 0;
+    for (let o = 0; o + 0x30 <= slackLimit; o += 2) {
+      if (rd16(xip, o) === 0xB580) {
+        const va = (XIP_VA_BASE + o) >>> 0;
+        const srams = findMovwMovtSram(xip, va, 0x34);
+        if (srams.length >= 2 && srams[0] === reg_adc_ready_flag + 1 && srams[1] === reg_adc_ready_flag) {
+          fn_adc_update = va;
+          break;
+        }
+      }
+    }
+
+    const swTailSig = [0x06, 0x98, 0x47, 0xF6, 0xF0, 0x71, 0x88, 0x42];
+    const tblCntSig = [0x51, 0x60, 0x04, 0x21, 0x11, 0x60];
+    const set_switch_tail_va = findExact(xip, swTailSig).find((va) => bytesEq(xip, va - XIP_VA_BASE + 0x34, tblCntSig, 0, 6));
+    const set_menu_tbl_va = (set_switch_tail_va + 0x2C) >>> 0;
+    const set_menu_cnt_va = (set_menu_tbl_va + 0x0A) >>> 0;
+    const set_menu_cnt_ref2_va = (set_switch_tail_va + 0xD6) >>> 0;
+    const set_menu_tbl_ref2_va = (set_switch_tail_va + 0xE2) >>> 0;
+    const set_item_sel_va = (set_switch_tail_va + 0x1A4) >>> 0;
+    const set_item_sel_end = (set_item_sel_va + 0x22) >>> 0;
+    const set_item_sel_skip = (set_item_sel_va + 0x64) >>> 0;
+
+    const decodeT16B = (va) => {
+      const hw = rd16(xip, va - XIP_VA_BASE);
+      let imm = (hw & 0x7FF) << 1;
+      if (imm & 0x800) imm -= 0x1000;
+      return (va + 4 + imm) >>> 0;
+    };
+    const set_switch_exit = decodeT16B(set_switch_tail_va + 12);
+
+    const stockMenuTblVa = decodeMovwMovt(xip, set_menu_tbl_va);
+    const stock_mylab_settings_rows = [];
+    for (let r = 0; r < 4; r++) {
+      const base = (stockMenuTblVa - XIP_VA_BASE) + r * 8;
+      stock_mylab_settings_rows.push([rd32(xip, base), rd32(xip, base + 4)]);
+    }
+    const sndSceneId = stock_mylab_settings_rows[0][1];
+    const blSceneId = stock_mylab_settings_rows[1][1];
+
+    const ptr_settings_obj = findMovwMovtSram(xip, set_switch_tail_va + 0x0E, 0x20)[0];
+    const selBls = findBlsInRange(xip, set_item_sel_va, 0x44);
+    const fn_set_next_scene = selBls[0][1];
+    const fn_state_set = selBls[2][1];
+    const fn_substate_set = (fn_state_set + 0x30) >>> 0;
+
+    const psidBytes = Array.from('PSID_SETTING_SETSOUNDLEVEL\0', (c) => c.charCodeAt(0));
+    const psidSndStr = findExact(xip, psidBytes)[0];
+    const psidStrLe = [psidSndStr & 0xFF, (psidSndStr >>> 8) & 0xFF, (psidSndStr >>> 16) & 0xFF, (psidSndStr >>> 24) & 0xFF];
+    const psidSndRef = findExact(xip, psidStrLe)[0];
+    const scanStart = Math.max(0, (psidSndRef - XIP_VA_BASE) - 28 * 35);
+    const scanEnd = Math.min(slackLimit - 28, (psidSndRef - XIP_VA_BASE) + 28 * 10);
+
+    const findScene = (sid) => {
+      for (let o = scanStart; o + 24 <= scanEnd; o += 4) {
+        if (rd32(xip, o + 4) === sid) {
+          const init = (rd32(xip, o + 8) & ~1) >>> 0;
+          const upd = (rd32(xip, o + 12) & ~1) >>> 0;
+          const draw = (rd32(xip, o + 16) & ~1) >>> 0;
+          if (init >= XIP_VA_BASE && init < XIP_VA_BASE + 0x84000 && draw >= XIP_VA_BASE && draw < XIP_VA_BASE + 0x84000) {
+            return [init, upd, draw];
+          }
+        }
+      }
+      throw new Error(`MyLab scene 0x${sid.toString(16)} not found`);
+    };
+    const [snd_scene_init, snd_scene_upd, snd_ui_draw] = findScene(sndSceneId);
+    const [bl_scene_init, bl_scene_upd, bl_ui_draw] = findScene(blSceneId);
+
+    const fn_scene_draw = findBlsInRange(xip, bl_ui_draw, 0x18)[0][1];
+    const fn_spr_clear_all = (fn_scene_draw - 0x1A4) >>> 0;
+    let set_ui_draw = 0;
+    for (let o = 0; o + 0x18 <= slackLimit; o += 2) {
+      const va = (XIP_VA_BASE + o) >>> 0;
+      if (rd16(xip, o) === 0xB580 && decodeMovwMovt(xip, va + 2) === ptr_settings_obj && decodeT32Bl(xip, va + 0x0E) === fn_scene_draw) {
+        set_ui_draw = va;
+        break;
+      }
+    }
+
+    const blInitSram = findMovwMovtSram(xip, bl_scene_init, 0xF0);
+    const ptr_contrast_obj = blInitSram[0], reg_idle_base = blInitSram[1], saveBase = blInitSram[2];
+    const reg_stock_cfg_byte = (saveBase + 0x0C) >>> 0;
+    const reg_save_cfg = (saveBase + 0x34) >>> 0;
+    const ptr_sound_obj = findMovwMovtSram(xip, snd_scene_init, 0x80)[0];
+    const blInitBls = findBlsInRange(xip, bl_scene_init, 0xE0);
+    const fn_spr_spawn = blInitBls[5][1];
+
+    const firstSpawnCall = blInitBls[5][0];
+    let bg_obj_id = 0x151;
+    for (let back = 4; back <= 20; back += 2) {
+      const o = (firstSpawnCall - back - XIP_VA_BASE) >>> 0;
+      const h1 = rd16(xip, o), h2 = rd16(xip, o + 2);
+      if ((h1 & 0xFBF0) === 0xF240 && (h2 & 0x8000) === 0 && ((h2 >> 8) & 0xF) === 2) {
+        bg_obj_id = ((h1 & 0xF) << 12) | (((h1 >> 10) & 1) << 11) | (((h2 >> 12) & 7) << 8) | (h2 & 0xFF);
+        break;
+      }
+    }
+
+    const findInitSavePatch = (initVa) => {
+      const base = initVa - XIP_VA_BASE;
+      const tailSig = [0x00, 0x68, 0x41, 0x63, 0x08, 0x46];
+      for (let rel = 0x60; rel < 0x140; rel += 2) {
+        const va = (initVa + rel) >>> 0;
+        if (decodeMovwMovt(xip, va) === saveBase) {
+          const s = base + rel;
+          for (let endRel = 0x20; endRel <= 0x44; endRel += 2) {
+            if (s + endRel + 6 <= xip.length && bytesEq(xip, s + endRel, tailSig, 0, 6)) {
+              return [va, (va + endRel + 6) >>> 0];
+            }
+          }
+        }
+      }
+      throw new Error('MyLab save-load site in init not found');
+    };
+    const bl_ui_init_patch = findInitSavePatch(bl_scene_init);
+    const snd_ui_init_patch = findInitSavePatch(snd_scene_init);
+
+    const blUpdInner = findBlsInRange(xip, bl_scene_upd, 0x48)[1][1];
+    const sndUpdInner = findBlsInRange(xip, snd_scene_upd, 0x48)[1][1];
+    const findUpdHook = (fnVa) => {
+      const base = fnVa - XIP_VA_BASE;
+      let hookStart = null, btnTrig = 0, sfxPlay = 0, epi = null;
+      for (let rel = 0x60; rel < 0x240; rel += 2) {
+        const va = (fnVa + rel) >>> 0;
+        const o = base + rel;
+        if (hookStart === null && rd16(xip, o) === 0x2001) {
+          const t = decodeT32Bl(xip, va + 2);
+          if (t !== null) { hookStart = va; btnTrig = t; }
+        }
+        if (hookStart !== null && sfxPlay === 0 && rd16(xip, o) === 0x2164) {
+          const t = decodeT32Bl(xip, va + 2);
+          if (t !== null) sfxPlay = t;
+        }
+        if (rd16(xip, o) === 0xB00A && rd16(xip, o + 2) === 0xBD80) {
+          epi = va;
+          break;
+        }
+      }
+      return [hookStart, epi, btnTrig, sfxPlay];
+    };
+    const [blUpdStart, blUpdEpi, fn_btn_trig, fn_sfx_play] = findUpdHook(blUpdInner);
+    const [sndUpdStart, sndUpdEpi] = findUpdHook(sndUpdInner);
+
+    const scratch_base = (reg_fb_ptr + 0x0C) >>> 0;
+    const boot_printf_va = findExact(xip, [0x83, 0xB0, 0x80, 0xB5, 0x85, 0xB0, 0x09, 0x93, 0x08, 0x92, 0x07, 0x91, 0x03, 0x90])[0];
+    const uart0_hw_init = (findExact(xip, [0x4A, 0xF2, 0x00, 0x01, 0xC4, 0xF2, 0x00, 0x01, 0x11, 0x60])[0] - 16) >>> 0;
+
+    const uart0_bx_lr_sites = [uart0_hw_init];
+    const uart0_printf_sites = [];
+    const u0Off = uart0_hw_init - XIP_VA_BASE;
+    const pfs = [];
+    for (let rel = 0x300; rel < 0x560; rel += 2) {
+      if (u0Off + rel + 4 <= xip.length && bytesEq(xip, u0Off + rel, [0x83, 0xB0, 0x80, 0xB5], 0, 4)) {
+        pfs.push((uart0_hw_init + rel) >>> 0);
+      }
+    }
+    if (pfs.length >= 2) {
+      uart0_printf_sites.push(pfs[0], pfs[1]);
+      if (rd16(xip, pfs[0] - 0x38 - XIP_VA_BASE) === 0xB580) uart0_bx_lr_sites.push((pfs[0] - 0x38) >>> 0);
+    }
+    for (const [offA, offB] of [[0x7C, 0x6C], [0xE8, 0xD8], [0x100, 0xF0]]) {
+      if (rd16(xip, (uart0_hw_init + offA) - XIP_VA_BASE) === 0xB580) uart0_bx_lr_sites.push((uart0_hw_init + offA) >>> 0);
+      else if (rd16(xip, (uart0_hw_init + offB) - XIP_VA_BASE) === 0xB580) uart0_bx_lr_sites.push((uart0_hw_init + offB) >>> 0);
+    }
+
+    const main_sync_start = findCallersOf(xip, fn_te_wait)[0];
+    const reg_tick_80hz = findMovwMovtSram(xip, main_sync_start + 4, 0x20)[0];
+    const reg_fps_stat = (reg_tick_80hz - 0x14) >>> 0;
+    const main_sync_end = (main_sync_start + 0x6C) >>> 0;
+    const main_adc_call = findCallersOf(xip, fn_adc_update).find((c) => c < main_sync_start && main_sync_start - c < 0x140);
+    const idleHit = findExact(xip, [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81])[0];
+    const idle_timeouts_va = idleHit || null;
+    const idle_epilogue_va = idleHit ? ((idleHit - 0x40) >>> 0) : null;
+
+    const setup_bl_mov3_sites = [];
+    const allBootContrast = [];
+    for (const c of findCallersOf(xip, fn_bl_set)) {
+      const co = c - XIP_VA_BASE;
+      if (rd16(xip, co - 2) === 0x2003) setup_bl_mov3_sites.push((c - 2) >>> 0);
+      if (c >= XIP_VA_BASE + 0x14 && findMovwMovtSram(xip, c - 0x12, 0x12).includes(saveBase)) {
+        for (let back = 8; back <= 0x14; back += 2) {
+          if (decodeMovwMovt(xip, c - back) === saveBase) {
+            if (decodeT32Bl(xip, c + 14) === fn_audio_set) {
+              allBootContrast.push([(c - back) >>> 0, (c + 18) >>> 0, true]);
+            } else {
+              allBootContrast.push([(c - back) >>> 0, (c + 4) >>> 0, false]);
+            }
+            break;
+          }
+        }
+      }
+    }
+    const boot_contrast_site = allBootContrast.length ? [allBootContrast[0][0], allBootContrast[0][1]] : null;
+    const boot_contrast_sound_combined = allBootContrast.length ? allBootContrast[0][2] : false;
+    const extra_boot_contrast_sites = allBootContrast.slice(1);
+
+    const allBootSound = [];
+    for (const c of findCallersOf(xip, fn_audio_set)) {
+      if (c >= XIP_VA_BASE + 0x14 && findMovwMovtSram(xip, c - 0x12, 0x12).includes(saveBase)) {
+        for (let back = 8; back <= 0x14; back += 2) {
+          if (decodeMovwMovt(xip, c - back) === saveBase) {
+            allBootSound.push([(c - back) >>> 0, (c + 4) >>> 0]);
+            break;
+          }
+        }
+      }
+    }
+    const boot_sound_site = allBootSound.length ? allBootSound[0] : null;
+    const extra_boot_sound_sites = allBootSound.slice(1);
+
+    return {
+      wave: 'MyLab', is_mylab: true, xip_file_start: MYLAB_XIP_FILE_START, xip_slack_end_va,
+      fb_height: 160, pram_main_mode: false, xip_slack_va, stock_bl_lut_va, stock_bl_max_duty,
+      rom_font_bitmaps, bg_obj_id, stock_settings_rows: [[0,0,0,0,0,0],[0,0,0,0,0,0],[0,0,0,0,0,0]],
+      stock_mylab_settings_rows, reg_save_cfg, reg_stock_cfg_byte, reg_audio_gain, reg_idle_base,
+      reg_bl_state, reg_snd_tempo_div, reg_dial_prev: 0, reg_adc_ready_flag, reg_snd_tick, reg_fps_stat,
+      reg_tick_80hz, reg_fb_ptr, reg_spi_lcd_handle, ptr_settings_obj, ptr_sound_obj, ptr_contrast_obj,
+      scratch_base, fn_adc_update, fn_lcd_dma_rect, fn_lcd_set_window, fn_timer_cfg_ptr, fn_timer_apply,
+      fn_timer_stop, fn_btn_trig, fn_sfx_play, fn_state_set, fn_substate_set, fn_scene_draw, fn_spr_clear_all,
+      fn_spr_spawn, fn_dma_busy, fn_dma_busy_inner, fn_dma_start, fn_te_wait, fn_audio_step, fn_save_flash,
+      fn_spi_ready, fn_spi_reconf, fn_spi_tx, fn_gpio_set, fn_set_next_scene, fn_menu_get_item: 0,
+      fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end, main_adc_call, dma_clear_entry,
+      te_wait_loop1_nop, fb_clear_rgb, fb_layer0, fb_layer0_ret, fb_layer1, uart0_bx_lr_sites,
+      uart0_printf_sites, boot_printf_va, dial_systick_va: 0, audio_systick_va, idle_epilogue_va,
+      idle_timeouts_va, fn_bl_set, fn_bl_on_ubfx, boot_contrast_site, boot_contrast_sound_combined,
+      extra_boot_contrast_sites, setup_bl_mov3_sites, fn_audio_set, boot_sound_site, extra_boot_sound_sites, bl_ui_init_patch,
+      bl_ui_update_patch: [blUpdStart, blUpdEpi], bl_ui_draw, snd_ui_init_patch,
+      snd_ui_update_patch: [sndUpdStart, sndUpdEpi], snd_ui_draw, set_menu_tbl_va, set_menu_cnt_va,
+      set_menu_tbl_ref2_va, set_menu_cnt_ref2_va,
+      set_item_sel_patch: [set_item_sel_va, set_item_sel_end, set_item_sel_skip],
+      set_switch_tail_patch: [set_switch_tail_va, (set_switch_tail_va + 14) >>> 0, set_switch_exit],
       set_ui_draw,
     };
   }
@@ -1175,27 +1538,29 @@
     return [hw1 & 0xFF, hw1 >> 8, hw2 & 0xFF, hw2 >> 8];
   }
 
-  function writePatchPadNops(opt, va, endVa, code) {
+  function writePatchPadNops(opt, xipStart, va, endVa, code) {
     const span = endVa - va;
     if (code.length > span || ((span - code.length) & 1) !== 0) {
       throw new Error(`Patch mismatch at 0x${va.toString(16)}: len ${code.length} > span ${span}`);
     }
-    const off = vaToFile(va);
+    const off = vaToFileAt(va, xipStart);
     opt.set(code, off);
     for (let p = off + code.length; p < off + span; p += 2) { opt[p] = 0x00; opt[p + 1] = 0xBF; }
   }
 
-  function buildFill8k() {
+  function buildFillFb(bursts) {
     return [
-      0x2D, 0xE9, 0xF0, 0x47, 0x0A, 0x46, 0x0B, 0x46, 0x0C, 0x46, 0x0D, 0x46, 0x0E, 0x46, 0x0F, 0x46,
-      0x88, 0x46, 0x89, 0x46, 0x4F, 0xF4, 0x80, 0x6A, 0xA0, 0xE8, 0xFC, 0x03, 0xBA, 0xF1, 0x01, 0x0A,
-      0xFA, 0xD1, 0xBD, 0xE8, 0xF0, 0x87,
+      0x2D, 0xE9, 0xF0, 0x47,
+      0x02, 0x46, 0x03, 0x46, 0x04, 0x46, 0x05, 0x46, 0x06, 0x46, 0x07, 0x46, 0x80, 0x46, 0x81, 0x46,
+      ...t32Movw(10, bursts),
+      0xA1, 0xE8, 0xFC, 0x03, 0xBA, 0xF1, 0x01, 0x0A, 0xFA, 0xD1,
+      0xBD, 0xE8, 0xF0, 0x87,
     ];
   }
 
-  function buildLayer0Trampoline(trampVa, fill8kVa, retVa) {
-    const c = [0x01, 0xB5];
-    c.push(...t32Bl(trampVa + c.length, fill8kVa));
+  function buildLayer0Trampoline(trampVa, fillVa, retVa) {
+    const c = [0x01, 0xB5, 0x10, 0x46, 0x19, 0x46];
+    c.push(...t32Bl(trampVa + c.length, fillVa));
     c.push(0x5D, 0xF8, 0x04, 0x0B, 0x5D, 0xF8, 0x04, 0xEB);
     c.push(...t32BW(trampVa + c.length, retVa));
     return c;
@@ -1208,7 +1573,7 @@
     c.push(...t32Bl(va + c.length, fnStart));
     const waitVa = va + c.length;
     c.push(...t32Bl(waitVa, fnBusy));
-    c.push(0x18, 0xB1, ...t16Wfi());
+    c.push(0x08, 0xB1, ...t16Wfi());
     c.push(...t16B(va + c.length, waitVa));
     c.push(0x80, 0xBD);
     return c;
@@ -1220,6 +1585,7 @@
     if (opts.profile === 'stock_visuals') feat |= FEAT_STOCK_VISUALS;
     if (opts.fine_ui_eco) feat |= FEAT_FINE_UI_ECO;
     if (syms.pram_main_mode) feat |= FEAT_WAVE1_PRAM;
+    if (syms.is_mylab) feat |= FEAT_MYLAB;
 
     wr32(payload, 0x008, feat);
     wr32(payload, 0x00C, syms.bg_obj_id);
@@ -1268,12 +1634,27 @@
     wr32(payload, 0x0B0, thumb(syms.fn_menu_get_item));
     wr32(payload, 0x0B4, 0);
 
-    wr16(payload, 0x0B8 + 15 * 2, syms.stock_bl_max_duty);
-    for (let r = 0; r < 3; r++) {
-      for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (r * 6 + c) * 2, syms.stock_settings_rows[r][c]);
+    wr16(payload, OFF_FB_HEIGHT, syms.fb_height);
+    wr32(payload, OFF_REG_STOCK_CFG_BYTE, syms.reg_stock_cfg_byte);
+
+    if (syms.is_mylab) {
+      for (let i = 0; i < 16; i++) wr16(payload, 0x0B8 + i * 2, MYLAB_FINE_BL_LUT[i]);
+      const fpsStrs = [[0x32, 0x30, 0, 0], [0x31, 0x35, 0, 0], [0x31, 0x32, 0, 0]];
+      for (let i = 0; i < 3; i++) payload.set(fpsStrs[i], OFF_STR_FPS_VAL + i * 4);
+      for (let r = 0; r < 4; r++) {
+        wr32(payload, OFF_SETTINGS_MENU_TABLE_MYLAB + r * 8, syms.stock_mylab_settings_rows[r][0]);
+        wr32(payload, OFF_SETTINGS_MENU_TABLE_MYLAB + r * 8 + 4, syms.stock_mylab_settings_rows[r][1]);
+      }
+      wr32(payload, OFF_SETTINGS_MENU_TABLE_MYLAB + 4 * 8, 9);
+      wr32(payload, OFF_SETTINGS_MENU_TABLE_MYLAB + 4 * 8 + 4, 0);
+    } else {
+      wr16(payload, 0x0B8 + 15 * 2, syms.stock_bl_max_duty);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (r * 6 + c) * 2, syms.stock_settings_rows[r][c]);
+      }
+      const ecoRow = [49, 0, 0, 0, 0, 0];
+      for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (3 * 6 + c) * 2, ecoRow[c]);
     }
-    const ecoRow = [49, 0, 0, 0, 0, 0];
-    for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (3 * 6 + c) * 2, ecoRow[c]);
   }
 
   async function inspectRom(rom) {
@@ -1301,28 +1682,26 @@
     let xipUsed = xipUsedEnd(rom);
     let xipSlack = (XIP_FILE_END - XIP_FILE_START) - xipUsed;
     if (mylab) {
-      let end = 0x100000;
-      while (end > 0 && rom[0x111000 + end - 1] === 0xFF) end--;
+      let end = 0x87000;
+      while (end > 0 && rom[MYLAB_XIP_FILE_START + end - 1] === 0xFF) end--;
       xipUsed = end;
-      xipSlack = 0x100000 - end;
+      xipSlack = 0x87000 - end;
     }
     let alreadyPatched = false;
-    if (!mylab) {
-      for (let i = XIP_FILE_START; i + 4 <= XIP_FILE_END; i++) {
-        if (rom[i] === 0x50 && rom[i + 1] === 0x45 && rom[i + 2] === 0x43 && rom[i + 3] === 0x4F) { alreadyPatched = true; break; }
-      }
+    const scanS = mylab ? MYLAB_XIP_FILE_START : XIP_FILE_START;
+    const scanE = mylab ? MYLAB_XIP_FILE_START + 0x87000 : XIP_FILE_END;
+    for (let i = scanS; i + 4 <= scanE; i++) {
+      if (rom[i] === 0x50 && rom[i + 1] === 0x45 && rom[i + 2] === 0x43 && rom[i + 3] === 0x4F) { alreadyPatched = true; break; }
     }
 
     let wave = mylab ? 'MyLab' : (spriteCount >= 2500 ? 'Wave3' : spriteCount >= 1900 ? 'Wave2' : 'Wave1');
     let stockBlMax = mylab ? 160 : 316, pramMain = wave === 'Wave1';
-    if (!mylab) {
-      try {
-        const syms = resolveSymbols(rom);
-        wave = syms.wave;
-        stockBlMax = syms.stock_bl_max_duty;
-        pramMain = syms.pram_main_mode;
-      } catch (_) {}
-    }
+    try {
+      const syms = resolveSymbols(rom);
+      wave = syms.wave;
+      stockBlMax = syms.stock_bl_max_duty;
+      pramMain = syms.pram_main_mode;
+    } catch (_) {}
 
     const languageSizes = sec2Arc.sections.map((s, i) => [ALL_LANG_CODES[i] || '?', s.raw_sz]);
     const hasActiveTbl12 = tbls[12] ? tbls[12].some((b) => b !== 0) : false;
@@ -1354,32 +1733,34 @@
     const arcOff = mylab ? MYLAB_MAIN_ARC2_OFFSET : ARC2_MAIN_OFFSET;
     const saveStart = mylab ? MYLAB_SAVE_AREA_START : SAVE_AREA_START;
     const inputSha256 = await sha256Hex(origRom);
-    const opt = origRom.slice();
+    const opt = new Uint8Array(origRom);
     const hooksApplied = [];
 
-    const wantXip = !mylab && opts.profile !== 'space_compactor' && (opts.power_core || opts.fine_ui_eco);
+    const wantXip = opts.profile !== 'space_compactor' && (opts.power_core || opts.fine_ui_eco);
     let syms = null;
-    if (!mylab) {
-      if (wantXip) syms = resolveSymbols(origRom);
-      else { try { syms = resolveSymbols(origRom); } catch (_) {} }
-    }
+    if (wantXip) syms = resolveSymbols(origRom);
+    else { try { syms = resolveSymbols(origRom); } catch (_) {} }
 
     let xipSlackAdded = 0;
     if (wantXip) {
       const payloadBaseBin = await loadEcoPayload(payloadOverride);
+      const xipBase = syms.xip_file_start;
+      const va2f = (va) => vaToFileAt(va, xipBase);
       let curVa = syms.xip_slack_va;
-      const slackFileStart = vaToFile(curVa);
-      for (let i = slackFileStart; i < XIP_FILE_END; i++) {
+      const slackFileStart = va2f(curVa);
+      const slackFileEnd = va2f(syms.xip_slack_end_va);
+      for (let i = slackFileStart; i < slackFileEnd; i++) {
         if (origRom[i] !== 0xFF) throw new Error('XIP slack region is not erased (0xFF); ROM may already be patched.');
       }
 
       const slack = [];
-      const fill8kVa = curVa;
-      const fill8kCode = buildFill8k();
-      slack.push(...fill8kCode); curVa += fill8kCode.length;
+      const fillVa = curVa;
+      const fillBursts = syms.fb_height >= 160 ? 0x500 : 0x400;
+      const fillCode = buildFillFb(fillBursts);
+      slack.push(...fillCode); curVa += fillCode.length;
 
       const trampL0Va = curVa;
-      const trampL0Code = buildLayer0Trampoline(trampL0Va, fill8kVa, syms.fb_layer0_ret);
+      const trampL0Code = buildLayer0Trampoline(trampL0Va, fillVa, syms.fb_layer0_ret);
       slack.push(...trampL0Code); curVa += trampL0Code.length;
 
       let dmaClrVa = null;
@@ -1392,7 +1773,7 @@
       let w1AdcTrampVa = null;
       if (syms.pram_main_mode) {
         w1AdcTrampVa = curVa;
-        const off = vaToFile(syms.fn_adc_update);
+        const off = va2f(syms.fn_adc_update);
         slack.push(origRom[off], origRom[off + 1], origRom[off + 2], origRom[off + 3]);
         slack.push(...t32BW(w1AdcTrampVa + 4, syms.fn_adc_update + 4));
         curVa += 8;
@@ -1411,98 +1792,125 @@
       const idleTramp = [...t32Bl(idleDimTrampVa, payloadVa + OFF_V2_IDLE_DIM_HOOK), 0x06, 0xB0, 0x80, 0xBD];
       for (let i = 0; i < 8; i++) slack[idleTrampIdx + i] = idleTramp[i];
 
+      if (slackFileStart + slack.length > slackFileEnd) {
+        throw new Error(`Payload (${slack.length} B) exceeds safe XIP slack window (${slackFileEnd - slackFileStart} B)`);
+      }
       xipSlackAdded = slack.length;
       opt.set(slack, slackFileStart);
 
       if (opts.power_core) {
         if (!syms.pram_main_mode) {
           if (syms.main_sync_start !== null && syms.main_sync_end !== null) {
-            writePatchPadNops(opt, syms.main_sync_start, syms.main_sync_end, [
+            writePatchPadNops(opt, xipBase, syms.main_sync_start, syms.main_sync_end, [
               ...t32Bl(syms.main_sync_start, payloadVa + OFF_V2_DIRTY_SYNC_AND_BLIT),
               ...t16B(syms.main_sync_start + 4, syms.main_sync_end),
             ]);
             hooksApplied.push('32-strip dirty-rect partial LCD blit + adaptive WFI');
           }
-          writePatchPadNops(opt, syms.fn_dma_start, syms.fn_dma_start + 0x1A, t32BW(syms.fn_dma_start, payloadVa + OFF_V2_DMA_START_GUARD));
+          writePatchPadNops(opt, xipBase, syms.fn_dma_start, syms.fn_dma_start + 0x1A, t32BW(syms.fn_dma_start, payloadVa + OFF_V2_DMA_START_GUARD));
           hooksApplied.push('ST7735S full-window DMA guard');
           if (syms.main_adc_call !== null) {
-            opt.set(t32Bl(syms.main_adc_call, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), vaToFile(syms.main_adc_call));
+            opt.set(t32Bl(syms.main_adc_call, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), va2f(syms.main_adc_call));
             hooksApplied.push('True SAR ADC HW power-gating (93.3% OFF)');
           }
         } else {
-          writePatchPadNops(opt, syms.fn_dma_busy, syms.fn_dma_busy + 8, t32BW(syms.fn_dma_busy, payloadVa + OFF_V2_W1_DMA_BUSY_WFI));
-          writePatchPadNops(opt, syms.fn_dma_start, syms.fn_dma_start + 0x1A, t32BW(syms.fn_dma_start, payloadVa + OFF_V2_W1_DMA_START_DIRTY));
-          opt.set(t32BW(syms.fn_adc_update, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), vaToFile(syms.fn_adc_update));
+          writePatchPadNops(opt, xipBase, syms.fn_dma_busy, syms.fn_dma_busy + 8, t32BW(syms.fn_dma_busy, payloadVa + OFF_V2_W1_DMA_BUSY_WFI));
+          writePatchPadNops(opt, xipBase, syms.fn_dma_start, syms.fn_dma_start + 0x1A, t32BW(syms.fn_dma_start, payloadVa + OFF_V2_W1_DMA_START_DIRTY));
+          opt.set(t32BW(syms.fn_adc_update, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), va2f(syms.fn_adc_update));
           hooksApplied.push('Wave 1 XIP-entry DMA WFI + 32-strip partial blit + 93% SAR ADC HW gate');
         }
 
-        const teOff = vaToFile(syms.te_wait_loop1_nop);
+        const teOff = va2f(syms.te_wait_loop1_nop);
         if (opt[teOff] === 0x00 && opt[teOff + 1] === 0xBF) {
           opt.set(t16Wfi(), teOff);
           hooksApplied.push('TE sync Loop-1 WFI');
         }
         if (syms.dma_clear_entry !== null && dmaClrVa !== null) {
-          opt.set(t32BW(syms.dma_clear_entry, dmaClrVa), vaToFile(syms.dma_clear_entry));
+          opt.set(t32BW(syms.dma_clear_entry, dmaClrVa), va2f(syms.dma_clear_entry));
           hooksApplied.push('1-DMA boot/wake LCD clear');
         }
-        writePatchPadNops(opt, syms.fb_clear_rgb, syms.fb_clear_rgb + 0x10, t32BW(syms.fb_clear_rgb, fill8kVa));
-        writePatchPadNops(opt, syms.fb_layer0, syms.fb_layer0 + 0x10, t32BW(syms.fb_layer0, trampL0Va));
-        writePatchPadNops(opt, syms.fb_layer1, syms.fb_layer1 + 0x12, t32BW(syms.fb_layer1, fill8kVa));
+        writePatchPadNops(opt, xipBase, syms.fb_clear_rgb, syms.fb_clear_rgb + 0x10, t32BW(syms.fb_clear_rgb, fillVa));
+        writePatchPadNops(opt, xipBase, syms.fb_layer0, syms.fb_layer0 + 0x10, t32BW(syms.fb_layer0, trampL0Va));
+        writePatchPadNops(opt, xipBase, syms.fb_layer1, syms.fb_layer1 + 0x12, t32BW(syms.fb_layer1, fillVa));
         hooksApplied.push('32-byte stmia.w framebuffer clear burst');
 
-        for (const va of syms.uart0_bx_lr_sites) opt.set(t16BxLr(), vaToFile(va));
-        for (const va of syms.uart0_printf_sites) opt.set([...t16BxLr(), ...t16Nop()], vaToFile(va));
-        opt.set([...t16MovsImm(0, 0), ...t16BxLr()], vaToFile(syms.boot_printf_va));
+        for (const va of syms.uart0_bx_lr_sites) opt.set(t16BxLr(), va2f(va));
+        for (const va of syms.uart0_printf_sites) opt.set([...t16BxLr(), ...t16Nop()], va2f(va));
+        opt.set([...t16MovsImm(0, 0), ...t16BxLr()], va2f(syms.boot_printf_va));
         hooksApplied.push('Debug UART0 shutdown (UART1 intact)');
 
-        opt.set(t32BW(syms.dial_systick_va, payloadVa + OFF_V2_DIAL_SYSTICK_HOOK), vaToFile(syms.dial_systick_va));
-        writePatchPadNops(opt, syms.audio_systick_va, syms.audio_systick_va + 6, t32BW(syms.audio_systick_va, payloadVa + OFF_V2_AUDIO_SYSTICK_HOOK));
-        hooksApplied.push('Fast 1 kHz SysTick dial + MUTE CT32B7 stop');
+        if (syms.dial_systick_va !== 0) {
+          opt.set(t32BW(syms.dial_systick_va, payloadVa + OFF_V2_DIAL_SYSTICK_HOOK), va2f(syms.dial_systick_va));
+        }
+        writePatchPadNops(opt, xipBase, syms.audio_systick_va, syms.audio_systick_va + 6, t32BW(syms.audio_systick_va, payloadVa + OFF_V2_AUDIO_SYSTICK_HOOK));
+        hooksApplied.push(syms.dial_systick_va !== 0 ? 'Fast 1 kHz SysTick dial + MUTE CT32B7 stop' : 'Fast 1 kHz SysTick MUTE CT32B7 stop');
 
         if (syms.idle_epilogue_va !== null) {
-          opt.set(t32BW(syms.idle_epilogue_va, idleDimTrampVa), vaToFile(syms.idle_epilogue_va));
+          opt.set(t32BW(syms.idle_epilogue_va, idleDimTrampVa), va2f(syms.idle_epilogue_va));
           hooksApplied.push('Dynamic auto-dim floor + ST7735S IDMON 0x39');
         }
         if (syms.idle_timeouts_va !== null) {
-          writePatchPadNops(opt, syms.idle_timeouts_va, syms.idle_timeouts_va + 10, t32Bl(syms.idle_timeouts_va, payloadVa + OFF_V2_APPLY_IDLE_TIMEOUTS));
+          writePatchPadNops(opt, xipBase, syms.idle_timeouts_va, syms.idle_timeouts_va + 10, t32Bl(syms.idle_timeouts_va, payloadVa + OFF_V2_APPLY_IDLE_TIMEOUTS));
           hooksApplied.push('FPS-aware dynamic idle & DPD timeouts');
         }
       }
 
       if (opts.fine_ui_eco) {
-        opt.set(t32BW(syms.fn_bl_set, payloadVa + OFF_V2_BL_SET), vaToFile(syms.fn_bl_set));
-        opt.set([0xC0, 0xF3, 0x43, 0x00], vaToFile(syms.fn_bl_on_ubfx));
+        opt.set(t32BW(syms.fn_bl_set, payloadVa + OFF_V2_BL_SET), va2f(syms.fn_bl_set));
+        opt.set([0xC0, 0xF3, 0x43, 0x00], va2f(syms.fn_bl_on_ubfx));
         if (syms.boot_contrast_site) {
-          writePatchPadNops(opt, syms.boot_contrast_site[0], syms.boot_contrast_site[1], t32Bl(syms.boot_contrast_site[0], payloadVa + OFF_V2_BOOT_APPLY_CONTRAST));
+          const code = [...t32Bl(syms.boot_contrast_site[0], payloadVa + OFF_V2_BOOT_APPLY_CONTRAST)];
+          if (syms.boot_contrast_sound_combined) {
+            code.push(...t32Bl(syms.boot_contrast_site[0] + 4, payloadVa + OFF_V2_BOOT_APPLY_SOUND));
+          }
+          writePatchPadNops(opt, xipBase, syms.boot_contrast_site[0], syms.boot_contrast_site[1], code);
         }
-        for (const m3 of syms.setup_bl_mov3_sites) opt.set(t16MovsImm(0, 9), vaToFile(m3));
+        for (const [cs, ce, comb] of (syms.extra_boot_contrast_sites || [])) {
+          const code = [...t32Bl(cs, payloadVa + OFF_V2_BOOT_APPLY_CONTRAST)];
+          if (comb) code.push(...t32Bl(cs + 4, payloadVa + OFF_V2_BOOT_APPLY_SOUND));
+          writePatchPadNops(opt, xipBase, cs, ce, code);
+        }
+        for (const m3 of syms.setup_bl_mov3_sites) opt.set(t16MovsImm(0, 9), va2f(m3));
 
-        opt.set(t32BW(syms.fn_audio_set, payloadVa + OFF_V2_AUDIO_SET), vaToFile(syms.fn_audio_set));
+        opt.set(t32BW(syms.fn_audio_set, payloadVa + OFF_V2_AUDIO_SET), va2f(syms.fn_audio_set));
         if (syms.boot_sound_site) {
-          writePatchPadNops(opt, syms.boot_sound_site[0], syms.boot_sound_site[1], t32Bl(syms.boot_sound_site[0], payloadVa + OFF_V2_BOOT_APPLY_SOUND));
+          writePatchPadNops(opt, xipBase, syms.boot_sound_site[0], syms.boot_sound_site[1], t32Bl(syms.boot_sound_site[0], payloadVa + OFF_V2_BOOT_APPLY_SOUND));
+        }
+        for (const [ss2, se2] of (syms.extra_boot_sound_sites || [])) {
+          writePatchPadNops(opt, xipBase, ss2, se2, t32Bl(ss2, payloadVa + OFF_V2_BOOT_APPLY_SOUND));
         }
 
         const [bs, be] = syms.bl_ui_init_patch;
-        writePatchPadNops(opt, bs, be, [...t32Bl(bs, payloadVa + OFF_V2_BRIGHTNESS_INIT_HOOK), ...t16MovsImm(0, 0), ...t16MovsImm(1, 0)]);
+        writePatchPadNops(opt, xipBase, bs, be, [...t32Bl(bs, payloadVa + OFF_V2_BRIGHTNESS_INIT_HOOK), ...t16MovsImm(0, 0), ...t16MovsImm(1, 0)]);
         const [bus, bue] = syms.bl_ui_update_patch;
-        opt.set([...t32Bl(bus, payloadVa + OFF_V2_BRIGHTNESS_UPDATE_HOOK), ...t16B(bus + 4, bue)], vaToFile(bus));
-        opt.set(t32BW(syms.bl_ui_draw, payloadVa + OFF_V2_BRIGHTNESS_DRAW_HOOK), vaToFile(syms.bl_ui_draw));
+        opt.set([...t32Bl(bus, payloadVa + OFF_V2_BRIGHTNESS_UPDATE_HOOK), ...t16B(bus + 4, bue)], va2f(bus));
+        opt.set(t32BW(syms.bl_ui_draw, payloadVa + OFF_V2_BRIGHTNESS_DRAW_HOOK), va2f(syms.bl_ui_draw));
 
         const [ss, se] = syms.snd_ui_init_patch;
-        writePatchPadNops(opt, ss, se, [...t32Bl(ss, payloadVa + OFF_V2_SOUND_INIT_HOOK), ...t16MovsImm(0, 0), ...t16MovsImm(1, 0)]);
+        writePatchPadNops(opt, xipBase, ss, se, [...t32Bl(ss, payloadVa + OFF_V2_SOUND_INIT_HOOK), ...t16MovsImm(0, 0), ...t16MovsImm(1, 0)]);
         const [sus, sue] = syms.snd_ui_update_patch;
-        opt.set([...t32Bl(sus, payloadVa + OFF_V2_SOUND_UPDATE_HOOK), ...t16B(sus + 4, sue)], vaToFile(sus));
-        opt.set(t32BW(syms.snd_ui_draw, payloadVa + OFF_V2_SOUND_DRAW_HOOK), vaToFile(syms.snd_ui_draw));
+        opt.set([...t32Bl(sus, payloadVa + OFF_V2_SOUND_UPDATE_HOOK), ...t16B(sus + 4, sue)], va2f(sus));
+        opt.set(t32BW(syms.snd_ui_draw, payloadVa + OFF_V2_SOUND_DRAW_HOOK), va2f(syms.snd_ui_draw));
 
-        const menuTblVa = (payloadVa + OFF_SETTINGS_MENU_TABLE) >>> 0;
-        opt.set([...t32Movw(1, menuTblVa & 0xFFFF), ...t32Movt(1, menuTblVa >>> 16)], vaToFile(syms.set_menu_tbl_va));
-        opt.set(t16MovsImm(1, 4), vaToFile(syms.set_menu_cnt_va));
+        const menuTblVa = (payloadVa + (syms.is_mylab ? OFF_SETTINGS_MENU_TABLE_MYLAB : OFF_SETTINGS_MENU_TABLE)) >>> 0;
+        opt.set([...t32Movw(1, menuTblVa & 0xFFFF), ...t32Movt(1, menuTblVa >>> 16)], va2f(syms.set_menu_tbl_va));
+        opt.set(t16MovsImm(1, syms.is_mylab ? 5 : 4), va2f(syms.set_menu_cnt_va));
+        if (syms.set_menu_tbl_ref2_va !== null) {
+          opt.set([...t32Movw(1, menuTblVa & 0xFFFF), ...t32Movt(1, menuTblVa >>> 16)], va2f(syms.set_menu_tbl_ref2_va));
+        }
+        if (syms.set_menu_cnt_ref2_va !== null) {
+          opt.set([0x04, 0x28], va2f(syms.set_menu_cnt_ref2_va));
+        }
 
         const [iss, ise, isb] = syms.set_item_sel_patch;
-        writePatchPadNops(opt, iss, ise, [...t32Bl(iss, payloadVa + OFF_V2_SETTINGS_SELECT_HOOK), ...t16B(iss + 4, isb)]);
+        if (syms.is_mylab) {
+          writePatchPadNops(opt, xipBase, iss, ise, [...t32Bl(iss, payloadVa + OFF_V2_SETTINGS_SELECT_HOOK), 0x00, 0xB1, ...t16B(iss + 6, isb)]);
+        } else {
+          writePatchPadNops(opt, xipBase, iss, ise, [...t32Bl(iss, payloadVa + OFF_V2_SETTINGS_SELECT_HOOK), ...t16B(iss + 4, isb)]);
+        }
         const [sts, ste, stb] = syms.set_switch_tail_patch;
-        writePatchPadNops(opt, sts, ste, [...t32Bl(sts, payloadVa + OFF_V2_SETTINGS_SWITCH_TAIL), ...t16B(sts + 4, stb)]);
-        opt.set(t32BW(syms.set_ui_draw, payloadVa + OFF_V2_SETTINGS_DRAW_HOOK), vaToFile(syms.set_ui_draw));
+        writePatchPadNops(opt, xipBase, sts, ste, [...t32Bl(sts, payloadVa + OFF_V2_SETTINGS_SWITCH_TAIL), ...t16B(sts + 4, stb)]);
+        opt.set(t32BW(syms.set_ui_draw, payloadVa + OFF_V2_SETTINGS_DRAW_HOOK), va2f(syms.set_ui_draw));
 
         hooksApplied.push('16-step Brightness, 11-step Sound & 5-row native ECO UI');
       }
@@ -1534,17 +1942,17 @@
     opt.set(newArcBytes, arcOff);
     if (newArcEnd < origArcEnd) opt.fill(0xFF, newArcEnd, origArcEnd);
     if (mylab) {
-      hooksApplied.push(`MyLab 24-section lossless ARC2 compaction + ${locStats.kept_languages.length} language(s) kept (21 DLC packs preserved verbatim, Boot/XIP/SD-Loader/Saves untouched)`);
+      hooksApplied.push(`MyLab 24-section lossless ARC2 compaction + ${locStats.kept_languages.length} language(s) kept (21 DLC packs preserved verbatim; Stage-1 Bootloader, SD Loader & Saves untouched)`);
     }
 
     // Zero-Brick Safety Audit
     const verifiedArc = parseArc2(opt, arcOff);
     const safetyAudit = mylab ? {
-      boot_header_untouched: bytesEq(origRom, 0, opt, 0, MYLAB_MAIN_ARC2_OFFSET),
-      encrypted_pram_untouched: bytesEq(origRom, PRAM_START, opt, PRAM_START, PRAM_END - PRAM_START),
-      dpd_header_untouched: bytesEq(origRom, DPD_START, opt, DPD_START, DPD_END - DPD_START),
+      boot_header_untouched: bytesEq(origRom, 0, opt, 0, MYLAB_XIP_FILE_START),
+      encrypted_pram_untouched: bytesEq(origRom, 0x198000, opt, 0x198000, 0x1000),
+      dpd_header_untouched: bytesEq(origRom, 0x1AE000, opt, 0x1AE000, 0xF000),
       save_area_untouched: bytesEq(origRom, MYLAB_SAVE_AREA_START, opt, MYLAB_SAVE_AREA_START, ROM_SIZE - MYLAB_SAVE_AREA_START),
-      stock_bl_lut_untouched: true,
+      stock_bl_lut_untouched: syms ? bytesEq(origRom, vaToFileAt(syms.stock_bl_lut_va, MYLAB_XIP_FILE_START), opt, vaToFileAt(syms.stock_bl_lut_va, MYLAB_XIP_FILE_START), 16) : true,
       arc2_checksum_valid: verifiedArc.checksumOk,
       arc2_fits_before_saves: arcOff + verifiedArc.totalSize <= MYLAB_SAVE_AREA_START,
     } : {

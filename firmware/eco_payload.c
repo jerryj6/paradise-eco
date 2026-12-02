@@ -14,9 +14,10 @@
 
 /* ---- Feature flags set by Paradise Eco patcher in ECO_CFG.feature_flags ---- */
 #define FEAT_POWER_CORE     (1u << 0) /* WFI, 32-strip partial LCD blit, 93% SAR ADC HW gate, fast SysTick */
-#define FEAT_STOCK_VISUALS  (1u << 1) /* Keep active 27 FPS & skip idle auto-dim/IDMON */
+#define FEAT_STOCK_VISUALS  (1u << 1) /* Keep active stock FPS & skip idle auto-dim/IDMON */
 #define FEAT_FINE_UI_ECO    (1u << 2) /* 16-step BL, 11-step Vol, 5-row native ECO menu */
 #define FEAT_WAVE1_PRAM     (1u << 3) /* Wave 1 PRAM-main hooks (te_wait / dma_start / dma_busy / adc) */
+#define FEAT_MYLAB          (1u << 4) /* Tamagotchi MyLab (128x160 LCD, 60 Hz tick, 0..100 BL PWM, 5-item Settings) */
 
 /* ---- Fixed hardware MMIO addresses (SONiX SNC73410, identical across all waves) ---- */
 #define REG_GPIO_P2_DATA    (*(volatile uint32_t *)0x4001A000u)
@@ -154,13 +155,15 @@ typedef struct __attribute__((packed, aligned(4))) {
     char     str_pwr_lbl[5][6];    /* 0x1BA (30 B) */
     uint8_t  pill_inset[23];       /* 0x1D8 (23 B) */
     uint8_t  arrow_w[11];          /* 0x1EF (11 B) */
-    uint8_t  _pad1[2];             /* 0x1FA..0x1FB -> total 0x1FC (508 B, 4-byte aligned) */
+    uint16_t fb_height;            /* 0x1FA: 128 (Paradise) or 160 (MyLab) */
+    uint32_t reg_stock_cfg_byte;   /* 0x1FC: 0 (Paradise) or save_base+0x0C (MyLab BL/Vol stock byte) */
+    uint32_t settings_menu_table_mylab[5 * 2]; /* 0x200 (40 B): 5x { str_id, scene_id } for MyLab */
 } EcoConfig;
 
 __attribute__((section(".eco_cfg"), used))
 const EcoConfig ECO_CFG = {
     .magic = ECO_CFG_MAGIC,
-    .version = 3u,
+    .version = 4u,
     .feature_flags = FEAT_POWER_CORE | FEAT_FINE_UI_ECO,
     .bg_obj_id = 0x2BAu,
     .fine_bl_lut = { 4, 7, 10, 15, 20, 25, 30, 37, 45, 55, 68, 85, 110, 150, 220, 316 },
@@ -184,6 +187,15 @@ const EcoConfig ECO_CFG = {
     .str_pwr_lbl   = { "DIM", "SLEEP", "FLOOR", "IDLE", "FPS" },
     .pill_inset    = { 6, 4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4, 6 },
     .arrow_w       = { 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1 },
+    .fb_height     = 128u,
+    .reg_stock_cfg_byte = 0u,
+    .settings_menu_table_mylab = {
+        71u, 0x5Fu,
+        72u, 0x60u,
+        73u, 0x5Au,
+        74u, 0x21u,
+        9u,  0x00u,
+    },
 };
 
 /*
@@ -229,8 +241,19 @@ uint32_t v2_ensure_migrated(void) {
     volatile uint32_t *save_p = reg32(c->reg_save_cfg);
     uint32_t cfg = *save_p;
     if ((cfg & V2_MAGIC_BIT) == 0u) {
-        uint32_t old_bl  = cfg & 7u;
-        uint32_t old_vol = (cfg >> 3) & 3u;
+        uint32_t old_bl;
+        uint32_t old_vol;
+        uint32_t keep_low;
+        if (c->reg_stock_cfg_byte != 0u) {
+            uint8_t sb = *reg8(c->reg_stock_cfg_byte);
+            old_bl  = (uint32_t)(sb & 7u);
+            old_vol = (uint32_t)((sb >> 3) & 3u);
+            keep_low = 0u;
+        } else {
+            old_bl  = cfg & 7u;
+            old_vol = (cfg >> 3) & 3u;
+            keep_low = cfg & 0x7Fu;
+        }
         uint32_t fine_bl  = c->migrate_bl[old_bl];
         uint32_t fine_vol = c->migrate_vol[old_vol];
         uint32_t stock_vis = (c->feature_flags & FEAT_STOCK_VISUALS) != 0u;
@@ -238,7 +261,7 @@ uint32_t v2_ensure_migrated(void) {
         uint32_t def_sleep = stock_vis ? 4u : 1u; /* 22.5s if stock visuals, else 8.5s */
         uint32_t def_floor = stock_vis ? 3u : 1u; /* OFF if stock visuals, else duty 5 */
         uint32_t def_idle  = stock_vis ? 2u : 0u; /* STOCK if stock visuals, else MAX */
-        cfg = (cfg & 0x7Fu)
+        cfg = keep_low
             | (fine_bl   << V2_BL_SHIFT)
             | (fine_vol  << V2_VOL_SHIFT)
             | (def_dim   << V2_DIM_SHIFT)
@@ -282,10 +305,11 @@ static void compute_dirty_strips(const EcoConfig *c, const uint16_t *fb, uint32_
     uint32_t valid = (sc->strip_magic == STRIP_MAGIC_VAL);
     uint32_t s_min = 32u;
     uint32_t s_max = 0u;
+    uint32_t strip_words = (c->feature_flags & FEAT_MYLAB) ? 320u : 256u;
 
     for (uint32_t s = 0u; s < 32u; ++s) {
         uint32_t h = 0x811C9DC5u ^ (s * 0x01000193u);
-        const uint32_t *end = wp + 256u;
+        const uint32_t *end = wp + strip_words;
         while (wp < end) {
             uint32_t w0 = wp[0];
             uint32_t w1 = wp[1];
@@ -317,16 +341,17 @@ __attribute__((used))
 void v2_dma_start_guard(const uint16_t *fb) {
     const EcoConfig *c = eco_cfg();
     volatile EcoScratch *sc = eco_scratch(c);
-    if (sc->win_y0 != 0u || sc->win_y1 != 127u) {
-        ((lcd_win_fn)c->fn_lcd_set_window)(0u, 0u, 127u, 127u);
+    uint32_t max_y = (uint32_t)c->fb_height - 1u;
+    if (sc->win_y0 != 0u || (uint32_t)sc->win_y1 != max_y) {
+        ((lcd_win_fn)c->fn_lcd_set_window)(0u, 0u, 127u, max_y);
         sc->win_y0 = 0u;
-        sc->win_y1 = 127u;
+        sc->win_y1 = (uint8_t)max_y;
     }
     sc->strip_magic = 0u;
-    ((lcd_rect_dma_fn)c->fn_lcd_dma_rect)(0u, 0u, 127u, 127u, fb);
+    ((lcd_rect_dma_fn)c->fn_lcd_dma_rect)(0u, 0u, 127u, max_y, fb);
 }
 
-/* Wave 2 & Wave 3 main-loop unified dirty-strip partial blit + adaptive WFI */
+/* Wave 2, Wave 3 & MyLab main-loop unified dirty-strip partial blit + adaptive WFI */
 __attribute__((used))
 void v2_dirty_sync_and_blit(void) {
     const EcoConfig *c = eco_cfg();
@@ -337,34 +362,40 @@ void v2_dirty_sync_and_blit(void) {
 
     volatile uint8_t  *idle_flags   = reg8(c->reg_idle_base + 7u);
     volatile uint16_t *bypass_flags = reg16(c->reg_idle_base + 8u);
-    volatile uint32_t *tick_80hz    = reg32(c->reg_tick_80hz);
+    volatile uint32_t *tick_hz_reg  = reg32(c->reg_tick_80hz);
     volatile uint32_t *save_cfg     = reg32(c->reg_save_cfg);
+
+    uint32_t is_mylab    = (c->feature_flags & FEAT_MYLAB) != 0u;
+    uint32_t bypass_mask = is_mylab ? 4u : 2u;
+    uint32_t idle_div    = is_mylab ? 6u : 8u;   /* 60/6 or 80/8 = 10.00 FPS idle */
+    uint32_t tick_hz     = is_mylab ? 60u : 80u;
+    uint32_t strip_rows  = is_mylab ? 5u : 4u;
 
     uint32_t slept = 0u;
     for (;;) {
-        if ((*bypass_flags & 2u) != 0u) break;
+        if ((*bypass_flags & bypass_mask) != 0u) break;
         uint32_t cfg = *save_cfg;
         uint32_t target = get_active_fps_div(cfg);
         if ((*idle_flags & 0x10u) != 0u) {
             uint32_t imode = (cfg >> V2_IDLE_SHIFT) & 3u;
-            if (imode <= 1u) target = 8u; /* 80/8 = 10.00 FPS idle */
+            if (imode <= 1u) target = idle_div;
         }
-        if (*tick_80hz >= target) break;
+        if (*tick_hz_reg >= target) break;
         slept = 1u;
         __asm volatile("wfi");
     }
 
-    uint32_t ticks = *tick_80hz;
+    uint32_t ticks = *tick_hz_reg;
     if (ticks == 0u) ticks = 1u;
-    *reg32(c->reg_fps_stat) = 80u / ticks;
-    *tick_80hz = 0u;
+    *reg32(c->reg_fps_stat) = tick_hz / ticks;
+    *tick_hz_reg = 0u;
 
     if (s_min > s_max) {
         return;
     }
 
-    uint32_t y0 = s_min << 2;
-    uint32_t y1 = (s_max << 2) + 3u;
+    uint32_t y0 = s_min * strip_rows;
+    uint32_t y1 = s_max * strip_rows + (strip_rows - 1u);
     if (slept == 0u) {
         ((void_fn)c->fn_te_wait)();
     }
@@ -592,21 +623,22 @@ void v2_apply_idle_timeouts(void) {
     if (dim_i > 5u)   dim_i = 1u;
     if (sleep_i > 5u) sleep_i = 1u;
 
-    uint32_t dim_ds   = c->dim_delay_ds[dim_i];
-    uint32_t sleep_ds = c->sleep_delay_ds[sleep_i];
+    uint32_t dim_ds      = c->dim_delay_ds[dim_i];
+    uint32_t sleep_ds    = c->sleep_delay_ds[sleep_i];
+    uint32_t tick_per_ds = (c->feature_flags & FEAT_MYLAB) ? 6u : 8u;
 
     uint32_t dim_frames;
     uint32_t dpd_frames;
     if (dim_i == 5u || dim_ds >= sleep_ds) {
         dim_frames = 0x7FFFu;
-        dpd_frames = (sleep_ds * 8u) / adiv;
+        dpd_frames = (sleep_ds * tick_per_ds) / adiv;
     } else {
-        dim_frames = (dim_ds * 8u) / adiv;
+        dim_frames = (dim_ds * tick_per_ds) / adiv;
         uint32_t tail_ds = sleep_ds - dim_ds;
         if (imode <= 1u) {
             dpd_frames = dim_frames + tail_ds;
         } else {
-            dpd_frames = (sleep_ds * 8u) / adiv;
+            dpd_frames = (sleep_ds * tick_per_ds) / adiv;
         }
     }
 
@@ -656,10 +688,11 @@ void v2_idle_dim_hook(void) {
 
 static void fb_fill_rect(const EcoConfig *c, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t color) {
     uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
+    int32_t fb_h = (int32_t)c->fb_height;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > 128) w = 128 - x;
-    if (y + h > 128) h = 128 - y;
+    if (y + h > fb_h) h = fb_h - y;
     if (w <= 0 || h <= 0) return;
     for (int32_t row = y; row < y + h; ++row) {
         uint16_t *dst = fb + (row << 7) + x;
@@ -670,13 +703,14 @@ static void fb_fill_rect(const EcoConfig *c, int32_t x, int32_t y, int32_t w, in
 }
 
 static void fb_hline(const EcoConfig *c, int32_t x0, int32_t x1, int32_t y, uint16_t color) {
-    if (y < 0 || y >= 128 || x1 < x0) return;
+    if (y < 0 || y >= (int32_t)c->fb_height || x1 < x0) return;
     fb_fill_rect(c, x0, y, x1 - x0 + 1, 1, color);
 }
 
 static void fb_draw_stock_text(const EcoConfig *c, int32_t x, int32_t y, uint16_t color, uint32_t align, uint32_t bold, const char *s) {
     uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
     const uint8_t *font = (const uint8_t *)(uintptr_t)c->rom_font_bitmaps;
+    int32_t fb_h = (int32_t)c->fb_height;
     int32_t pitch = bold ? 8 : 7;
     int32_t len = 0;
     while (s[len] != '\0') len++;
@@ -693,7 +727,7 @@ static void fb_draw_stock_text(const EcoConfig *c, int32_t x, int32_t y, uint16_
             const uint8_t *glyph = font + ((uint32_t)(ch - 0x20u) << 4);
             for (int32_t row = 0; row < 8; ++row) {
                 int32_t py = y + row;
-                if (py < 0 || py >= 128) continue;
+                if (py < 0 || py >= fb_h) continue;
                 uint16_t bits = (uint16_t)glyph[row * 2] | ((uint16_t)glyph[row * 2 + 1] << 8);
                 uint16_t *dst = fb + (py << 7);
                 for (int32_t col = 0; col < 8; ++col) {
@@ -801,10 +835,18 @@ void v2_brightness_update_hook(void) {
     if (btn_trig(4u) != 0u || t >= 200u) {
         uint32_t cfg = v2_ensure_migrated();
         uint32_t leg = (lv >> 2) & 3u;
-        cfg = (cfg & ~((0x0Fu << V2_BL_SHIFT) | 7u))
-            | ((lv & 0x0Fu) << V2_BL_SHIFT)
-            | leg
-            | V2_MAGIC_BIT;
+        if (c->reg_stock_cfg_byte != 0u) {
+            cfg = (cfg & ~(0x0Fu << V2_BL_SHIFT))
+                | ((lv & 0x0Fu) << V2_BL_SHIFT)
+                | V2_MAGIC_BIT;
+            volatile uint8_t *sb = reg8(c->reg_stock_cfg_byte);
+            *sb = (uint8_t)((*sb & ~7u) | leg);
+        } else {
+            cfg = (cfg & ~((0x0Fu << V2_BL_SHIFT) | 7u))
+                | ((lv & 0x0Fu) << V2_BL_SHIFT)
+                | leg
+                | V2_MAGIC_BIT;
+        }
         *reg32(c->reg_save_cfg) = cfg;
         ((save_flash_fn)c->fn_save_flash)(1u);
         sfx_play(1u, 100u);
@@ -879,10 +921,18 @@ void v2_sound_update_hook(void) {
     if (btn_trig(4u) != 0u || t >= 200u) {
         uint32_t cfg = v2_ensure_migrated();
         uint32_t leg = vol_to_legacy_bar(lv);
-        cfg = (cfg & ~((0x0Fu << V2_VOL_SHIFT) | 0x18u))
-            | ((lv & 0x0Fu) << V2_VOL_SHIFT)
-            | (leg << 3)
-            | V2_MAGIC_BIT;
+        if (c->reg_stock_cfg_byte != 0u) {
+            cfg = (cfg & ~(0x0Fu << V2_VOL_SHIFT))
+                | ((lv & 0x0Fu) << V2_VOL_SHIFT)
+                | V2_MAGIC_BIT;
+            volatile uint8_t *sb = reg8(c->reg_stock_cfg_byte);
+            *sb = (uint8_t)((*sb & ~0x18u) | (leg << 3));
+        } else {
+            cfg = (cfg & ~((0x0Fu << V2_VOL_SHIFT) | 0x18u))
+                | ((lv & 0x0Fu) << V2_VOL_SHIFT)
+                | (leg << 3)
+                | V2_MAGIC_BIT;
+        }
         *reg32(c->reg_save_cfg) = cfg;
         ((save_flash_fn)c->fn_save_flash)(1u);
         sfx_play(1u, 100u);
@@ -920,11 +970,13 @@ uint32_t v2_sound_draw_hook(void) {
 /* ---- Native 4th "ECO" Item + 5-Row Scrollable Stock-Styled POWER SETTINGS UI ---- */
 
 __attribute__((used))
-void v2_settings_select_hook(void) {
+uint32_t v2_settings_select_hook(void) {
     const EcoConfig *c = eco_cfg();
     uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
-    int16_t cur = *(volatile int16_t *)((uintptr_t)obj + 0x28u);
-    if (cur == 3) {
+    uint32_t is_mylab = (c->feature_flags & FEAT_MYLAB) != 0u;
+    int16_t cur = *(volatile int16_t *)((uintptr_t)obj + (is_mylab ? 0x24u : 0x28u));
+    int16_t eco_idx = is_mylab ? 4 : 3;
+    if (cur == eco_idx) {
         void *spr_mgr = (void *)(uintptr_t)obj[0x18 / 4];
         ((spr_clear_fn)c->fn_spr_clear_all)(spr_mgr);
         ((spr_spawn_fn)c->fn_spr_spawn)(spr_mgr, 0, c->bg_obj_id, 0u, 0);
@@ -933,11 +985,19 @@ void v2_settings_select_hook(void) {
         ((state_set_fn)c->fn_state_set)(obj, 0xBB8u);
         ((substate_set_fn)c->fn_substate_set)(obj, 0);
         ((sfx_play_fn)c->fn_sfx_play)(0u, 100u);
-        return;
+        return 1u;
+    }
+    if (is_mylab) {
+        if (cur >= 0 && cur < 4) {
+            uint16_t sid = (uint16_t)c->settings_menu_table_mylab[(uint32_t)cur * 2u + 1u];
+            ((set_next_scene_fn)c->fn_set_next_scene)(sid);
+        }
+        return 0u;
     }
     uint16_t *item = ((menu_get_item_fn)c->fn_menu_get_item)((void *)(uintptr_t)obj[0x24 / 4]);
     ((set_next_scene_fn)c->fn_set_next_scene)(item[2]);
     ((state_set_fn)c->fn_state_set)(obj, 0x7FE0u);
+    return 0u;
 }
 
 static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
@@ -989,8 +1049,13 @@ static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
         v2_apply_idle_timeouts();
         ((save_flash_fn)c->fn_save_flash)(1u);
         sfx_play(1u, 100u);
-        *(volatile int16_t *)((uintptr_t)obj + 0x28u) = 3;
-        ((state_set_fn)c->fn_state_set)(obj, 0x3E8u);
+        if ((c->feature_flags & FEAT_MYLAB) != 0u) {
+            *(volatile int16_t *)((uintptr_t)obj + 0x24u) = 4;
+            ((state_set_fn)c->fn_state_set)(obj, 0u);
+        } else {
+            *(volatile int16_t *)((uintptr_t)obj + 0x28u) = 3;
+            ((state_set_fn)c->fn_state_set)(obj, 0x3E8u);
+        }
         ((substate_set_fn)c->fn_substate_set)(obj, 0);
     }
 }
@@ -1023,7 +1088,11 @@ static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
 
     uint8_t sel = eco_scratch(c)->pwr_row;
     if (sel >= 5u) sel = 0u;
-    uint32_t top = (sel >= 4u) ? 1u : 0u;
+    uint32_t show_all = (c->fb_height >= 160u);
+    uint32_t n_slots  = show_all ? 5u : 4u;
+    uint32_t top      = show_all ? 0u : ((sel >= 4u) ? 1u : 0u);
+    int32_t  y_base   = show_all ? 10 : 7;
+    uint32_t y_step   = show_all ? 29u : 28u;
 
     const char *vals[5] = {
         c->str_dim_val[dim_i],
@@ -1033,9 +1102,9 @@ static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
         c->str_fps_val[fps_i],
     };
 
-    for (uint32_t slot = 0u; slot < 4u; ++slot) {
+    for (uint32_t slot = 0u; slot < n_slots; ++slot) {
         uint32_t r = top + slot;
-        int32_t py = 7 + (int32_t)(slot * 28u);
+        int32_t py = y_base + (int32_t)(slot * y_step);
         uint32_t is_sel = (r == sel);
         fb_draw_stock_pill(c, py);
         if (is_sel) {

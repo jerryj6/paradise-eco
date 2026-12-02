@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Bundle Paradise Eco Web Studio + clean-room eco_payload.bin + GPL-3.0 flashapp.bin
- * into a single self-contained offline HTML file (`dist/ParadiseEco-v1.0.0.html`),
+ * into a single self-contained offline HTML file (`dist/ParadiseEco-v1.1.0.html`),
  * mirroring the zero-install convenience of Paramix Studio's single-file release.
  */
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ const webDir = path.join(root, 'web');
 const fwDir = path.join(root, 'firmware');
 const distDir = path.join(root, 'dist');
 
-const pkgVersion = '1.0.0';
+const pkgVersion = '1.1.0';
 const htmlRaw = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
 const cssRaw = fs.readFileSync(path.join(webDir, 'styles.css'), 'utf8');
 const engineRaw = fs.readFileSync(path.join(webDir, 'engine-web.js'), 'utf8');

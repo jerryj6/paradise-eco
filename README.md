@@ -32,7 +32,7 @@
 **Paradise Eco** takes your own legally dumped 16 MiB Tamagotchi Paradise (or MyLab) `.bin` ROM — or dumps it live over a 3.3V USB-UART cable — and builds a verified, **0%-brick-risk** optimized ROM that:
 
 1. **Extends AAA battery life by ~3.5×–5× in daily care** via ARMv7-M Normal-Sleep `WFI` clock-gating, 32-strip dirty-rect partial ST7735S LCD blits (`-76.7%` SPI0 DMA), true 93.3%-OFF SAR ADC hardware power-gating, fast 1 kHz SysTick callbacks, unused debug `UART0` shutdown, dynamic auto-dim floor, and ST7735S Hardware Idle Mode (`IDMON 0x39`).
-2. **Upgrades on-device settings in Bandai's native aesthetic** with **16-step fine brightness** (`4..316` wave-calibrated PWM), **11-step perceptual volume** (`0..100%` with `CT32B7` hard-stop on MUTE), and a native 4th **`ECO`** menu inside `SETTINGS` (`DIM`, `SLEEP`, `FLOOR`, `IDLE`, `FPS`).
+2. **Upgrades on-device settings in Bandai's native aesthetic** with **16-step fine brightness** (`4..316` wave-calibrated PWM on Paradise, `4..100` hardware-calibrated PWM on MyLab), **11-step perceptual volume** (`0..100%` with `CT32B7` hard-stop on MUTE), and a native **`ECO`** / **`DISPLAY`** power menu inside `SETTINGS` (`DIM`, `SLEEP`, `FLOOR`, `IDLE`, `FPS` — all 5 rows shown simultaneously without scrolling on MyLab's `128×160` display!).
 3. **Reclaims `+1.16 to +1.37 MiB` of flash space** (leaving **`2.05–2.33 MiB` free before saves** on Wave 2/3 and **`6.08 MiB` free** on Wave 1 — ideal for installing emulators and mods in **Paramix Studio** or **ParaLab**):
    - Keep **any 1–9 languages** (`JP, EN, FR, DE, PT, ES, IT, ZH, KO`); dropped language slots alias cleanly to your primary kept language (`0` extra bytes, crash-proof on existing saves).
    - **Zero-index-shift dead font glyph pruning** aliases unreferenced CJK/unused frames to Frame 0 (blank space) with **0 glyph-ID shifting**.
@@ -47,7 +47,7 @@ Choose whichever workflow fits you best — **all three produce 100% byte-for-by
 
 | Delivery | Best For | Install / Run |
 |---|---|---|
-| **Offline Single-File HTML** (`ParadiseEco-v1.0.0.html`) | Zero install, Chrome/Edge Web Serial flashing | Download from [Releases](https://github.com/jerryj6/paradise-eco/releases) and double-click |
+| **Offline Single-File HTML** (`ParadiseEco-v1.1.0.html`) | Zero install, Chrome/Edge Web Serial flashing | Download from [Releases](https://github.com/jerryj6/paradise-eco/releases) and double-click (or use the [Live Web Studio](https://jerryj6.github.io/paradise-eco/)) |
 | **Native Desktop App** (Tauri v2 / Rust) | macOS / Windows / Linux native UART flashing | Download `.dmg` / `.msi` / `.AppImage` from [Releases](https://github.com/jerryj6/paradise-eco/releases) |
 | **CLI** (`paradise-eco`) | Scripting, batch patching, headless UART | `cargo build --release --bin paradise-eco` |
 
@@ -92,7 +92,7 @@ Verified across **all 7 real stock ROMs** (exact 70/70 symbol parity on Wave 3, 
 | **Wave 1** | Pink Land, Blue Water, Purple Sky | Full XIP-entry WFI + 32-strip + ADC + UI | `5.00 MiB` | `5.85 MiB` (`+860 KB`) | `6.06 MiB` (`+1,083 KB`) | **`6.08 MiB` (`+1,096 KB`)** |
 | **Wave 2** | Tropical, White Glacier *(+ Jade Forest)* | Full Safe-Max v3 + IDMON + ECO UI | `0.96 MiB` | `2.06 MiB` (`+1,126 KB`) | `2.31 MiB` (`+1,383 KB`) | **`2.33 MiB` (`+1,400 KB`)** |
 | **Wave 3** | Neon Planets | Full Safe-Max v3 + IDMON + ECO UI | `0.88 MiB` | `1.74 MiB` (`+875 KB`) | `2.03 MiB` (`+1,172 KB`) | **`2.05 MiB` (`+1,193 KB`)** |
-| **MyLab** | Tamagotchi MyLab (`128×160`) | 24-section lossless ARC2 + Language/Font Pruner | `2.21 MiB` | `3.12 MiB` | `3.35 MiB` (`+1,164 KB`) | **`3.36 MiB` (`+1,179 KB`)** *(+3.31 MiB >`0xCA1000`)* |
+| **MyLab** | Tamagotchi MyLab (`128×160`) | Full Safe-Max v3 (`60 Hz` / 32×5 strips / `0..100` BL / 5-row UI) + 24-section ARC2 | `2.21 MiB` | `3.11 MiB` | `3.34 MiB` (`+1,159 KB`) | **`3.36 MiB` (`+1,174 KB`)** *(+3.31 MiB >`0xCA1000`)* |
 
 ---
 
@@ -100,12 +100,12 @@ Verified across **all 7 real stock ROMs** (exact 70/70 symbol parity on Wave 3, 
 
 Every build runs an automated post-patch **Zero-Brick Invariant Audit** before a single byte is written to disk or UART:
 
-- **Boot Header (`0x000000..0x001000`)**: 0 bytes modified.
-- **Encrypted 64 KB PRAM (`0x001000..0x011000`)**: 0 bytes modified — no LDO undervolting, no PLL/HCLK overclocking/underclocking, no `SLEEPDEEP`, no external SPI flash `0xB9` deep power-down.
-- **DPD Header (`0x110000..0x111000`)**: 0 bytes modified.
+- **Boot Header (`0x000000..0x001000`) & MyLab Stage-1 Bootloader + Boot ARC2 (`0x000000..0x111000`)**: 0 bytes modified.
+- **Encrypted 64 KB PRAM (`0x001000..0x011000`) & MyLab Secondary Block (`0x198000..0x199000`)**: 0 bytes modified — no LDO undervolting, no PLL/HCLK overclocking/underclocking, no `SLEEPDEEP`, no external SPI flash `0xB9` deep power-down.
+- **DPD Header (`0x110000..0x111000`) & MyLab 60 KB SD Loader / `.tamastate` Module (`0x1AE000..0x1BD000`)**: 0 bytes modified.
 - **Upper Flash / Pet Saves (`0xD29000..0x1000000`, MyLab `0xCA0000+`)**: 0 bytes modified.
 - **Stock Backlight LUT & Top-Prong `UART1` (`0x4000B000`)**: 100% intact so USB-UART recovery and flashing always work.
-- **ARC2 Byte-Sum Checksum**: Re-parsed and verified after every compaction.
+- **ARC2 Byte-Sum Checksum**: Re-parsed and verified after every compaction (with all 21 MyLab nested DLC packs preserved verbatim).
 
 ---
 

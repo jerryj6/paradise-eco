@@ -2,6 +2,21 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.1.0] - 2026-12-02
+
+### Added
+- **Full Tamagotchi MyLab (`128×160` Companion) Safe-Max-Save v3 Power Engine & Fine UI:**
+  - Dynamic ARMv7-M signature resolver (`resolve_mylab_symbols` in both Rust `paradise-core` and JS `web/engine-web.js`) for MyLab Main XIP (`0x111000..0x211000`, mapped to VA `0x10000000`).
+  - Universal PIC payload (`eco_payload.bin` v4, 5,028 B, 0 relocations) extended with `FEAT_MYLAB`: `128×160` 32×5-row dirty-strip partial LCD blits, `60 Hz` native tick pacing (`20/15/12 FPS` active + `10 FPS` idle, bypass bit `0x04`), `0..100` hardware-calibrated 16-step brightness LUT, 11-step perceptual volume (`CT32B7` MUTE hard-stop), 93.3%-OFF SAR ADC hardware power-gating, TE Loop-1 `WFI`, 1-DMA boot/wake clear, 40 KB `stmia.w` clear bursts, debug `UART0` shutdown, dynamic auto-dim floor + ST7735S `IDMON 0x39`, and a native 5th Settings entry (`DISPLAY`) showing all 5 ECO rows (`DIM / SLEEP / FLOOR / IDLE / FPS`) simultaneously without scrolling on `128×160`.
+  - Collision-free save persistence using unused flash-backed save word `save_base + 0x34` (`0x180006A8`) while preserving live flags in `save_base + 0x0C[6:5]`.
+  - Strict MyLab Zero-Brick Audit verifying 0 bytes modified in Stage-1 Bootloader + Boot ARC2 (`0x000000..0x111000`), secondary 4 KB block (`0x198000..0x199000`), 60 KB SD Loader / `.tamastate` module (`0x1AE000..0x1BD000`), stock BL LUT, and Save Area (`0xCA0000+`).
+  - Verified 21/21 byte-for-byte Rust CLI == JS Web Engine SHA-256 parity across all 7 real ROMs (`Land`, `Water`, `Sky`, `Tropical`, `Glacier`, `Neon Planets`, and `MyLab`).
+
+### Fixed
+- Corrected register order (`r0 = pixel32, r1 = fb_ptr`) in `build_fill_fb_helper` (`stmia.w r1!, {r2-r9}`) and `build_layer0_trampoline` across Paradise Wave 1/2/3 and MyLab.
+- Corrected `cbz r0` target offset (`0x08 0xB1`) in `build_dma_lcd_clear_helper` so DMA completion lands cleanly on `pop {r7, pc}`.
+- Ensured `web/engine-web.js` always clones input via `new Uint8Array(origRom)` so Node.js `Buffer` callers never share memory with the output buffer.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added
