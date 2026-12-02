@@ -67,7 +67,7 @@ node scripts/build_single_html.mjs
 bash firmware/build_payload.sh
 ```
 
-The payload build requires Clang and the Rust toolchain's linker. See the [v1.4 verification report](docs/v1.4-verification.md) for fixture coverage, emulator results, and remaining hardware checks.
+The payload build requires Clang and the Rust toolchain's linker.
 
 ## License & Clean-Room Notice
 
