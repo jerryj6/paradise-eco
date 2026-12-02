@@ -15,7 +15,7 @@
       <div class="brand">
         <img class="brand-logo" src="./assets/logo.svg" width="46" height="46" alt="" aria-hidden="true">
         <div>
-          <h1>Paradise Eco <span class="ver-pill">v1.3.0</span></h1>
+          <h1>Paradise Eco <span class="ver-pill">v1.4.0</span></h1>
           <p>Power Optimizer, Multi-Language Compactor &amp; USB-UART Flasher</p>
         </div>
       </div>
@@ -57,16 +57,16 @@
           <div class="card-title">
             <h2 id="step2-title"><span class="arrow-tri" aria-hidden="true"></span> 2. Power &amp; Firmware Upgrades</h2>
             <div class="preset-row" role="group" aria-label="Optimization presets">
-              <button type="button" class="mini-chip active" data-preset="safe_max_v3">Safe-Max v3</button>
+              <button type="button" class="mini-chip" data-preset="safe_max_v3">Safe-Max v3</button>
               <button type="button" class="mini-chip" data-preset="stock_visuals">Stock Visuals</button>
-              <button type="button" class="mini-chip" data-preset="space_compactor">Space Only</button>
+              <button type="button" class="mini-chip active" data-preset="space_compactor">Space Only</button>
             </div>
           </div>
 
           <div class="pill-list">
             <label class="opt-pill" for="opt-power-core">
               <div class="opt-left">
-                <input id="opt-power-core" type="checkbox" switch checked>
+                <input id="opt-power-core" type="checkbox" switch>
                 <div>
                   <div class="opt-title">Safe-Max-Save v3 Power Engine</div>
                   <div class="opt-desc">WFI clock-gate, 32-strip partial LCD blits, 93% ADC analog+AHBCLKEN gate, 12 MHz IHRC dimmed-idle, fast SysTick, UART0 off</div>
@@ -77,7 +77,7 @@
 
             <label class="opt-pill" for="opt-fine-ui">
               <div class="opt-left">
-                <input id="opt-fine-ui" type="checkbox" switch checked>
+                <input id="opt-fine-ui" type="checkbox" switch disabled>
                 <div>
                   <div class="opt-title">Fine Controls &amp; Native ECO Menu</div>
                   <div class="opt-desc">16-step Brightness, 11-step Sound, 5-row ECO menu (DIM / SLEEP / FLOOR / IDLE / FPS)</div>
@@ -99,10 +99,10 @@
 
             <label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
               <div class="opt-left">
-                <input id="opt-wave3-lz4" type="checkbox" switch checked>
+                <input id="opt-wave3-lz4" type="checkbox" switch>
                 <div>
-                  <div class="opt-title">Wave-3 Max LZ4 Compression</div>
-                  <div class="opt-desc">Packs all Wave-3 sprites (incl. characters; eye length preserved) with native 0x08 LZ4 — uncheck for Wave 1/2 Playdate</div>
+                  <div class="opt-title">Max Character Compression</div>
+                  <div class="opt-desc">Connection Fidelity preserves encoded character assets. Max can repack bodies and mouths. Playdate and breeding compatibility are unverified.</div>
                 </div>
               </div>
               <span class="opt-val" id="val-lz4-est">+1.31 MB</span>
@@ -110,10 +110,10 @@
 
             <label class="opt-pill" for="opt-prune-fonts">
               <div class="opt-left">
-                <input id="opt-prune-fonts" type="checkbox" switch checked>
+                <input id="opt-prune-fonts" type="checkbox" switch>
                 <div>
-                  <div class="opt-title">Zero-Index-Shift Dead Font Pruner</div>
-                  <div class="opt-desc">Aliases unreferenced CJK/unused glyphs to blank frame 0 — zero save or glyph-ID shift</div>
+                  <div class="opt-title">Prune Font Glyphs</div>
+                  <div class="opt-desc">Blanks glyphs unused by static text. Names, visitors and downloaded content can need additional glyphs.</div>
                 </div>
               </div>
               <span class="opt-val" id="val-font-est">+590 KB</span>
@@ -179,11 +179,11 @@
 
           <div class="stat-duo">
             <div class="stat-box">
-              <div class="stat-val" id="stat-battery">3.5× – 5×</div>
-              <div class="stat-lbl">Daily Care Battery Life</div>
+              <div class="stat-val" id="stat-battery">Stock</div>
+              <div class="stat-lbl">Battery Runtime</div>
             </div>
             <div class="stat-box">
-              <div class="stat-val" id="stat-dma">-76.7%</div>
+              <div class="stat-val" id="stat-dma">Stock</div>
               <div class="stat-lbl">SPI0 LCD DMA Traffic</div>
             </div>
           </div>
@@ -199,7 +199,7 @@
             <button type="button" class="btn-pill flash-btn" id="btn-flash-uart" disabled>
               <span aria-hidden="true">⚡</span> Flash Directly to Paradise (Keep Saves)
             </button>
-            <div class="compat-line">100% clean output · Works directly in Paramix Studio &amp; ParaLab · Boot/PRAM/Saves untouched</div>
+            <div class="compat-line">Export .bin for Paramix Studio or ParaLab. Studio direct flashing is available for Paradise.</div>
           </div>
         </section>
       </div>
@@ -221,7 +221,7 @@
         <ol class="wiring-steps">
           <li>Connect a 3.3V USB-UART adapter (CP2102 / FT232 / CH340) to the top 2-prong / GND pads: <strong>TX → RX</strong>, <strong>RX → TX</strong>, <strong>GND → GND</strong>.</li>
           <li>On your Tamagotchi Paradise, hold <strong>A + B</strong> while resetting (or open <em>CONNECTION</em> download mode) until the download screen appears.</li>
-          <li>Select your serial port below. Paradise Eco loads <code>flashapp.bin</code> into RAM only — turning the device off restores normal firmware immediately.</li>
+          <li>Select your serial port below. Paradise Eco loads the flasher into RAM. Keep the device powered and connected until verification finishes.</li>
         </ol>
       </div>
 
@@ -236,11 +236,11 @@
       <div id="flash-options-box" class="flash-opts">
         <label class="mini-switch">
           <input id="uart-keep-saves" type="checkbox" switch checked>
-          <span><strong>Keep Saves</strong> (preserve <code>0xD29000+</code> pet progress &amp; edition check)</span>
+          <span><strong>Keep Saves</strong> (preserve pet progress in the device save region)</span>
         </label>
         <label class="mini-switch">
           <input id="uart-only-changed" type="checkbox" switch checked>
-          <span><strong>Delta Flash Only</strong> (skip unchanged Boot/PRAM/DPD sectors — 3× faster &amp; safer)</span>
+          <span><strong>Delta Flash Only</strong> (skip unchanged writable sectors)</span>
         </label>
       </div>
 

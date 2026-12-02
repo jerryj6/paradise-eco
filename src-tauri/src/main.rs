@@ -1,16 +1,39 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use paradise_core::uart::{
-    dump_from_port, flash_to_port, list_serial_ports, DeviceInfo, FlashOptions, FlashReport,
+    dump_from_port, flash_to_port_in_mode, list_serial_ports, DeviceInfo, FlashMode, FlashOptions, FlashReport,
     SerialPortEntry, UartProgress,
 };
 use paradise_core::{inspect_rom, patch_rom, PatchOptions, PatchReport, RomInspection};
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+
+#[derive(Default)]
+struct UartBusy(Arc<AtomicBool>);
+
+struct UartOperation(Arc<AtomicBool>);
+
+impl UartBusy {
+    fn start(&self) -> Result<UartOperation, String> {
+        self.0.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "A UART operation is already running.".to_string())?;
+        Ok(UartOperation(self.0.clone()))
+    }
+
+    fn active(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for UartOperation {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Serialize)]
 struct PatchBytesResult {
@@ -74,8 +97,10 @@ fn list_uart_ports() -> Result<Vec<SerialPortEntry>, String> {
 
 #[tauri::command]
 async fn uart_dump_rom(app: AppHandle, port: String) -> Result<DumpResult, String> {
+    let operation = app.state::<UartBusy>().start()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
+        let _operation = operation;
+        let cancel = AtomicBool::new(false);
         let (rom, device) = dump_from_port(&port, &cancel, |p| emit_uart_progress(&app, &p))
             .map_err(|e| e.to_string())?;
         Ok(DumpResult { rom, device })
@@ -91,9 +116,11 @@ async fn uart_flash_rom(
     rom: Vec<u8>,
     opts: FlashOptions,
 ) -> Result<FlashReport, String> {
+    let operation = app.state::<UartBusy>().start()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let cancel = Arc::new(AtomicBool::new(false));
-        flash_to_port(&port, &rom, opts, &cancel, |p| emit_uart_progress(&app, &p))
+        let _operation = operation;
+        let cancel = AtomicBool::new(false);
+        flash_to_port_in_mode(&port, &rom, opts, FlashMode::Studio, &cancel, |p| emit_uart_progress(&app, &p))
             .map_err(|e| e.to_string())
     })
     .await
@@ -102,6 +129,14 @@ async fn uart_flash_rom(
 
 fn main() {
     tauri::Builder::default()
+        .manage(UartBusy::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<UartBusy>().active() {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             inspect_rom_bytes,
             patch_rom_bytes,
@@ -110,6 +145,13 @@ fn main() {
             uart_dump_rom,
             uart_flash_rom
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Paradise Eco desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Paradise Eco desktop application")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { api, .. } = event {
+                if app.state::<UartBusy>().active() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

@@ -22,29 +22,30 @@ const OFF_STR_FPS_VAL: usize = 0x1AE;
 const OFF_FB_HEIGHT: usize = 0x1FA;
 const OFF_REG_STOCK_CFG_BYTE: usize = 0x1FC;
 const OFF_SETTINGS_MENU_TABLE_MYLAB: u32 = 0x200;
+const OFF_FN_STOCK_BL_SET: usize = 0x228;
 
-const OFF_V2_DMA_START_GUARD: u32 = 788;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 868;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1426;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1444;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1564;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1906;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2482;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2570;
-const OFF_V2_BL_SET: u32 = 2650;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2726;
-const OFF_V2_AUDIO_SET: u32 = 2744;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 2800;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2920;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3058;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3100;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3332;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 3920;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3984;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 4260;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 4526;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 4688;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 5012;
+const OFF_V2_DMA_START_GUARD: u32 = 792;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 872;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1422;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1440;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 1560;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1916;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2678;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2766;
+const OFF_V2_BL_SET: u32 = 2842;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2912;
+const OFF_V2_AUDIO_SET: u32 = 2930;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 2986;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3108;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3258;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3300;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3532;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 4120;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4184;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4460;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 4726;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 4888;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 5264;
 
 const FEAT_POWER_CORE: u32 = 1 << 0;
 const FEAT_STOCK_VISUALS: u32 = 1 << 1;
@@ -62,17 +63,13 @@ pub enum PatchProfile {
     SpaceCompactor,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchOptions {
     pub profile: PatchProfile,
     pub power_core: bool,
     pub fine_ui_eco: bool,
     pub compact_arc2: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub wave3_lz4_all_sprites: bool,
     pub prune_dead_glyphs: bool,
     pub keep_languages: Vec<String>,
@@ -81,12 +78,12 @@ pub struct PatchOptions {
 impl Default for PatchOptions {
     fn default() -> Self {
         Self {
-            profile: PatchProfile::SafeMaxV3,
-            power_core: true,
-            fine_ui_eco: true,
+            profile: PatchProfile::SpaceCompactor,
+            power_core: false,
+            fine_ui_eco: false,
             compact_arc2: true,
-            wave3_lz4_all_sprites: true,
-            prune_dead_glyphs: true,
+            wave3_lz4_all_sprites: false,
+            prune_dead_glyphs: false,
             keep_languages: ALL_LANG_CODES.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -339,6 +336,9 @@ fn populate_eco_config(
 
     wr_u16(payload, OFF_FB_HEIGHT, syms.fb_height);
     wr_u32(payload, OFF_REG_STOCK_CFG_BYTE, syms.reg_stock_cfg_byte);
+    if !opts.fine_ui_eco {
+        wr_u32(payload, OFF_FN_STOCK_BL_SET, thumb(syms.fn_bl_set));
+    }
 
     if syms.is_mylab {
         // MyLab Timer2 PWM clamps duty to 0..100 -> smooth 16-step curve 4..100
@@ -420,11 +420,11 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
     let mylab = is_mylab_rom(rom);
     let arc_off = if mylab { MYLAB_MAIN_ARC2_OFFSET } else { ARC2_MAIN_OFFSET };
     let save_start = if mylab { MYLAB_SAVE_AREA_START } else { SAVE_AREA_START };
-    let arc = parse_arc2(rom, arc_off)?;
-    if arc.sections.len() < 3 {
+    let arc = parse_arc2(&rom[..save_start], arc_off)?;
+    if !arc.checksum_ok() || arc.sections.len() < 3 {
         return Err(EcoError::InvalidArc2 {
             offset: arc_off,
-            reason: "Expected >=3 ARC2 sections".into(),
+            reason: "Invalid resource archive checksum or section count".into(),
         });
     }
     let sec0 = &arc.sections[0].data;
@@ -434,12 +434,10 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
     let sec2_arc = parse_arc2(sec2, 0)?;
     let fonts = parse_font_tables(sec0)?;
 
-    let first_off = crate::arc2::rd_u32(sec1, 0) as usize;
-    let sprite_count = first_off / 4;
+    let sprite_offsets = crate::arc2::sprite_offsets(sec1)?;
+    let sprite_count = sprite_offsets.len();
     let mut font_total_bytes = 0usize;
-    let mut offs: Vec<usize> = (0..sprite_count)
-        .map(|i| crate::arc2::rd_u32(sec1, i * 4) as usize)
-        .collect();
+    let mut offs = sprite_offsets.clone();
     offs.sort_unstable();
     offs.dedup();
     let mut has_lz4_sprites = false;
@@ -452,7 +450,9 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
         }
     }
     for ft in &fonts {
-        let o = crate::arc2::rd_u32(sec1, ft.spr_id * 4) as usize;
+        let Some(&o) = sprite_offsets.get(ft.spr_id) else {
+            continue;
+        };
         if let Ok(pos) = offs.binary_search(&o) {
             let nxt = offs.get(pos + 1).copied().unwrap_or(sec1.len());
             font_total_bytes += nxt.saturating_sub(o);
@@ -555,8 +555,10 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     let mut opt = orig_rom.to_vec();
     let mut hooks_applied = Vec::new();
 
-    let want_xip = opts.profile != PatchProfile::SpaceCompactor
-        && (opts.power_core || opts.fine_ui_eco);
+    if opts.fine_ui_eco && (!opts.power_core || opts.profile != PatchProfile::SafeMaxV3) {
+        return Err(EcoError::BrickSafetyViolation("Fine UI requires the Safe-Max Power Engine.".into()));
+    }
+    let want_xip = opts.profile != PatchProfile::SpaceCompactor && opts.power_core;
 
     let syms_opt = if want_xip {
         Some(resolve_symbols(orig_rom)?)
@@ -768,12 +770,12 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             }
 
             // Dynamic Auto-Dim + ST7735S IDMON 0x39 + Faster <1 uA DPD Tail (Wave 2/3 & MyLab)
-            if let Some(epi_va) = syms.idle_epilogue_va {
+            if let Some(epi_va) = syms.idle_epilogue_va.filter(|_| opts.profile != PatchProfile::StockVisuals) {
                 let off = va2f(epi_va);
                 opt[off..off + 4].copy_from_slice(&t32_b_w(epi_va, idle_dim_tramp_va));
                 hooks_applied.push("Dynamic auto-dim + ST7735S IDMON 0x39 + SRAM 12 MHz IHRC idle".into());
             }
-            if let Some(to_va) = syms.idle_timeouts_va {
+            if let Some(to_va) = syms.idle_timeouts_va.filter(|_| opts.profile != PatchProfile::StockVisuals) {
                 write_patch_pad_nops(
                     &mut opt,
                     xip_base,
@@ -922,7 +924,10 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     }
 
     // ---- ARC2 Compaction + Selective 1-9 Language & Font Pruning ----
-    let orig_arc = parse_arc2(orig_rom, arc_off)?;
+    let orig_arc = parse_arc2(&orig_rom[..save_start], arc_off)?;
+    if !orig_arc.checksum_ok() || orig_arc.sections.len() < 3 {
+        return Err(EcoError::InvalidArc2 { offset: arc_off, reason: "Invalid resource archive checksum or section count".into() });
+    }
     let orig_sec0 = &orig_arc.sections[0].data;
     let orig_sec1 = &orig_arc.sections[1].data;
     let orig_sec2 = &orig_arc.sections[2].data;
@@ -940,30 +945,13 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         opts.prune_dead_glyphs,
     )?;
 
-    let (new_sec1, sec1_stats) = if opts.compact_arc2 || !font_keep_sets.is_empty() {
-        compact_sec1(
-            orig_sec1,
-            opts.compact_arc2,
-            opts.wave3_lz4_all_sprites,
-            &font_keep_sets,
-        )?
-    } else {
-        (
-            orig_sec1.clone(),
-            crate::arc2::Sec1CompactStats {
-                orig_bytes: orig_sec1.len(),
-                new_bytes: orig_sec1.len(),
-                sprite_count: crate::arc2::rd_u32(orig_sec1, 0) as usize / 4,
-                unique_sprites: 0,
-                dedup_refs: 0,
-                dedup_bytes_saved: 0,
-                rle_bytes_saved: 0,
-                lz4_bytes_saved: 0,
-                wave3_verbatim_sprites: 0,
-                font_pruned_bytes: 0,
-            },
-        )
-    };
+    let (new_sec1, sec1_stats) = compact_sec1(
+        orig_sec0,
+        orig_sec1,
+        opts.compact_arc2,
+        opts.wave3_lz4_all_sprites,
+        &font_keep_sets,
+    )?;
 
     if sec1_stats.lz4_bytes_saved > 0 {
         hooks_applied.push(format!(

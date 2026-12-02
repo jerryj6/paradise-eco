@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use paradise_core::uart::{dump_from_port, flash_to_port, list_serial_ports, FlashOptions};
+use paradise_core::uart::{dump_from_port, flash_to_port_in_mode, list_serial_ports, FlashMode, FlashOptions};
 use paradise_core::{
     inspect_rom, patch_rom, PatchOptions, PatchProfile, ALL_LANG_CODES,
 };
@@ -57,7 +57,7 @@ enum Command {
         #[arg(short, long)]
         output: PathBuf,
         /// Optimization profile
-        #[arg(long, value_enum, default_value_t = CliProfile::SafeMaxV3)]
+        #[arg(long, value_enum, default_value_t = CliProfile::SpaceCompactor)]
         profile: CliProfile,
         /// Comma-separated language codes to keep (subset of JP,EN,FR,DE,PT,ES,IT,ZH,KO) or "ALL"
         #[arg(long, default_value = "ALL")]
@@ -65,11 +65,15 @@ enum Command {
         /// Disable lossless ARC2 sprite/table compaction
         #[arg(long)]
         no_compact: bool,
-        /// Keep Wave-3 character sprites in RLE8 instead of converting them to native 0x08 LZ4
-        #[arg(long)]
+        /// Allow Max compaction of character bodies and mouths, including Wave-3 LZ4
+        #[arg(long, conflicts_with = "no_wave3_char_lz4")]
+        max_compaction: bool,
+        #[arg(long, hide = true)]
         no_wave3_char_lz4: bool,
-        /// Disable dead font glyph pruning
-        #[arg(long)]
+        /// Prune glyphs using the static strings of selected languages
+        #[arg(long, conflicts_with = "no_font_prune")]
+        prune_fonts: bool,
+        #[arg(long, hide = true)]
         no_font_prune: bool,
         /// Disable 16-step Brightness / 11-step Sound / ECO menu UI (power core only)
         #[arg(long)]
@@ -100,15 +104,18 @@ enum Command {
         port: String,
         /// Input 16 MiB ROM file (.bin)
         input: PathBuf,
-        /// Write every sector instead of only changed sectors
+        /// Write every writable sector, including unchanged sectors
         #[arg(long)]
         full_write: bool,
-        /// Overwrite upper flash save area (>= 0xD29000) instead of preserving saves
+        /// Overwrite the device save region instead of preserving it
         #[arg(long)]
         overwrite_saves: bool,
         /// Skip post-write 64 KB CRC verification
         #[arg(long)]
         no_verify: bool,
+        /// Permit rewriting boot and loader sectors. Use only for recovery with a verified backup.
+        #[arg(long)]
+        recovery: bool,
     },
 }
 
@@ -163,10 +170,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             profile,
             keep_langs,
             no_compact,
-            no_wave3_char_lz4,
-            no_font_prune,
+            max_compaction,
+            prune_fonts,
             no_eco_ui,
             json,
+            ..
         } => {
             let data = fs::read(&input)?;
             let prof: PatchProfile = profile.into();
@@ -175,8 +183,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 power_core: prof != PatchProfile::SpaceCompactor,
                 fine_ui_eco: prof == PatchProfile::SafeMaxV3 && !no_eco_ui,
                 compact_arc2: !no_compact,
-                wave3_lz4_all_sprites: !no_wave3_char_lz4,
-                prune_dead_glyphs: !no_font_prune,
+                wave3_lz4_all_sprites: max_compaction,
+                prune_dead_glyphs: prune_fonts,
                 keep_languages: parse_langs(&keep_langs),
             };
             let (patched, report) = patch_rom(&data, &opts)?;
@@ -255,10 +263,11 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             full_write,
             overwrite_saves,
             no_verify,
+            recovery,
         } => {
             let rom = fs::read(&input)?;
             let cancel = AtomicBool::new(false);
-            let report = flash_to_port(
+            let report = flash_to_port_in_mode(
                 &port,
                 &rom,
                 FlashOptions {
@@ -266,6 +275,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     keep_saves: !overwrite_saves,
                     verify_after: !no_verify,
                 },
+                if recovery { FlashMode::Recovery } else { FlashMode::Normal },
                 &cancel,
                 |p| {
                     eprint!("\r{:<64}", p.message);

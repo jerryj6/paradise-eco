@@ -43,30 +43,31 @@
   const OFF_STR_FPS_VAL = 0x1AE;
   const OFF_FB_HEIGHT = 0x1FA;
   const OFF_REG_STOCK_CFG_BYTE = 0x1FC;
+  const OFF_FN_STOCK_BL_SET = 0x228;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 788;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 868;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1426;
-  const OFF_V2_W1_DMA_START_DIRTY = 1444;
-  const OFF_V2_IDLE_DIM_HOOK = 1564;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 1906;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 2482;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 2570;
-  const OFF_V2_BL_SET = 2650;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 2726;
-  const OFF_V2_AUDIO_SET = 2744;
-  const OFF_V2_BOOT_APPLY_SOUND = 2800;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2920;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3058;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3100;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3332;
-  const OFF_V2_SOUND_INIT_HOOK = 3920;
-  const OFF_V2_SOUND_UPDATE_HOOK = 3984;
-  const OFF_V2_SOUND_DRAW_HOOK = 4260;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 4526;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 4688;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 5012;
+  const OFF_V2_DMA_START_GUARD = 792;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 872;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1422;
+  const OFF_V2_W1_DMA_START_DIRTY = 1440;
+  const OFF_V2_IDLE_DIM_HOOK = 1560;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 1916;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 2678;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 2766;
+  const OFF_V2_BL_SET = 2842;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 2912;
+  const OFF_V2_AUDIO_SET = 2930;
+  const OFF_V2_BOOT_APPLY_SOUND = 2986;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3108;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3258;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3300;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3532;
+  const OFF_V2_SOUND_INIT_HOOK = 4120;
+  const OFF_V2_SOUND_UPDATE_HOOK = 4184;
+  const OFF_V2_SOUND_DRAW_HOOK = 4460;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 4726;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 4888;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 5264;
 
   const FEAT_POWER_CORE = 1;
   const FEAT_STOCK_VISUALS = 2;
@@ -401,7 +402,7 @@
     const f2Keep = new Set();
     const f1Keep = new Set();
 
-    const doFontPrune = pruneDeadGlyphs || keepIndices.length < 9;
+    const doFontPrune = pruneDeadGlyphs;
     if (doFontPrune) {
       for (let f = 0; f < Math.min(450, f2.count); f++) f2Keep.add(f);
       for (let f = 0; f < Math.min(450, f1.count); f++) f1Keep.add(f);
@@ -415,8 +416,12 @@
       if (keepIndices.includes(7) || keepIndices.includes(8)) {
         for (let f = 0; f < f1.count; f++) f1Keep.add(f);
       }
-      fontKeepSets.set(f2.spr_id, f2Keep);
-      fontKeepSets.set(f1.spr_id, f1Keep);
+      for (const [font, keep] of [[f1, f1Keep], [f2, f2Keep]]) {
+        if (fonts.some((other, i) => other.spr_id === font.spr_id && i !== 1 && i !== 2)) continue;
+        const union = fontKeepSets.get(font.spr_id) ?? new Set();
+        for (const frame of keep) union.add(frame);
+        fontKeepSets.set(font.spr_id, union);
+      }
     }
 
     const keptLanguages = ALL_LANG_CODES.filter((_, i) => keepIndices.includes(i));
@@ -752,33 +757,84 @@
     return res;
   }
 
-  function detectCharacterGroups(sec1, offs, nextMap) {
-    const GROUP_PARTS = [
+  // Layer type 1 is eyes. Frame table 18 selects spans of composite layers in table 15.
+  function detectCharacterGroups(sec0, sec1, offs, nextMap) {
+    const tables = parseSec0Subtables(sec0);
+    const layerTable = tables[15], frameTable = tables[18];
+    const invalid = () => new Error('Invalid composite layer or frame table.');
+    if (!layerTable || !frameTable || layerTable.length % 2 || frameTable.length % 4) throw invalid();
+
+    const layers = [];
+    for (let i = 0; i < layerTable.length;) {
+      const mask = rd16(layerTable, i);
+      i += 2;
+      if (mask & 0xF800) throw invalid();
+      let type = 0, sid = -1;
+      for (let field = 0; field <= 10; field++) {
+        if (!(mask & (1 << field))) continue;
+        if (i + 2 > layerTable.length) throw invalid();
+        if (field === 9) type = rd16(layerTable, i);
+        else if (field === 10) sid = rd16(layerTable, i);
+        i += 2;
+      }
+      layers.push({ type, sid: sid < offs.length ? sid : -1 });
+    }
+
+    const charSids = new Set(), eyeSids = new Set();
+    for (let i = 0; i < frameTable.length; i += 4) {
+      const start = rd16(frameTable, i), end = start + rd16(frameTable, i + 2);
+      if (start === 0xFFFF || end > layers.length) continue;
+      for (let j = start; j < end; j++) {
+        const eye = layers[j];
+        if (eye.type !== 1 || eye.sid < 0) continue;
+        eyeSids.add(eye.sid);
+        charSids.add(eye.sid);
+        const body = j > start ? layers[j - 1] : null;
+        const mouth = j + 1 < end ? layers[j + 1] : null;
+        if (body?.type === 0 && body.sid >= 0) charSids.add(body.sid);
+        if (mouth?.type === 15 && mouth.sid >= 0) charSids.add(mouth.sid);
+      }
+    }
+    if (!eyeSids.size) throw invalid();
+
+    const group = [
       [64, 64, 20], [64, 32, 20], [64, 32, 18],
       [32, 32, 24], [32, 16, 14], [32, 16, 14],
     ];
-    const nSpr = offs.length;
-    const charSids = new Set();
-    const eyeSids = new Set();
-    if (nSpr < 6) return { charSids, eyeSids };
-    for (let i = 0; i <= nSpr - 6; i++) {
-      let ok = true;
-      for (let k = 0; k < 6; k++) {
+    for (let i = 0; i + 6 <= offs.length; i++) {
+      const matches = (k, [w, h, frames]) => {
         const o = offs[i + k];
-        const bEnd = nextMap.get(o);
-        const [w, h, nFr] = GROUP_PARTS[k];
-        if (!(bEnd - o >= 24 && sec1[o + 5] <= 3 && sec1[o + 8] === w && sec1[o + 9] === h && rd16(sec1, o + 6) === nFr)) {
-          ok = false;
-          break;
-        }
-      }
-      if (ok) {
+        return nextMap.get(o) - o >= 24 && sec1[o + 5] <= 3 &&
+          sec1[o + 8] === w && sec1[o + 9] === h && rd16(sec1, o + 6) === frames;
+      };
+      const facesMatch = [1, 2, 4, 5].every((k) => matches(k, group[k]));
+      const bodiesMatch = (matches(0, group[0]) && matches(3, group[3])) ||
+        (matches(0, [32, 32, 5]) && matches(3, [64, 64, 5]));
+      if (facesMatch && bodiesMatch) {
         for (let k = 0; k < 6; k++) charSids.add(i + k);
         eyeSids.add(i + 1);
         eyeSids.add(i + 4);
       }
     }
     return { charSids, eyeSids };
+  }
+
+  function collectFontFrames(sids, fontKeepSets) {
+    if (!sids.every((sid) => fontKeepSets.has(sid))) return null;
+    const union = new Set();
+    for (const sid of sids) {
+      for (const frame of fontKeepSets.get(sid)) union.add(frame);
+    }
+    return union;
+  }
+
+  function checkFidelityArchive(sec1, offs, nextMap, charSids) {
+    for (const sid of charSids) {
+      const off = offs[sid];
+      if (nextMap.get(off) - off >= 5 && (sec1[off + 4] & 0x08) !== 0) {
+        throw new Error('Connection Fidelity requires a stock dump. The input contains LZ4 character sprites.');
+      }
+    }
   }
 
   function dedupLz4Sprite(blob) {
@@ -888,18 +944,33 @@
     return out;
   }
 
-  function compactSec1(sec1, enableRleDedup, enableWave3Lz4Chars, fontKeepSets) {
+  function readSpriteOffsets(sec1) {
     const firstOff = rd32(sec1, 0);
-    const nSpr = firstOff / 4;
-    const offs = new Uint32Array(nSpr);
-    const offToSids = new Map();
-    for (let i = 0; i < nSpr; i++) {
-      const o = rd32(sec1, i * 4);
-      offs[i] = o;
-      let list = offToSids.get(o);
-      if (!list) { list = []; offToSids.set(o, list); }
-      list.push(i);
+    if (!firstOff || firstOff % 4 || firstOff > sec1.length) throw new Error('Invalid sprite offset table.');
+    const offs = new Uint32Array(firstOff / 4);
+    for (let i = 0; i < offs.length; i++) {
+      const off = rd32(sec1, i * 4);
+      if (off < firstOff || off >= sec1.length) throw new Error('Sprite offset outside image data.');
+      offs[i] = off;
     }
+    return offs;
+  }
+
+  function groupSpriteIdsByOffset(offs) {
+    const groups = new Map();
+    for (let sid = 0; sid < offs.length; sid++) {
+      const off = offs[sid];
+      if (!groups.has(off)) groups.set(off, []);
+      groups.get(off).push(sid);
+    }
+    return groups;
+  }
+
+  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, fontKeepSets) {
+    const offs = readSpriteOffsets(sec1);
+    const nSpr = offs.length;
+    const firstOff = nSpr * 4;
+    const offToSids = groupSpriteIdsByOffset(offs);
     const sortedUniq = [...offToSids.keys()].sort((a, b) => a - b);
     const nextMap = new Map();
     for (let i = 0; i < sortedUniq.length; i++) {
@@ -907,7 +978,11 @@
     }
 
     const sec1HasLz4 = sortedUniq.some((o) => (nextMap.get(o) - o) >= 5 && (sec1[o + 4] & 0x08) !== 0);
-    const { charSids, eyeSids } = detectCharacterGroups(sec1, offs, nextMap);
+    const { charSids, eyeSids } = detectCharacterGroups(sec0, sec1, offs, nextMap);
+    if (!enableWave3Lz4Chars) checkFidelityArchive(sec1, offs, nextMap, charSids);
+    if (!enableRleDedup && !fontKeepSets.size) {
+      return { sec1, stats: { sprite_count: nSpr, dedup_bytes_saved: 0, rle_bytes_saved: 0, lz4_bytes_saved: 0, font_pruned_bytes: 0 } };
+    }
 
     const newBlobs = [];
     const origOffToNewOff = new Map();
@@ -919,20 +994,19 @@
       const origEnd = nextMap.get(origOff);
       let working = sec1.subarray(origOff, origEnd);
       const sids = offToSids.get(origOff);
-      for (const sid of sids) {
-        if (fontKeepSets.has(sid)) {
-          const pruned = pruneFontSpriteFrames(working, fontKeepSets.get(sid));
-          if (pruned.length < working.length) {
-            fontPrunedBytes += working.length - pruned.length;
-            working = pruned;
-          }
-          break;
-        }
-      }
       const isEye = sids.some((sid) => eyeSids.has(sid));
       const isChar = sids.some((sid) => charSids.has(sid));
+      const preserve = isEye || (isChar && !enableWave3Lz4Chars);
+      const keep = isChar ? null : collectFontFrames(sids, fontKeepSets);
+      if (keep) {
+        const pruned = pruneFontSpriteFrames(working, keep);
+        if (pruned.length < working.length) {
+          fontPrunedBytes += working.length - pruned.length;
+          working = pruned;
+        }
+      }
 
-      if (enableRleDedup && !isEye) {
+      if (enableRleDedup && !preserve) {
         const isW3 = working.length >= 5 && (working[4] & 0x08) !== 0;
         if (isW3) {
           const opt = dedupLz4Sprite(working);
@@ -961,7 +1035,7 @@
         }
       }
       const aligned = (working.length + 3) & ~3;
-      if (aligned !== working.length) {
+      if (!preserve && aligned !== working.length) {
         const p = new Uint8Array(aligned);
         p.set(working);
         working = p;
@@ -1923,6 +1997,7 @@
 
     wr16(payload, OFF_FB_HEIGHT, syms.fb_height);
     wr32(payload, OFF_REG_STOCK_CFG_BYTE, syms.reg_stock_cfg_byte);
+    if (!opts.fine_ui_eco) wr32(payload, OFF_FN_STOCK_BL_SET, thumb(syms.fn_bl_set));
 
     if (syms.is_mylab) {
       for (let i = 0; i < 16; i++) wr16(payload, 0x0B8 + i * 2, MYLAB_FINE_BL_LUT[i]);
@@ -1949,19 +2024,19 @@
     const mylab = isMyLabRom(rom);
     const arcOff = mylab ? MYLAB_MAIN_ARC2_OFFSET : ARC2_MAIN_OFFSET;
     const saveStart = mylab ? MYLAB_SAVE_AREA_START : SAVE_AREA_START;
-    const arc = parseArc2(rom, arcOff);
+    const arc = parseArc2(rom.subarray(0, saveStart), arcOff);
+    if (!arc.checksumOk || arc.sections.length < 3) throw new Error('Invalid resource archive checksum or section count.');
     const sec0 = arc.sections[0].data, sec1 = arc.sections[1].data, sec2 = arc.sections[2].data;
     const tbls = parseSec0Subtables(sec0);
     const sec2Arc = parseArc2(sec2, 0);
     const fonts = parseFontTables(sec0);
 
-    const spriteCount = rd32(sec1, 0) / 4;
-    const offsSet = new Set();
-    for (let i = 0; i < spriteCount; i++) offsSet.add(rd32(sec1, i * 4));
-    const offs = [...offsSet].sort((a, b) => a - b);
+    const spriteOffsets = readSpriteOffsets(sec1);
+    const spriteCount = spriteOffsets.length;
+    const offs = [...new Set(spriteOffsets)].sort((a, b) => a - b);
     let fontTotal = 0;
     for (const ft of fonts) {
-      const o = rd32(sec1, ft.spr_id * 4);
+      const o = spriteOffsets[ft.spr_id];
       const pos = offs.indexOf(o);
       if (pos >= 0) fontTotal += (pos + 1 < offs.length ? offs[pos + 1] : sec1.length) - o;
     }
@@ -2036,7 +2111,10 @@
     const opt = new Uint8Array(origRom);
     const hooksApplied = [];
 
-    const wantXip = opts.profile !== 'space_compactor' && (opts.power_core || opts.fine_ui_eco);
+    if (opts.fine_ui_eco && (!opts.power_core || opts.profile !== 'safe_max_v3')) {
+      throw new Error('Fine UI requires the Safe-Max Power Engine.');
+    }
+    const wantXip = opts.profile !== 'space_compactor' && opts.power_core;
     let syms = null;
     if (wantXip) syms = resolveSymbols(origRom);
     else { try { syms = resolveSymbols(origRom); } catch (_) {} }
@@ -2145,11 +2223,11 @@
         writePatchPadNops(opt, xipBase, syms.audio_systick_va, syms.audio_systick_va + 6, t32BW(syms.audio_systick_va, payloadVa + OFF_V2_AUDIO_SYSTICK_HOOK));
         hooksApplied.push(syms.dial_systick_va !== 0 ? 'Fast 1 kHz SysTick dial + MUTE CT32B7 stop' : 'Fast 1 kHz SysTick MUTE CT32B7 stop');
 
-        if (syms.idle_epilogue_va !== null) {
+        if (opts.profile !== 'stock_visuals' && syms.idle_epilogue_va !== null) {
           opt.set(t32BW(syms.idle_epilogue_va, idleDimTrampVa), va2f(syms.idle_epilogue_va));
           hooksApplied.push('Dynamic auto-dim + ST7735S IDMON 0x39 + SRAM 12 MHz IHRC idle');
         }
-        if (syms.idle_timeouts_va !== null) {
+        if (opts.profile !== 'stock_visuals' && syms.idle_timeouts_va !== null) {
           writePatchPadNops(opt, xipBase, syms.idle_timeouts_va, syms.idle_timeouts_va + 10, t32Bl(syms.idle_timeouts_va, payloadVa + OFF_V2_APPLY_IDLE_TIMEOUTS));
           hooksApplied.push('FPS-aware dynamic idle & DPD timeouts');
         }
@@ -2217,15 +2295,16 @@
     }
 
     // ARC2 compaction + multi-language & font pruning
-    const origArc = parseArc2(origRom, arcOff);
+    const origArc = parseArc2(origRom.subarray(0, saveStart), arcOff);
+    if (!origArc.checksumOk || origArc.sections.length < 3) throw new Error('Invalid resource archive checksum or section count.');
     const { sec0: newSec0, saved: sec0Saved } = opts.compact_arc2
       ? stripDeadSec0Tables(origArc.sections[0].data)
       : { sec0: origArc.sections[0].data.slice(), saved: 0 };
-    const enableW3Lz4Chars = opts.wave3_lz4_all_sprites !== false;
+    const enableW3Lz4Chars = opts.wave3_lz4_all_sprites === true;
     const { newSec2, fontKeepSets, stats: locStats } = buildPrunedLocale(newSec0, origArc.sections[2].data, opts.keep_languages, opts.prune_dead_glyphs);
-    const { sec1: newSec1, stats: sec1Stats } = (opts.compact_arc2 || fontKeepSets.size > 0)
-      ? compactSec1(origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, fontKeepSets)
-      : { sec1: origArc.sections[1].data.slice(), stats: { sprite_count: rd32(origArc.sections[1].data, 0) / 4, dedup_bytes_saved: 0, rle_bytes_saved: 0, lz4_bytes_saved: 0, font_pruned_bytes: 0 } };
+    const { sec1: newSec1, stats: sec1Stats } = compactSec1(
+      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, fontKeepSets,
+    );
     if (sec1Stats.lz4_bytes_saved > 0) {
       hooksApplied.push(`Wave-3 native 0x08 LZ4 sprite compaction (+${Math.round(sec1Stats.lz4_bytes_saved / 1024)} KB; eye lengths preserved)`);
     }
@@ -2309,7 +2388,8 @@
     const arcOff = mylab ? MYLAB_MAIN_ARC2_OFFSET : ARC2_MAIN_OFFSET;
     const saveStart = mylab ? MYLAB_SAVE_AREA_START : SAVE_AREA_START;
     const flashBudget = Math.max(0, saveStart - arcOff);
-    const origArc = parseArc2(origRom, arcOff);
+    const origArc = parseArc2(origRom.subarray(0, saveStart), arcOff);
+    if (!origArc.checksumOk || origArc.sections.length < 3) throw new Error('Invalid resource archive checksum or section count.');
     const origSec0 = origArc.sections[0].data;
     const origSec1 = origArc.sections[1].data;
     const origSec2 = origArc.sections[2].data;
@@ -2319,24 +2399,17 @@
     const { sec0: strippedSec0, saved: strippedSec0Saved } = stripDeadSec0Tables(origSec0);
     const fonts = parseFontTables(origSec0);
 
-    const firstOff = rd32(origSec1, 0);
-    const nSpr = firstOff / 4;
-    const offs = new Uint32Array(nSpr);
-    const offToSids = new Map();
-    for (let i = 0; i < nSpr; i++) {
-      const o = rd32(origSec1, i * 4);
-      offs[i] = o;
-      let list = offToSids.get(o);
-      if (!list) { list = []; offToSids.set(o, list); }
-      list.push(i);
-    }
+    const offs = readSpriteOffsets(origSec1);
+    const nSpr = offs.length;
+    const firstOff = nSpr * 4;
+    const offToSids = groupSpriteIdsByOffset(offs);
     const sortedUniq = [...offToSids.keys()].sort((a, b) => a - b);
     const nextMap = new Map();
     for (let i = 0; i < sortedUniq.length; i++) {
       nextMap.set(sortedUniq[i], i + 1 < sortedUniq.length ? sortedUniq[i + 1] : origSec1.length);
     }
     const sec1HasLz4 = sortedUniq.some((o) => (nextMap.get(o) - o) >= 5 && (origSec1[o + 4] & 0x08) !== 0);
-    const { charSids, eyeSids } = detectCharacterGroups(origSec1, offs, nextMap);
+    const { charSids, eyeSids } = detectCharacterGroups(origSec0, origSec1, offs, nextMap);
 
     const fontSidSet = new Set(fonts.map((f) => f.spr_id));
     const fontOffList = [];
@@ -2368,7 +2441,7 @@
     function getEcoPayloadLen() {
       if (cachedPayload) return cachedPayload.length;
       if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) return decodeB64(EMBEDDED_PAYLOAD_B64).length;
-      return 5740;
+      return 6020;
     }
     function calcExactXipSlackAdded() {
       const payLen = getEcoPayloadLen();
@@ -2421,9 +2494,9 @@
       const safeBlobs = new Array(n);
       const safeRle = new Int32Array(n);
       const safeLz4 = new Int32Array(n);
-      const maxBlobs = sec1HasLz4 ? new Array(n) : safeBlobs;
-      const maxRle = sec1HasLz4 ? new Int32Array(n) : safeRle;
-      const maxLz4 = sec1HasLz4 ? new Int32Array(n) : safeLz4;
+      const maxBlobs = new Array(n);
+      const maxRle = new Int32Array(n);
+      const maxLz4 = new Int32Array(n);
 
       const yieldFrame = () => new Promise((res) => setTimeout(res, 0));
       let lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2433,66 +2506,40 @@
         const origOff = nonFontOffs[idx];
         const origEnd = nextMap.get(origOff);
         const sids = offToSids.get(origOff);
-        const rawLen = origEnd - origOff;
-        let working = origRom ? origSec1.subarray(origOff, origEnd) : origSec1;
+        const raw = origSec1.subarray(origOff, origEnd);
         const isEye = sids.some((sid) => eyeSids.has(sid));
         const isChar = sids.some((sid) => charSids.has(sid));
-
-        if (!isEye && working.length >= 5) {
-          if ((working[4] & 0x08) !== 0) {
-            const opt = dedupLz4Sprite(working);
-            if (opt.length < working.length) {
-              safeLz4[idx] = working.length - opt.length;
-              working = opt;
+        let packed = raw;
+        if (!isEye && raw.length >= 5) {
+          if ((raw[4] & 0x08) !== 0) {
+            const deduped = dedupLz4Sprite(raw);
+            if (deduped.length < raw.length) {
+              maxLz4[idx] = raw.length - deduped.length;
+              packed = deduped;
             }
-          } else if ((working[4] & 0x20) !== 0) {
-            const rleOpt = optimizeStandardSprite(working);
-            const best = rleOpt.length < working.length ? rleOpt : working;
-            const rleGain = working.length - best.length;
+          } else if ((raw[4] & 0x20) !== 0) {
+            const rle = optimizeStandardSprite(raw);
+            if (rle.length < packed.length) packed = rle;
+            maxRle[idx] = raw.length - packed.length;
             if (sec1HasLz4) {
-              const lz4Opt = optimizeSpriteToLz4(working);
-              if (lz4Opt.length < best.length) {
-                const lzGain = best.length - lz4Opt.length;
-                if (!isChar) {
-                  safeRle[idx] = rleGain;
-                  safeLz4[idx] = lzGain;
-                  working = lz4Opt;
-                } else {
-                  // Char sprite: safe mode keeps DP-RLE8, max mode switches to 0x08 LZ4
-                  let safeAligned = best;
-                  const sPad = (best.length + 3) & ~3;
-                  if (sPad !== best.length) { safeAligned = new Uint8Array(sPad); safeAligned.set(best); }
-                  safeBlobs[idx] = safeAligned;
-                  safeRle[idx] = rleGain;
-
-                  let maxAligned = lz4Opt;
-                  const mPad = (lz4Opt.length + 3) & ~3;
-                  if (mPad !== lz4Opt.length) { maxAligned = new Uint8Array(mPad); maxAligned.set(lz4Opt); }
-                  maxBlobs[idx] = maxAligned;
-                  maxRle[idx] = rleGain;
-                  maxLz4[idx] = lzGain;
-                }
-              } else {
-                safeRle[idx] = rleGain;
-                working = best;
+              const lz4 = optimizeSpriteToLz4(raw);
+              if (lz4.length < packed.length) {
+                maxLz4[idx] = packed.length - lz4.length;
+                packed = lz4;
               }
-            } else {
-              safeRle[idx] = rleGain;
-              working = best;
             }
           }
         }
-
-        if (!safeBlobs[idx]) {
-          const aligned = (working.length + 3) & ~3;
-          let padded = working;
-          if (aligned !== working.length) { padded = new Uint8Array(aligned); padded.set(working); }
-          safeBlobs[idx] = padded;
+        if (!isEye && packed.length % 4) {
+          const padded = new Uint8Array((packed.length + 3) & ~3);
+          padded.set(packed);
+          packed = padded;
         }
-        if (sec1HasLz4 && maxBlobs[idx] === undefined) {
-          maxBlobs[idx] = safeBlobs[idx];
-          maxRle[idx] = safeRle[idx];
-          maxLz4[idx] = safeLz4[idx];
+        maxBlobs[idx] = packed;
+        safeBlobs[idx] = isChar ? raw : packed;
+        if (!isChar) {
+          safeRle[idx] = maxRle[idx];
+          safeLz4[idx] = maxLz4[idx];
         }
 
         if ((idx & 31) === 31 || idx + 1 === n) {
@@ -2508,7 +2555,7 @@
 
       if (cancelled) { warming = false; return; }
       modeSafe = buildModeFromPacked(safeBlobs, safeRle, safeLz4);
-      modeMax = sec1HasLz4 ? buildModeFromPacked(maxBlobs, maxRle, maxLz4) : modeSafe;
+      modeMax = buildModeFromPacked(maxBlobs, maxRle, maxLz4);
       warmed = true;
       warming = false;
       warmProgress = 100;
@@ -2520,20 +2567,19 @@
       const fontSeen = new BytesMap();
       for (const { origOff, sids } of fontOffList) {
         let working = origSec1.subarray(origOff, nextMap.get(origOff));
-        for (const sid of sids) {
-          if (fontKeepSets.has(sid)) {
-            const pruned = pruneFontSpriteFrames(working, fontKeepSets.get(sid));
-            if (pruned.length < working.length) {
-              fontPrunedSaved += working.length - pruned.length;
-              working = pruned;
-            }
-            break;
+        const isEye = sids.some((sid) => eyeSids.has(sid));
+        const isChar = sids.some((sid) => charSids.has(sid));
+        const preserve = isEye || (isChar && !enableCharLz4);
+        const keep = isChar ? null : collectFontFrames(sids, fontKeepSets);
+        if (keep) {
+          const pruned = pruneFontSpriteFrames(working, keep);
+          if (pruned.length < working.length) {
+            fontPrunedSaved += working.length - pruned.length;
+            working = pruned;
           }
         }
         if (enableCompact) {
-          const isEye = sids.some((sid) => eyeSids.has(sid));
-          const isChar = sids.some((sid) => charSids.has(sid));
-          if (!isEye && working.length >= 5) {
+          if (!preserve && working.length >= 5) {
             if ((working[4] & 0x08) !== 0) {
               const opt = dedupLz4Sprite(working);
               if (opt.length < working.length) {
@@ -2563,7 +2609,7 @@
         }
         const aligned = (working.length + 3) & ~3;
         let padded = working;
-        if (aligned !== working.length) { padded = new Uint8Array(aligned); padded.set(working); }
+        if (!preserve && aligned !== working.length) { padded = new Uint8Array(aligned); padded.set(working); }
         if (enableCompact) {
           if ((dedupMap && dedupMap.get(padded) !== undefined) || fontSeen.get(padded) !== undefined) {
             fontDedupSaved += padded.length;
@@ -2577,7 +2623,10 @@
     }
 
     function compute(opts) {
-      const wantXip = opts.profile !== 'space_compactor' && (opts.power_core || opts.fine_ui_eco);
+      if (opts.fine_ui_eco && (!opts.power_core || opts.profile !== 'safe_max_v3')) {
+      throw new Error('Fine UI requires the Safe-Max Power Engine.');
+    }
+    const wantXip = opts.profile !== 'space_compactor' && opts.power_core;
       const xipAdded = wantXip ? calcExactXipSlackAdded() : 0;
 
       const sec0 = opts.compact_arc2 ? strippedSec0 : origSec0;
@@ -2588,7 +2637,8 @@
         opts.keep_languages,
         opts.prune_dead_glyphs
       );
-      const enableW3CharLz4 = opts.wave3_lz4_all_sprites !== false;
+      const enableW3CharLz4 = opts.wave3_lz4_all_sprites === true;
+      if (!enableW3CharLz4) checkFidelityArchive(origSec1, offs, nextMap, charSids);
 
       let sec1Len = origSec1.length;
       let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0;

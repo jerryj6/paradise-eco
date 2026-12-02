@@ -6,7 +6,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::rom::{validate_sonix_rom, EcoError, Result, ROM_SIZE, SAVE_AREA_START};
+use crate::arc2::parse_arc2;
+use crate::rom::{
+    validate_sonix_rom, EcoError, Result, ARC2_MAIN_OFFSET, DPD_END, DPD_START,
+    MYLAB_BOOT_ARC2_OFFSET, MYLAB_MAIN_ARC2_OFFSET, MYLAB_SAVE_AREA_START,
+    MYLAB_XIP_FILE_START, PRAM_END, ROM_SIZE, SAVE_AREA_START,
+};
 
 /// GPL-3.0-or-later RAM-only flasher applet (`flashapp.bin`, originally from Paramix Studio).
 /// Executed in device PRAM via the Paradise download screen; never written to flash unless requested.
@@ -15,7 +20,6 @@ pub const FLASHAPP_BIN: &[u8] = include_bytes!("../../../firmware/flashapp.bin")
 pub const UART_BAUD: u32 = 460_800;
 const SECTOR: usize = 0x1000;
 const BLOCK64: usize = 0x10000;
-const FIRST_USER: usize = 0x111000;
 const IMAGE_SIZE: usize = 0x10000;
 const CHUNK: usize = 0x1000;
 
@@ -98,6 +102,58 @@ impl Default for FlashOptions {
             only_changed: true,
             keep_saves: true,
             verify_after: true,
+        }
+    }
+}
+
+/// Chosen by the caller, never taken from serialized studio options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlashMode {
+    Normal,
+    Studio,
+    Recovery,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlashLayout {
+    Paradise,
+    MyLab,
+}
+
+impl FlashLayout {
+    fn detect(header: &[u8], paradise: &[u8], mylab_boot: &[u8], mylab: &[u8]) -> Option<Self> {
+        if header != b"SONIXDEV" {
+            return None;
+        }
+        match (paradise == b"ARC2", mylab_boot == b"ARC2", mylab == b"ARC2") {
+            (true, false, false) => Some(Self::Paradise),
+            (false, true, true) => Some(Self::MyLab),
+            _ => None,
+        }
+    }
+
+    fn save_start(self) -> usize {
+        match self {
+            Self::Paradise => SAVE_AREA_START,
+            Self::MyLab => MYLAB_SAVE_AREA_START,
+        }
+    }
+
+    fn archive_start(self) -> usize {
+        match self {
+            Self::Paradise => ARC2_MAIN_OFFSET,
+            Self::MyLab => MYLAB_MAIN_ARC2_OFFSET,
+        }
+    }
+
+    fn protected(self) -> &'static [(usize, usize)] {
+        match self {
+            Self::Paradise => &[(0, PRAM_END), (DPD_START, DPD_END)],
+            Self::MyLab => &[
+                (0, MYLAB_XIP_FILE_START),
+                (0x198000, 0x199000),
+                (0x1AE000, 0x1BD000),
+            ],
         }
     }
 }
@@ -290,11 +346,11 @@ pub fn encode_pau_frame(session: u32, cmd: u8, seq: u32, off: u32, payload: &[u8
 }
 
 pub fn parse_pau_frame(raw: &[u8]) -> Option<PauFrame> {
-    if raw.len() < 28 || &raw[0..4] != b"PAU1" {
+    if raw.len() < 28 || &raw[..6] != b"PAU1\x01\x01" {
         return None;
     }
     let plen = u16::from_le_bytes([raw[20], raw[21]]) as usize;
-    if raw.len() < 28 + plen {
+    if raw.len() != 28 + plen {
         return None;
     }
     let want_crc = u32::from_le_bytes([
@@ -395,7 +451,7 @@ impl SerialLink {
             if b == b'\n' {
                 let s = String::from_utf8_lossy(&self.line_buf).trim().to_string();
                 self.line_buf.clear();
-                if !s.is_empty() {
+                if !s.is_empty() && self.lines.len() < 32 {
                     self.lines.push_back(s);
                 }
             } else if b != b'\r' {
@@ -449,6 +505,12 @@ impl SerialLink {
         loop {
             while let Some(f) = self.frames.pop_front() {
                 if f.cmd == cmd && f.seq == seq && f.off == off {
+                    if f.status != 0 {
+                        return Err(EcoError::Uart(format!(
+                            "Flasher rejected command {cmd} at 0x{off:06X} (status {}).",
+                            f.status
+                        )));
+                    }
                     return Ok(Some(f));
                 }
             }
@@ -457,6 +519,11 @@ impl SerialLink {
             }
             self.pump_once()?;
         }
+    }
+
+    fn require_reply(&mut self, cmd: u8, payload: &[u8], secs: u64) -> Result<PauFrame> {
+        self.request(cmd, 0, payload, Duration::from_secs(secs))?
+            .ok_or_else(|| EcoError::Uart(format!("Flasher did not acknowledge command {cmd}.")))
     }
 
     fn diag_no_answer(&self) -> EcoError {
@@ -934,6 +1001,20 @@ impl ParadiseDevice {
         rom: &[u8],
         opts: FlashOptions,
         cancel: &AtomicBool,
+        on_progress: F,
+    ) -> Result<FlashReport>
+    where
+        F: FnMut(UartProgress),
+    {
+        self.flash_in_mode(rom, opts, FlashMode::Normal, cancel, on_progress)
+    }
+
+    pub fn flash_in_mode<F>(
+        &mut self,
+        rom: &[u8],
+        opts: FlashOptions,
+        mode: FlashMode,
+        cancel: &AtomicBool,
         mut on_progress: F,
     ) -> Result<FlashReport>
     where
@@ -943,37 +1024,61 @@ impl ParadiseDevice {
         self.ensure_ready()?;
         let t0 = Instant::now();
 
-        let mut image = rom.to_vec();
-        let mut sectors_kept_saves = 0usize;
-
-        // If keeping saves, verify edition family matches (when detectable)
-        if opts.keep_saves {
-            if let Some(img_ed) = detect_rom_edition_id(&image) {
-                let dev_ed = self.info.edition_id;
-                if edition_family(dev_ed) != 0
-                    && edition_family(img_ed) != 0
-                    && edition_family(dev_ed) != edition_family(img_ed)
-                {
-                    return Err(EcoError::Uart(format!(
-                        "Edition mismatch with Keep Saves enabled: device is {} but image is {}. Untick Keep Saves to switch editions.",
-                        edition_name(dev_ed),
-                        edition_name(img_ed)
-                    )));
+        let image = rom;
+        let image_layout = FlashLayout::detect(
+            &image[..8],
+            &image[ARC2_MAIN_OFFSET..ARC2_MAIN_OFFSET + 4],
+            &image[MYLAB_BOOT_ARC2_OFFSET..MYLAB_BOOT_ARC2_OFFSET + 4],
+            &image[MYLAB_MAIN_ARC2_OFFSET..MYLAB_MAIN_ARC2_OFFSET + 4],
+        );
+        let (scan_end, protected) = if mode == FlashMode::Recovery && !opts.keep_saves {
+            (ROM_SIZE, &[][..])
+        } else {
+            let layout = image_layout.ok_or_else(|| EcoError::Uart("Unknown image layout.".into()))?;
+            let live_layout = FlashLayout::detect(
+                &self.read_bytes(0, 8)?,
+                &self.read_bytes(ARC2_MAIN_OFFSET, 4)?,
+                &self.read_bytes(MYLAB_BOOT_ARC2_OFFSET, 4)?,
+                &self.read_bytes(MYLAB_MAIN_ARC2_OFFSET, 4)?,
+            );
+            if live_layout != Some(layout) {
+                return Err(EcoError::Uart("Connected device has an unknown or different flash layout.".into()));
+            }
+            if mode == FlashMode::Studio && layout == FlashLayout::MyLab {
+                return Err(EcoError::Uart("Direct MyLab flashing is disabled in Studio.".into()));
+            }
+            let archive = parse_arc2(&image[..layout.save_start()], layout.archive_start())?;
+            if !archive.checksum_ok() || archive.sections.len() < 3 {
+                return Err(EcoError::Uart("The image resource archive is invalid.".into()));
+            }
+            if opts.keep_saves && layout == FlashLayout::Paradise {
+                let dev_family = edition_family(self.info.edition_id);
+                let image_family = detect_rom_edition_id(image).map_or(0, edition_family);
+                if image_family == 0 || dev_family == 0 || dev_family != image_family {
+                    return Err(EcoError::Uart(
+                        "Keep Saves requires matching, recognized Paradise edition families.".into(),
+                    ));
                 }
             }
-        }
-
-        // Determine write limit (with Keep Saves, upper flash >= 0xD29000 stays untouched!)
-        let scan_end = if opts.keep_saves {
-            SAVE_AREA_START
-        } else {
-            ROM_SIZE
+            let protected = if mode == FlashMode::Recovery { &[][..] } else { layout.protected() };
+            for &(start, end) in protected {
+                for off in (start..end).step_by(BLOCK64) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(EcoError::Uart("Cancelled before writing".into()));
+                    }
+                    let len = BLOCK64.min(end - off);
+                    if self.read_bytes(off, len)? != image[off..off + len] {
+                        return Err(EcoError::Uart(format!(
+                            "Live boot or loader bytes differ near 0x{off:06X}. Use a dump from this device."
+                        )));
+                    }
+                }
+            }
+            (if opts.keep_saves { layout.save_start() } else { ROM_SIZE }, protected)
         };
-        if opts.keep_saves {
-            sectors_kept_saves = (ROM_SIZE - SAVE_AREA_START) / SECTOR;
-        }
+        let sectors_kept_saves = (ROM_SIZE - scan_end) / SECTOR;
+        let first_user = image_layout.map_or(ARC2_MAIN_OFFSET, FlashLayout::archive_start);
 
-        // Compare 64 KB blocks -> 4 KB sectors
         let mut changed_sectors = Vec::new();
         for off in (0..scan_end).step_by(BLOCK64) {
             if cancel.load(Ordering::Relaxed) {
@@ -981,11 +1086,12 @@ impl ParadiseDevice {
             }
             let block_len = BLOCK64.min(scan_end - off);
             let want_block = crc32_slice(&image[off..off + block_len]);
-            let dev_block = self.crc(off, block_len)?;
-            if dev_block != want_block {
+            if !opts.only_changed || self.crc(off, block_len)? != want_block {
                 for s in (off..off + block_len).step_by(SECTOR) {
-                    if !opts.only_changed || self.crc(s, SECTOR)? != crc32_slice(&image[s..s + SECTOR])
-                    {
+                    if protected.iter().any(|&(start, end)| (start..end).contains(&s)) {
+                        continue;
+                    }
+                    if !opts.only_changed || self.crc(s, SECTOR)? != crc32_slice(&image[s..s + SECTOR]) {
                         changed_sectors.push(s);
                     }
                 }
@@ -1004,12 +1110,12 @@ impl ParadiseDevice {
 
         // Order sectors safely: user data (>= 0x111000) first, then 0x1000..0x111000, sector 0 last
         let mut order: Vec<usize> = Vec::with_capacity(changed_sectors.len());
-        order.extend(changed_sectors.iter().copied().filter(|&s| s >= FIRST_USER));
+        order.extend(changed_sectors.iter().copied().filter(|&s| s >= first_user));
         order.extend(
             changed_sectors
                 .iter()
                 .copied()
-                .filter(|&s| s >= SECTOR && s < FIRST_USER),
+                .filter(|&s| s >= SECTOR && s < first_user),
         );
         if changed_sectors.contains(&0) {
             order.push(0);
@@ -1019,9 +1125,7 @@ impl ParadiseDevice {
         let sectors_skipped = total_sectors.saturating_sub(order.len());
 
         if order.is_empty() {
-            let _ = self
-                .link
-                .request(CMD_WRITE_FINISH, 0, &[], Duration::from_secs(10));
+            self.link.require_reply(CMD_WRITE_FINISH, &[], 10)?;
             return Ok(FlashReport {
                 device: self.info.clone(),
                 sectors_written: 0,
@@ -1044,20 +1148,18 @@ impl ParadiseDevice {
                 total: 1,
                 message: "Preparing flash controller...".into(),
             });
-            let _ = self
-                .link
-                .request(CMD_WRITE_TEST, 0, &[], Duration::from_secs(15))?;
+            let reply = self.link.require_reply(CMD_WRITE_TEST, &[], 15)?;
+            if reply.payload != 0u32.to_le_bytes() {
+                return Err(EcoError::Uart("Applet flash self-test failed.".into()));
+            }
         }
 
-        // If keeping saves, mirror device's save range into our SHA/CRC metadata only if needed
-        // (WRITE_BEGIN stores SHA256+CRC32 as session fingerprint)
+        // The applet receives the input image fingerprint for the write session.
         let mut begin = [0u8; 36];
         let digest = Sha256::digest(&image);
         begin[0..32].copy_from_slice(&digest);
         begin[32..36].copy_from_slice(&crc32_slice(&image).to_le_bytes());
-        let _ = self
-            .link
-            .request(CMD_WRITE_BEGIN, 0, &begin, Duration::from_secs(15))?;
+        self.link.require_reply(CMD_WRITE_BEGIN, &begin, 15)?;
 
         let total_write = order.len();
         for (i, &s) in order.iter().enumerate() {
@@ -1105,10 +1207,7 @@ impl ParadiseDevice {
             }
         }
 
-        let _ = self
-            .link
-            .request(CMD_WRITE_FINISH, 0, &[], Duration::from_secs(15))?;
-        let _ = &mut image;
+        self.link.require_reply(CMD_WRITE_FINISH, &[], 15)?;
 
         Ok(FlashReport {
             device: self.info.clone(),
@@ -1141,13 +1240,27 @@ pub fn flash_to_port<F>(
     rom: &[u8],
     opts: FlashOptions,
     cancel: &AtomicBool,
+    on_progress: F,
+) -> Result<FlashReport>
+where
+    F: FnMut(UartProgress),
+{
+    flash_to_port_in_mode(port_name, rom, opts, FlashMode::Normal, cancel, on_progress)
+}
+
+pub fn flash_to_port_in_mode<F>(
+    port_name: &str,
+    rom: &[u8],
+    opts: FlashOptions,
+    mode: FlashMode,
+    cancel: &AtomicBool,
     mut on_progress: F,
 ) -> Result<FlashReport>
 where
     F: FnMut(UartProgress),
 {
     let mut dev = ParadiseDevice::connect(port_name, cancel, &mut on_progress)?;
-    dev.flash(rom, opts, cancel, &mut on_progress)
+    dev.flash_in_mode(rom, opts, mode, cancel, &mut on_progress)
 }
 
 #[cfg(test)]
@@ -1175,6 +1288,29 @@ mod tests {
         assert_eq!(f.seq, 7);
         assert_eq!(f.off, 0x0011_1000);
         assert_eq!(f.payload, payload);
+    }
+
+    #[test]
+    fn pau1_requires_known_version_and_exact_frame_length() {
+        let wire = encode_pau_frame(42, CMD_WRITE_BEGIN, 7, 0, &[]);
+        let frame = cobs_decode(&wire[1..wire.len() - 1]);
+        let mut wrong_version = frame.clone();
+        wrong_version[5] = 2;
+        let crc = crc32_slice(&wrong_version[..24]);
+        wrong_version[24..].copy_from_slice(&crc.to_le_bytes());
+        assert!(parse_pau_frame(&wrong_version).is_none());
+        assert!(parse_pau_frame(&[frame, vec![0]].concat()).is_none());
+    }
+
+    #[test]
+    fn flash_layouts_have_distinct_partition_boundaries() {
+        let paradise = FlashLayout::detect(b"SONIXDEV", b"ARC2", b"----", b"----").unwrap();
+        let mylab = FlashLayout::detect(b"SONIXDEV", b"----", b"ARC2", b"ARC2").unwrap();
+        assert_eq!(paradise.save_start(), 0xD29000);
+        assert_eq!(mylab.save_start(), 0xCA0000);
+        assert_eq!((paradise.save_start() - mylab.save_start()) / SECTOR, 137);
+        assert!(FlashLayout::detect(b"SONIXDEV", b"ARC2", b"ARC2", b"ARC2").is_none());
+        assert!(FlashLayout::detect(b"SONIXDEV", b"----", b"ARC2", b"----").is_none());
     }
 
     #[test]

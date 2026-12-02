@@ -170,10 +170,10 @@ pub fn build_pruned_locale(
     let mut f2_keep_0based: HashSet<usize> = HashSet::new();
     let mut f1_keep_0based: HashSet<usize> = HashSet::new();
 
-    let do_font_prune = prune_dead_glyphs || keep_indices.len() < 9;
+    let do_font_prune = prune_dead_glyphs;
     if do_font_prune {
-        // Always keep full safety core: frames 0..450 (ASCII, digits, symbols, Euro accented,
-        // full Hiragana/Katakana, and name-entry keyboard — zero risk of missing UI chars!)
+        // Always keep full safety core: frames 0..450 (common characters and name-entry keyboard).
+        // Dynamic glyph use cannot be inferred from these static strings.
         for f in 0..450usize.min(f2.count) {
             f2_keep_0based.insert(f);
         }
@@ -196,8 +196,12 @@ pub fn build_pruned_locale(
                 f1_keep_0based.insert(f);
             }
         }
-        font_keep_sets.insert(f2.spr_id, f2_keep_0based.clone());
-        font_keep_sets.insert(f1.spr_id, f1_keep_0based.clone());
+        for (font, keep) in [(f1, &f1_keep_0based), (f2, &f2_keep_0based)] {
+            if fonts.iter().any(|other| other.spr_id == font.spr_id && ![1, 2].contains(&other.font_id)) {
+                continue;
+            }
+            font_keep_sets.entry(font.spr_id).or_default().extend(keep);
+        }
     } else {
         for f in 0..f2.count {
             f2_keep_0based.insert(f);

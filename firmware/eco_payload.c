@@ -1,5 +1,5 @@
 /*
- * Paradise Eco — Universal Zero-Brick-Risk Power & Fine-UI Payload (ARMv7-M Thumb-2)
+ * Paradise Eco — Power and Fine-UI Payload (ARMv7-M Thumb-2)
  *
  * 100% clean-room freestanding C compiled to a position-independent flat binary
  * (zero absolute relocations). Works across Tamagotchi Paradise Wave 1 (Land,
@@ -90,7 +90,7 @@ typedef void (*lcd_rect_dma_fn)(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t 
  */
 typedef struct __attribute__((packed, aligned(4))) {
     uint32_t magic;                /* 0x000: ECO_CFG_MAGIC */
-    uint32_t version;              /* 0x004: 3 */
+    uint32_t version;              /* 0x004: payload format version */
     uint32_t feature_flags;        /* 0x008: FEAT_* bitmask */
     uint32_t bg_obj_id;            /* 0x00C: Pink gingham background obj ID (0x275 W1, 0x288 W2, 0x2BA W3) */
 
@@ -165,12 +165,13 @@ typedef struct __attribute__((packed, aligned(4))) {
     uint16_t fb_height;            /* 0x1FA: 128 (Paradise) or 160 (MyLab) */
     uint32_t reg_stock_cfg_byte;   /* 0x1FC: 0 (Paradise) or save_base+0x0C (MyLab BL/Vol stock byte) */
     uint32_t settings_menu_table_mylab[5 * 2]; /* 0x200 (40 B): 5x { str_id, scene_id } for MyLab */
+    uint32_t fn_stock_bl_set;      /* 0x228: unmodified stock setter when Fine UI is off */
 } EcoConfig;
 
 __attribute__((section(".eco_cfg"), used))
 const EcoConfig ECO_CFG = {
     .magic = ECO_CFG_MAGIC,
-    .version = 4u,
+    .version = 5u,
     .feature_flags = FEAT_POWER_CORE | FEAT_FINE_UI_ECO,
     .bg_obj_id = 0x2BAu,
     .fine_bl_lut = { 4, 7, 10, 15, 20, 25, 30, 37, 45, 55, 68, 85, 110, 150, 220, 316 },
@@ -311,7 +312,7 @@ typedef struct {
     uint8_t  ihrc_act;         /* +0x0C: 1 while running on 12 MHz IHRC */
     uint8_t  stub_loaded;      /* +0x0D: 1 once clk_stub copied to SRAM */
     uint8_t  saved_syst_mhz;   /* +0x0E: SysTick MHz before IHRC (e.g. 96) */
-    uint8_t  _pad1;            /* +0x0F */
+    uint8_t  adc_suspended;    /* +0x0F */
     uint32_t saved_ct2_mr3;    /* +0x10 */
     uint32_t saved_ct2_mr1;    /* +0x14 */
     uint32_t strip_hash[32];   /* +0x18..0x97 (128 B) */
@@ -329,11 +330,11 @@ static inline volatile uint16_t *reg16(uint32_t addr) { return (volatile uint16_
 static inline volatile uint8_t  *reg8(uint32_t addr)  { return (volatile uint8_t  *)(uintptr_t)addr; }
 
 __attribute__((noinline))
-static void eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
+static uint32_t eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
     volatile EcoScratch *sc = eco_scratch(c);
     uint32_t en = enable ? 1u : 0u;
     if (en == (uint32_t)sc->ihrc_act) {
-        return;
+        return 1u;
     }
 
     if (sc->stub_loaded == 0u) {
@@ -376,7 +377,7 @@ static void eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
             }
             sc->ihrc_act = 1u;
         }
-    } else {
+    } else if (ok != 0u) {
         uint32_t mhz = (uint32_t)sc->saved_syst_mhz;
         if (mhz < 48u) mhz = 96u;
         REG_SYST_RVR = mhz * 1000u - 1u;
@@ -395,6 +396,7 @@ static void eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
     }
 
     __asm volatile("msr primask, %0" :: "r"(primask) : "memory");
+    return ok;
 }
 
 /* ---- Core Save Migration & Helpers ---- */
@@ -540,8 +542,9 @@ void v2_dirty_sync_and_blit(void) {
     for (;;) {
         if ((*bypass_flags & bypass_mask) != 0u) break;
         uint32_t cfg = *save_cfg;
-        uint32_t target = get_active_fps_div(cfg);
-        if ((*idle_flags & dim_mask) != 0u) {
+        uint32_t stock = c->feature_flags & FEAT_STOCK_VISUALS;
+        uint32_t target = stock ? 3u : get_active_fps_div(cfg);
+        if (!stock && (*idle_flags & dim_mask) != 0u) {
             uint32_t imode = (cfg >> V2_IDLE_SHIFT) & 3u;
             if (imode <= 1u) target = idle_div;
         }
@@ -616,11 +619,34 @@ void v2_adc_power_gate_hook(void) {
     const EcoConfig *c = eco_cfg();
     volatile uint8_t *adc_ready  = reg8(c->reg_adc_ready_flag);
     volatile uint8_t *adc_active = reg8(c->reg_adc_ready_flag + 1u);
+    volatile EcoScratch *sc = eco_scratch(c);
     if (*adc_active == 0u) {
+        if (sc->adc_state != 0u || (sc->adc_warmup != 0u && sc->adc_warmup < 32u)) {
+            REG_NVIC_ICER0 = (1u << 9);
+            REG_NVIC_ICPR0 = (1u << 9);
+            if ((REG_AHBCLKEN & (1u << 12)) != 0u) {
+                REG_SAR_ADC_CMD &= ~0x8001u;
+                REG_AHBCLKEN &= ~(1u << 12);
+            }
+            sc->adc_suspended = 1u;
+            sc->adc_warmup = 0u;
+        }
+        *adc_ready = 0u;
+        sc->adc_state = 0u;
+        sc->adc_div = 0u;
         return;
     }
 
-    volatile EcoScratch *sc = eco_scratch(c);
+    if (sc->adc_suspended != 0u) {
+        if (eco_clk_set_ihrc(c, 0u) == 0u) return;
+        REG_AHBCLKEN |= (1u << 12);
+        __asm volatile("dsb\n isb" ::: "memory");
+        REG_SAR_ADC_CMD |= 0x8000u;
+        REG_NVIC_ICPR0 = (1u << 9);
+        REG_NVIC_ISER0 = (1u << 9);
+        sc->adc_suspended = 0u;
+    }
+
     uint8_t w = sc->adc_warmup;
     if (w < 32u) {
         w++;
@@ -641,10 +667,8 @@ void v2_adc_power_gate_hook(void) {
     if (st == 0u) {
         uint8_t d = (uint8_t)(sc->adc_div + 1u);
         if (d >= 30u) {
+            if (eco_clk_set_ihrc(c, 0u) == 0u) return;
             sc->adc_div = 0u;
-            if (sc->ihrc_act != 0u) {
-                eco_clk_set_ihrc(c, 0u);
-            }
             REG_AHBCLKEN |= (1u << 12);
             __asm volatile("dsb\n isb" ::: "memory");
             REG_SAR_ADC_CMD |= 0x8000u;
@@ -715,9 +739,7 @@ void v2_audio_systick_hook(void) {
         *snd_playing = 0u;
         return;
     }
-    if (eco_scratch(c)->ihrc_act != 0u) {
-        eco_clk_set_ihrc(c, 0u);
-    }
+    if (eco_clk_set_ihrc(c, 0u) == 0u) return;
     volatile uint32_t *tick_p = reg32(c->reg_snd_tick);
     uint32_t t = *tick_p;
     *tick_p = t + 1u;
@@ -732,9 +754,7 @@ void v2_audio_systick_hook(void) {
 __attribute__((used))
 void v2_bl_set(uint32_t level) {
     const EcoConfig *c = eco_cfg();
-    if (eco_scratch(c)->ihrc_act != 0u) {
-        eco_clk_set_ihrc(c, 0u);
-    }
+    if (eco_clk_set_ihrc(c, 0u) == 0u) return;
     uint32_t lv = level & 0x0Fu;
     volatile uint16_t *bl_st = reg16(c->reg_bl_state);
     uint16_t st = *bl_st;
@@ -793,6 +813,7 @@ void v2_send_lcd_cmd(uint32_t cmd) {
 __attribute__((used))
 void v2_apply_idle_timeouts(void) {
     const EcoConfig *c = eco_cfg();
+    if (c->feature_flags & (FEAT_STOCK_VISUALS | FEAT_WAVE1_PRAM)) return;
     uint32_t cfg = v2_ensure_migrated();
     uint32_t dim_i   = (cfg >> V2_DIM_SHIFT)   & 7u;
     uint32_t sleep_i = (cfg >> V2_SLEEP_SHIFT) & 7u;
@@ -827,6 +848,7 @@ void v2_apply_idle_timeouts(void) {
 __attribute__((used))
 void v2_idle_dim_hook(void) {
     const EcoConfig *c = eco_cfg();
+    if (c->feature_flags & FEAT_STOCK_VISUALS) return;
     volatile EcoScratch *sc = eco_scratch(c);
     uint32_t is_mylab    = (c->feature_flags & FEAT_MYLAB) != 0u;
     uint32_t dim_mask    = is_mylab ? 0x20u : 0x10u;
@@ -846,20 +868,16 @@ void v2_idle_dim_hook(void) {
     uint32_t want_ihrc = (cur_idle != 0u) && (imode == 0u) && !bypass_on && !snd_on && !near_dpd && (sc->adc_state == 0u);
 
     /* Restore 96 MHz PLL BEFORE waking LCD/BL or entering DPD / audio / bypass */
-    if (!want_ihrc && sc->ihrc_act != 0u) {
-        eco_clk_set_ihrc(c, 0u);
-    }
+    if (!want_ihrc && eco_clk_set_ihrc(c, 0u) == 0u) return;
 
     if (cur_idle != sc->prev_idle) {
         sc->prev_idle = cur_idle;
         if (cur_idle != 0u) {
             uint16_t bl_st = *reg16(c->reg_bl_state);
             if (floor_i < 3u && (bl_st & 1u) != 0u) {
-                uint32_t cur_lv   = (bl_st >> 1) & 0x0Fu;
-                uint32_t cur_duty = c->fine_bl_lut[cur_lv];
+                uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
                 uint32_t flr_duty = c->dim_floor_duty[floor_i];
-                if (flr_duty < cur_duty) {
-                    uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
+                if (flr_duty < tcfg[8]) {
                     tcfg[8] = flr_duty;
                     ((timer_apply_fn)c->fn_timer_apply)(2u);
                 }
@@ -873,7 +891,12 @@ void v2_idle_dim_hook(void) {
                 v2_send_lcd_cmd(0x38u);
                 sc->idmon_act = 0u;
             }
-            v2_bl_set((*reg16(c->reg_bl_state) >> 1) & 0x0Fu);
+            uint32_t level = *reg16(c->reg_bl_state) >> 1;
+            if (c->feature_flags & FEAT_FINE_UI_ECO) {
+                v2_bl_set(level & 0x0Fu);
+            } else if (c->fn_stock_bl_set != 0u) {
+                ((void (*)(uint32_t))c->fn_stock_bl_set)(level & 7u);
+            }
         }
     }
 
@@ -1204,18 +1227,21 @@ static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
     volatile EcoScratch *sc = eco_scratch(c);
     btn_trig_fn btn_trig = (btn_trig_fn)c->fn_btn_trig;
     sfx_play_fn sfx_play = (sfx_play_fn)c->fn_sfx_play;
+    uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
+    uint8_t rows = wave1 ? 2u : 5u;
     uint8_t row = sc->pwr_row;
-    if (row >= 5u) row = 0u;
+    if (row >= rows) row = 0u;
 
     if (btn_trig(1u) != 0u) {
         row = (uint8_t)(row + 1u);
-        if (row >= 5u) row = 0u;
+        if (row >= rows) row = 0u;
         sc->pwr_row = row;
         sfx_play(0u, 100u);
         return;
     }
 
     if (btn_trig(2u) != 0u) {
+        if (wave1) row += 2u;
         if (row == 0u) {
             uint32_t v = ((cfg >> V2_DIM_SHIFT) & 7u) + 1u;
             if (v >= 6u) v = 0u;
@@ -1230,6 +1256,7 @@ static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
             cfg = (cfg & ~(3u << V2_FLOOR_SHIFT)) | (v << V2_FLOOR_SHIFT);
         } else if (row == 3u) {
             uint32_t v = ((cfg >> V2_IDLE_SHIFT) & 3u) + 1u;
+            if (wave1 && v == 1u) v = 2u;
             if (v >= 3u) v = 0u;
             cfg = (cfg & ~(3u << V2_IDLE_SHIFT)) | (v << V2_IDLE_SHIFT);
         } else {
@@ -1285,11 +1312,14 @@ static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
     if (imode > 2u)   imode = 0u;
     if (fps_i > 2u)   fps_i = 0u;
 
+    uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
     uint8_t sel = eco_scratch(c)->pwr_row;
-    if (sel >= 5u) sel = 0u;
+    if (sel >= (wave1 ? 2u : 5u)) sel = 0u;
+    if (wave1 && imode == 1u) imode = 2u;
     uint32_t show_all = (c->fb_height >= 160u);
-    uint32_t n_slots  = show_all ? 5u : 4u;
-    uint32_t top      = show_all ? 0u : ((sel >= 4u) ? 1u : 0u);
+    uint32_t n_slots  = wave1 ? 2u : (show_all ? 5u : 4u);
+    uint32_t top      = wave1 ? 2u : (show_all ? 0u : ((sel >= 4u) ? 1u : 0u));
+    if (wave1) sel += 2u;
     int32_t  y_base   = show_all ? 10 : 7;
     uint32_t y_step   = show_all ? 29u : 28u;
 

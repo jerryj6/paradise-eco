@@ -16,7 +16,10 @@
   const FLASH_SIZE = 0x1000000;
   const SECTOR = 0x1000;
   const BLOCK64 = 0x10000;
-  const FIRST_USER = 0x111000;
+  const PARADISE_ARCHIVE = 0x111000;
+  const MYLAB_BOOT_ARCHIVE = 0x51000;
+  const MYLAB_ARCHIVE = 0x211000;
+  const PARADISE_PROTECTED = [[0, 0x11000], [0x110000, 0x111000]];
   const SAVE_AREA_START = 0xD29000;
   const BAUD = 460800;
   const IMAGE_SIZE = 0x10000;
@@ -254,9 +257,9 @@
       if (this.wake) { const w = this.wake; this.wake = null; w(); }
     }
     parse(d) {
-      if (d.length < 28 || d[0] !== 0x50 || d[1] !== 0x41 || d[2] !== 0x55 || d[3] !== 0x31) return null;
+      if (d.length < 28 || d[0] !== 0x50 || d[1] !== 0x41 || d[2] !== 0x55 || d[3] !== 0x31 || d[4] !== 1 || d[5] !== 1) return null;
       const plen = d[20] | (d[21] << 8);
-      if (d.length < 28 + plen || u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) return null;
+      if (d.length !== 28 + plen || u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) return null;
       return { type: d[6], seq: u32(d, 12), off: u32(d, 16), status: d[22] | (d[23] << 8), payload: d.slice(24, 24 + plen) };
     }
     async until(test, ms, label) {
@@ -293,7 +296,9 @@
       return this.until(() => {
         while (this.frames.length) {
           const f = this.frames.shift();
-          if (f.type === type && f.seq === seq && f.off === (off >>> 0)) return f;
+          if (f.type !== type || f.seq !== seq || f.off !== (off >>> 0)) continue;
+          if (f.status !== 0) throw new Error(`Flasher rejected command ${type} at 0x${off.toString(16)} (status ${f.status}).`);
+          return f;
         }
         return null;
       }, ms, `cmd=${type} off=0x${(off >>> 0).toString(16)}`);
@@ -363,6 +368,35 @@
       return ft(C[v]) ? v : 0;
     };
     return checkAt(0xD29000, [5, 6, 4]) || checkAt(0xD49000, [1, 2, 3, 4]) || checkAt(0xEFD000, [1, 2, 3, 4, 5, 6]) || 0;
+  }
+
+  async function detectLayout(read) {
+    const magic = async (off, str) => String.fromCharCode(...await read(off, str.length)) === str;
+    if (!await magic(0, 'SONIXDEV')) return null;
+    const paradise = await magic(PARADISE_ARCHIVE, 'ARC2');
+    const mylabBoot = await magic(MYLAB_BOOT_ARCHIVE, 'ARC2');
+    const mylab = await magic(MYLAB_ARCHIVE, 'ARC2');
+    if (paradise && !mylabBoot && !mylab) return 'paradise';
+    if (!paradise && mylabBoot && mylab) return 'mylab';
+    return null;
+  }
+
+  function validateParadiseArchive(rom) {
+    const base = PARADISE_ARCHIVE;
+    const end = base + 16 + u32(rom, base + 8);
+    const sections = u32(rom, base + 12);
+    if (end > SAVE_AREA_START || sections < 3 || base + 16 + sections * 16 > end) {
+      throw new Error('The image resource archive is invalid.');
+    }
+    let sum = 0;
+    for (let i = base + 8; i < end; i++) sum += rom[i];
+    if ((sum >>> 0) !== u32(rom, base + 4)) throw new Error('The image resource archive checksum is invalid.');
+    for (let i = 0; i < sections; i++) {
+      const entry = base + 16 + i * 16;
+      if (base + u32(rom, entry + 4) + u32(rom, entry + 12) > end) {
+        throw new Error('The image resource archive contains an out-of-bounds section.');
+      }
+    }
   }
 
   class WebParadiseDevice {
@@ -500,13 +534,26 @@
       const keepSaves = opts?.keep_saves !== false;
       const verifyAfter = opts?.verify_after !== false;
 
+      const imageLayout = await detectLayout((off, len) => rom.subarray(off, off + len));
+      if (!imageLayout) throw new Error('Unknown image layout.');
+      const liveLayout = await detectLayout((off, len) => this.read(off, len));
+      if (liveLayout !== imageLayout) throw new Error('Connected device has an unknown or different flash layout.');
+      if (imageLayout === 'mylab') throw new Error('Direct MyLab flashing is disabled in Studio.');
+      validateParadiseArchive(rom);
+
       if (keepSaves) {
-        const imgEd = detectRomEditionId(rom);
-        if (imgEd && editionFamily(this.info.edition_id) && editionFamily(imgEd) &&
-            editionFamily(this.info.edition_id) !== editionFamily(imgEd)) {
-          throw new Error(
-            `Edition mismatch with Keep Saves enabled: device is ${this.info.edition_name} but ROM is ${EDITIONS[imgEd]}. Untick Keep Saves to switch editions.`
-          );
+        const imageFamily = editionFamily(detectRomEditionId(rom));
+        if (!imageFamily || imageFamily !== editionFamily(this.info.edition_id)) {
+          throw new Error('Keep Saves requires matching, recognized Paradise edition families.');
+        }
+      }
+      for (const [start, end] of PARADISE_PROTECTED) {
+        for (let off = start; off < end; off += BLOCK64) {
+          if (shouldCancel?.()) throw new Error('Cancelled before writing.');
+          const live = await this.read(off, Math.min(BLOCK64, end - off));
+          if (live.some((value, i) => value !== rom[off + i])) {
+            throw new Error(`Live boot or loader bytes differ near 0x${off.toString(16)}. Use a dump from this device.`);
+          }
         }
       }
 
@@ -515,8 +562,9 @@
       for (let off = 0; off < scanEnd; off += BLOCK64) {
         if (shouldCancel?.()) throw new Error('Cancelled before writing.');
         const blen = Math.min(BLOCK64, scanEnd - off);
-        if ((await this.crc(off, blen)) !== crc32(rom, off, blen)) {
+        if (!onlyChanged || (await this.crc(off, blen)) !== crc32(rom, off, blen)) {
           for (let s = off; s < off + blen; s += SECTOR) {
+            if (PARADISE_PROTECTED.some(([start, end]) => s >= start && s < end)) continue;
             if (!onlyChanged || (await this.crc(s, SECTOR)) !== crc32(rom, s, SECTOR)) {
               changed.push(s);
             }
@@ -531,9 +579,8 @@
       }
 
       const order = [
-        ...changed.filter((s) => s >= FIRST_USER),
-        ...changed.filter((s) => s >= SECTOR && s < FIRST_USER),
-        ...(changed.includes(0) ? [0] : []),
+        ...changed.filter((s) => s >= PARADISE_ARCHIVE),
+        ...changed.filter((s) => s < PARADISE_ARCHIVE),
       ];
       const sectorsSkipped = Math.floor(scanEnd / SECTOR) - order.length;
       const sectorsKeptSaves = keepSaves ? Math.floor((FLASH_SIZE - SAVE_AREA_START) / SECTOR) : 0;
@@ -559,7 +606,8 @@
       if (!st) throw new Error('Device stopped answering before write began (nothing written).');
       if (!(st.payload.length >= 16 && u32(st.payload, 12))) {
         onProgress?.({ phase: 'prepare', done: 0, total: 1, message: 'Preparing flash controller...' });
-        await this.link.request(CMD_WRITE_TEST, 0, undefined, 15000);
+        const test = await this.link.request(CMD_WRITE_TEST, 0, undefined, 15000);
+        if (test.payload.length !== 4 || u32(test.payload, 0) !== 0) throw new Error('Applet flash self-test failed.');
       }
 
       const begin = new Uint8Array(36);
@@ -609,11 +657,15 @@
     async close() { await this.io.close(); }
   }
 
-  async function connectWebSerial(onProgress, shouldCancel) {
-    if (!('serial' in navigator)) {
+  function requestWebSerialPort() {
+    if (typeof navigator === 'undefined' || !('serial' in navigator)) {
       throw new Error('Web Serial is unavailable in this browser. Use Chrome/Edge or the native Paradise Eco desktop app.');
     }
-    const port = await navigator.serial.requestPort();
+    return navigator.serial.requestPort();
+  }
+
+  async function connectWebSerial(onProgress, shouldCancel, selectedPort) {
+    const port = selectedPort ?? await requestWebSerialPort();
     const io = await serialOpen(port);
     const link = new Link(io);
     const dev = new WebParadiseDevice(io, link);
@@ -694,6 +746,7 @@
   root.ParadiseEcoFlash = {
     isSupported: () => typeof navigator !== 'undefined' && 'serial' in navigator,
     connectWebSerial,
+    requestWebSerialPort,
     BAUD,
     FLASH_SIZE,
     SAVE_AREA_START,

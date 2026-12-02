@@ -18,17 +18,17 @@
     inspection: null,
     lastPatchedBytes: null,
     lastReport: null,
-    profile: 'safe_max_v3',
-    powerCore: true,
-    fineUiEco: true,
+    profile: 'space_compactor',
+    powerCore: false,
+    fineUiEco: false,
     compactArc2: true,
-    wave3Lz4All: true,
-    pruneFonts: true,
+    wave3Lz4All: false,
+    pruneFonts: false,
     keepLangs: new Set(['EN']),
     spaceAnalyzer: null,
     analyzerToken: 0,
     uartBusy: false,
-    uartCancel: false,
+
   };
 
   /* ---- DOM References ---- */
@@ -109,7 +109,7 @@
     const lz4Extra = 1002000;
     const langTextSaved = (9 - kept.size) * 26000;
     let fontSaved = 0;
-    if (state.pruneFonts || kept.size < 9) {
+    if (state.pruneFonts) {
       if (kept.size === 9) fontSaved = 375000;
       else if (hasCjk) fontSaved = 470000;
       else if (hasJp) fontSaved = 560000;
@@ -165,20 +165,27 @@
       el.langSummary.innerHTML = `Keeping <strong>${keptArr.join(' + ')}</strong> (dropped slots safely aliased to ${fallback})`;
     }
 
-    // Update power stats display
-    if (state.powerCore) {
-      el.statBattery.textContent = state.profile === 'stock_visuals' ? '2.2× – 3.0×' : '3.5× – 5×';
-      el.statDma.textContent = '-76.7%';
-    } else {
-      el.statBattery.textContent = '1.0× (Stock)';
-      el.statDma.textContent = '0% (Space Only)';
-    }
+    el.statBattery.textContent = state.powerCore ? 'Unmeasured' : 'Stock';
+    el.statDma.textContent = state.powerCore ? 'Dirty strips' : 'Stock';
+    el.optFineUi.disabled = !state.powerCore;
+    el.optWave3Lz4.disabled = !state.compactArc2;
+    el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
+    document.querySelectorAll('[data-preset]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.preset === state.profile);
+    });
 
+    let sp;
+    let buildError = false;
     if (state.spaceAnalyzer && state.inspection) {
-      const sp = state.spaceAnalyzer.compute(opts);
+      try {
+        sp = state.spaceAnalyzer.compute(opts);
+      } catch (err) {
+        buildError = true;
+        setStatus(err.message || String(err), 'error');
+      }
+    }
+    if (sp) {
       const lz4Supported = sp.has_lz4_sprites;
-      el.optWave3Lz4.disabled = !lz4Supported || !state.compactArc2;
-      el.rowWave3Lz4.classList.toggle('disabled', !lz4Supported || !state.compactArc2);
 
       const arc2BaseSaved = sp.sec0_bytes_saved + sp.sec1_rle_bytes_saved + sp.sec1_dedup_bytes_saved;
       const prefix = sp.exact ? '' : '~';
@@ -192,7 +199,7 @@
       } else {
         el.valLz4Est.textContent = `${prefix}+${fmtSizeCompact(sp.sec1_lz4_bytes_saved)} (+${fmtSizeCompact(sp.char_lz4_extra_saved)} char avail)`;
       }
-      el.valFontEst.textContent = (state.pruneFonts || keptArr.length < 9) ? `+${fmtSizeCompact(sp.sec1_font_bytes_saved)}` : 'Off';
+      el.valFontEst.textContent = state.pruneFonts ? `+${fmtSizeCompact(sp.sec1_font_bytes_saved)}` : 'Off';
       el.langSavingsEst.innerHTML = `Reclaims <strong>+${fmtSizeCompact(sp.sec2_lang_bytes_saved + sp.sec1_font_bytes_saved)}</strong> (strings + glyphs)`;
 
       const reclaimedPos = Math.max(0, sp.arc2_reclaimed_bytes);
@@ -230,7 +237,7 @@
         : state.wave3Lz4All
           ? `~+${fmtSizeCompact(est.lz4Est)}`
           : `~+${fmtSizeCompact(est.lz4Est)} (+${fmtSizeCompact(est.lz4Extra)} char avail)`;
-      el.valFontEst.textContent = (state.pruneFonts || keptArr.length < 9) ? `~+${fmtSizeCompact(est.fontSaved)}` : 'Off';
+      el.valFontEst.textContent = state.pruneFonts ? `~+${fmtSizeCompact(est.fontSaved)}` : 'Off';
       el.langSavingsEst.innerHTML = `Reclaims <strong>~+${fmtSizeCompact(est.langTextSaved + est.fontSaved)}</strong> (strings + glyphs)`;
 
       const pctUsed = ((est.newArc / est.totalBudget) * 100).toFixed(1);
@@ -248,14 +255,15 @@
       el.xipDeltaInfo.textContent = 'Load ROM for exact bytes';
     }
 
-    el.btnBuild.disabled = !state.romBytes;
-    el.btnFlash.disabled = !state.romBytes;
-    el.dialogRunFlash.disabled = !state.romBytes;
+    state.buildError = buildError;
+    el.btnBuild.disabled = !state.romBytes || state.buildError;
+    el.btnFlash.disabled = !canFlashInStudio();
+    el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio();
   }
 
   function setStatus(msg, kind = '') {
     el.statusBanner.className = 'status-banner' + (kind ? ` ${kind}` : '');
-    el.statusBanner.innerHTML = msg;
+    el.statusBanner.textContent = msg;
   }
 
   function setUartLog(msg, kind = '') {
@@ -276,26 +284,33 @@
   }
 
   /* ---- ROM Loading & Inspection ---- */
-  async function loadRomBytes(bytes, name) {
+  async function loadRomBytes(readBytes, name) {
+    if (state.uartBusy && typeof readBytes === 'function') return;
+    const token = ++state.analyzerToken;
+    state.romBytes = null;
+    state.inspection = null;
+    el.btnBuild.disabled = el.btnFlash.disabled = el.dialogRunFlash.disabled = true;
     try {
       if (state.spaceAnalyzer) {
         state.spaceAnalyzer.cancel();
         state.spaceAnalyzer = null;
       }
-      const token = ++state.analyzerToken;
-      setStatus(`Inspecting <strong>${name}</strong>...`);
+      setStatus(`Inspecting ${name}…`);
+      const bytes = typeof readBytes === 'function' ? new Uint8Array(await readBytes()) : readBytes;
+      if (token !== state.analyzerToken) return;
       let insp;
       if (isTauri) {
         insp = await tauriInvoke('inspect_rom_bytes', { rom: Array.from(bytes) });
       } else {
         insp = await window.ParadiseEcoEngine.inspectRom(bytes);
       }
+      if (token !== state.analyzerToken) return;
+      state.spaceAnalyzer = window.ParadiseEcoEngine.createSpaceAnalyzer(bytes);
       state.romBytes = bytes;
       state.romName = name;
       state.inspection = insp;
       state.lastPatchedBytes = null;
       state.lastReport = null;
-      state.spaceAnalyzer = window.ParadiseEcoEngine.createSpaceAnalyzer(bytes);
 
       el.dropzone.classList.add('loaded');
       el.romName.textContent = `${name} — ${insp.edition}`;
@@ -304,9 +319,9 @@
       el.waveTag.classList.toggle('ok', !insp.already_patched);
 
       if (insp.already_patched) {
-        setStatus(`Loaded <strong>${insp.edition}</strong> (already contains Paradise Eco payload). Drop an unmodified stock ROM to re-patch.`, 'error');
+        setStatus(`Loaded ${insp.edition} (already contains Paradise Eco payload). Drop an unmodified stock ROM to re-patch.`, 'error');
       } else {
-        setStatus(`Loaded <strong>${insp.edition} (${insp.wave_label})</strong> — ready to optimize! Click <strong>Build &amp; Save</strong> or <strong>Flash Directly</strong>.`, 'success');
+        setStatus(`Loaded ${insp.edition} (${insp.wave_label}). Choose a build and save the result.`, 'success');
       }
       refreshUI();
 
@@ -320,6 +335,7 @@
         }
       }).catch(() => {});
     } catch (err) {
+      if (token !== state.analyzerToken) return;
       setStatus(`Could not load ROM: ${err.message || err}`, 'error');
     }
   }
@@ -328,7 +344,7 @@
   async function runPatchBuild() {
     if (!state.romBytes) throw new Error('Load or dump a 16 MiB ROM first.');
     const opts = buildPatchOptions();
-    setStatus('Applying Safe-Max-Save v3 + ARC2 compaction + safety audit...');
+    setStatus('Building and checking the ROM…');
     el.btnBuild.disabled = true;
     el.btnFlash.disabled = true;
 
@@ -348,15 +364,14 @@
       state.lastPatchedBytes = patchedBytes;
       state.lastReport = report;
       setStatus(
-        `✓ Built <strong>${report.edition} (${report.wave_label})</strong> in ${ms}ms — reclaimed <strong>+${fmtKiB(report.total_space_saved_bytes)}</strong>, ` +
-        `<strong>${fmtMiB(report.free_flash_before_saves)}</strong> free! Safety Audit PASSED.`,
+        `Built ${report.edition} (${report.wave_label}) in ${ms} ms. ${fmtMiB(report.free_flash_before_saves)} free before saves. Image checks passed.`,
         'success'
       );
       refreshUI();
       return { patchedBytes, report };
     } finally {
-      el.btnBuild.disabled = !state.romBytes;
-      el.btnFlash.disabled = !state.romBytes;
+      el.btnBuild.disabled = !state.romBytes || state.buildError;
+      el.btnFlash.disabled = !canFlashInStudio();
     }
   }
 
@@ -370,7 +385,7 @@
   async function savePatchedRom(bytes, filename) {
     if (isTauri) {
       const savedPath = await tauriInvoke('save_rom_dialog', { defaultName: filename, bytes: Array.from(bytes) });
-      if (savedPath) setStatus(`✓ Saved cleanly to <code>${savedPath}</code> (ready for Paramix Studio / ParaLab or UART flash!).`, 'success');
+      if (savedPath) setStatus(`Saved to ${savedPath}.`, 'success');
       return;
     }
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
@@ -416,10 +431,29 @@
     }
   }
 
+  function canFlashInStudio() {
+    return Boolean(state.romBytes && state.inspection && !state.buildError && !state.inspection.already_patched && state.inspection.wave !== 'MyLab');
+  }
+
+  function setUartBusy(busy) {
+    state.uartBusy = busy;
+    el.uartDialog.setAttribute('closedby', busy ? 'none' : 'any');
+    for (const button of el.uartDialog.querySelectorAll('form[method="dialog"] button')) {
+      button.disabled = busy;
+    }
+    el.dialogRunDump.disabled = busy;
+    el.dialogRunFlash.disabled = busy || !canFlashInStudio();
+    el.btnRefreshPorts.disabled = busy;
+    el.portSelect.disabled = busy;
+    el.uartOnlyChanged.disabled = busy;
+    el.uartKeepSaves.disabled = busy;
+  }
+
   function openUartDialog(focusFlash) {
+    if (state.uartBusy) return;
     el.uartProgressWrap.hidden = true;
-    setUartLog('');
-    el.dialogRunFlash.disabled = !state.romBytes;
+    setUartLog(state.inspection?.wave === 'MyLab' ? 'Direct MyLab flashing is disabled in Studio.' : '');
+    el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio();
     if (isTauri) {
       el.nativePortRow.hidden = false;
       refreshNativePorts();
@@ -435,10 +469,7 @@
 
   async function runUartDump() {
     if (state.uartBusy) return;
-    state.uartBusy = true;
-    state.uartCancel = false;
-    el.dialogRunDump.disabled = true;
-    el.dialogRunFlash.disabled = true;
+    setUartBusy(true);
     setUartLog('Connecting to Tamagotchi Paradise at 460800 baud...');
     try {
       let romBytes, edName;
@@ -449,10 +480,10 @@
         romBytes = new Uint8Array(res.rom);
         edName = res.device.edition_name;
       } else {
-        const dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, () => state.uartCancel);
+        const dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined);
         try {
           edName = dev.info.edition_name;
-          romBytes = await dev.dump(updateUartProgress, () => state.uartCancel);
+          romBytes = await dev.dump(updateUartProgress, undefined);
         } finally {
           await dev.close();
         }
@@ -460,24 +491,20 @@
       const dumpName = `Paradise_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_LiveDump.bin`;
       setUartLog(`✓ Dumped 16.00 MiB (${edName}) cleanly! Loading into studio...`, 'success');
       await loadRomBytes(romBytes, dumpName);
-      setTimeout(() => { if (el.uartDialog.open) el.uartDialog.close('dumped'); }, 700);
+      if (el.uartDialog.open) el.uartDialog.close('dumped');
     } catch (err) {
       setUartLog(`Dump failed: ${err.message || err}`, 'error');
     } finally {
-      state.uartBusy = false;
-      el.dialogRunDump.disabled = false;
-      el.dialogRunFlash.disabled = !state.romBytes;
+      setUartBusy(false);
     }
   }
 
   async function runUartFlash() {
-    if (state.uartBusy || !state.romBytes) return;
-    state.uartBusy = true;
-    state.uartCancel = false;
-    el.dialogRunDump.disabled = true;
-    el.dialogRunFlash.disabled = true;
+    if (state.uartBusy || !canFlashInStudio()) return;
+    setUartBusy(true);
     try {
-      // Ensure we flash the latest options cleanly
+      const port = isTauri ? el.portSelect.value : await window.ParadiseEcoFlash.requestWebSerialPort();
+      if (!port) throw new Error('Select a USB-UART serial port first.');
       setUartLog('Building patched ROM with current settings...');
       const { patchedBytes } = await runPatchBuild();
       const flashOpts = {
@@ -488,13 +515,11 @@
       setUartLog('Connecting to Tamagotchi Paradise at 460800 baud...');
       let report;
       if (isTauri) {
-        const port = el.portSelect.value;
-        if (!port) throw new Error('Select a USB-UART serial port first.');
         report = await tauriInvoke('uart_flash_rom', { port, rom: Array.from(patchedBytes), opts: flashOpts });
       } else {
-        const dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, () => state.uartCancel);
+        const dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
         try {
-          report = await dev.flash(patchedBytes, flashOpts, updateUartProgress, () => state.uartCancel);
+          report = await dev.flash(patchedBytes, flashOpts, updateUartProgress, undefined);
         } finally {
           await dev.close();
         }
@@ -506,14 +531,18 @@
     } catch (err) {
       setUartLog(`Flash failed: ${err.message || err}`, 'error');
     } finally {
-      state.uartBusy = false;
-      el.dialogRunDump.disabled = false;
-      el.dialogRunFlash.disabled = !state.romBytes;
+      setUartBusy(false);
     }
   }
 
   /* ---- Event Wiring ---- */
   function bindEvents() {
+    window.addEventListener('beforeunload', (event) => {
+      if (state.uartBusy) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    });
     // Runtime badge
     el.runtimeBadge.textContent = isTauri ? 'Native UART 460800 Ready' : (window.ParadiseEcoFlash.isSupported() ? 'Web Serial 460800 Ready' : 'Desktop / Chrome UART');
 
@@ -531,9 +560,8 @@
     el.fileInput.addEventListener('change', async () => {
       const file = el.fileInput.files?.[0];
       if (!file) return;
-      const buf = new Uint8Array(await file.arrayBuffer());
-      await loadRomBytes(buf, file.name);
       el.fileInput.value = '';
+      await loadRomBytes(() => file.arrayBuffer(), file.name);
     });
     for (const ev of ['dragenter', 'dragover']) {
       el.dropzone.addEventListener(ev, (e) => { e.preventDefault(); el.dropzone.classList.add('dragover'); });
@@ -544,8 +572,7 @@
     el.dropzone.addEventListener('drop', async (e) => {
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
-      const buf = new Uint8Array(await file.arrayBuffer());
-      await loadRomBytes(buf, file.name);
+      await loadRomBytes(() => file.arrayBuffer(), file.name);
     });
 
     // Presets
@@ -555,11 +582,11 @@
         state.profile = p;
         document.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b === btn));
         if (p === 'safe_max_v3') {
-          state.powerCore = true; state.fineUiEco = true; state.compactArc2 = true; state.pruneFonts = true;
+          state.powerCore = true; state.fineUiEco = true; state.compactArc2 = true; state.pruneFonts = false;
         } else if (p === 'stock_visuals') {
-          state.powerCore = true; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = true;
+          state.powerCore = true; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = false;
         } else {
-          state.powerCore = false; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = true;
+          state.powerCore = false; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = false;
         }
         el.optPower.checked = state.powerCore;
         el.optFineUi.checked = state.fineUiEco;
@@ -574,7 +601,10 @@
     // Switch toggles
     el.optPower.addEventListener('change', () => {
       state.powerCore = el.optPower.checked;
-      if (!state.powerCore && !state.fineUiEco) state.profile = 'space_compactor';
+      if (!state.powerCore) {
+        state.fineUiEco = el.optFineUi.checked = false;
+        state.profile = 'space_compactor';
+      }
       else if (state.powerCore && state.fineUiEco) state.profile = 'safe_max_v3';
       else if (state.powerCore) state.profile = 'stock_visuals';
       state.lastReport = null;
@@ -636,8 +666,13 @@
 
     // Native <dialog> clean close value reset + Safari closedby="any" fallback
     el.uartDialog.addEventListener('close', () => {
-      if (state.uartBusy) state.uartCancel = true;
       el.uartDialog.returnValue = '';
+    });
+    el.uartDialog.addEventListener('cancel', (e) => {
+      if (state.uartBusy) e.preventDefault();
+    });
+    el.uartDialog.addEventListener('submit', (e) => {
+      if (state.uartBusy) e.preventDefault();
     });
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       const outside = (e) => {
@@ -646,7 +681,7 @@
       };
       let pressedOut = false;
       el.uartDialog.addEventListener('pointerdown', (e) => { pressedOut = outside(e); });
-      el.uartDialog.addEventListener('pointerup', (e) => { if (pressedOut && outside(e)) el.uartDialog.close(); });
+      el.uartDialog.addEventListener('pointerup', (e) => { if (!state.uartBusy && pressedOut && outside(e)) el.uartDialog.close(); });
     }
   }
 

@@ -707,46 +707,92 @@ pub fn encode_lz4_hc(src: &[u8], xor_key: u8) -> Vec<u8> {
     out
 }
 
-/// Detect 6-part Bandai character sprite groups (body, eyes, mouth, small body, small eyes, small mouth)
-/// and identify the character sprite IDs + eye sprite IDs whose byte lengths must stay fixed for Playdate.
+/// Character layer types in sec0's composite table (15), referenced by frame table 18.
+fn composite_character_layers(sec0: &[u8], sprite_count: usize) -> Result<(HashSet<usize>, HashSet<usize>)> {
+    let tables = parse_sec0_subtables(sec0)?;
+    let invalid = || EcoError::InvalidArc2 { offset: 0, reason: "Invalid composite layer or frame table".into() };
+    let layer_table = tables.get(15).ok_or_else(invalid)?;
+    let frame_table = tables.get(18).ok_or_else(invalid)?;
+    let mut layers = Vec::new();
+    let mut i = 0;
+    while i + 2 <= layer_table.len() {
+        let mask = rd_u16(layer_table, i);
+        i += 2;
+        let end = i + 2 * mask.count_ones() as usize;
+        if mask & 0xF800 != 0 || end > layer_table.len() {
+            return Err(invalid());
+        }
+        let layer_type = if mask & 0x200 != 0 {
+            rd_u16(layer_table, end - if mask & 0x400 != 0 { 4 } else { 2 })
+        } else {
+            0
+        };
+        let sprite = if mask & 0x400 != 0 {
+            let sid = rd_u16(layer_table, end - 2) as usize;
+            (sid < sprite_count).then_some(sid)
+        } else {
+            None
+        };
+        layers.push((layer_type, sprite));
+        i = end;
+    }
+    if i != layer_table.len() || frame_table.len() % 4 != 0 {
+        return Err(invalid());
+    }
+    let mut character = HashSet::new();
+    let mut eyes = HashSet::new();
+    for frame in frame_table.chunks_exact(4) {
+        let start = rd_u16(frame, 0) as usize;
+        let count = rd_u16(frame, 2) as usize;
+        if start == 0xFFFF {
+            continue;
+        }
+        let Some(frame_layers) = layers.get(start..start + count) else { continue };
+        for (i, &layer) in frame_layers.iter().enumerate() {
+            let (1, Some(eye)) = layer else { continue };
+            eyes.insert(eye);
+            character.insert(eye);
+            if let Some(&(0, Some(body))) = i.checked_sub(1).and_then(|prev| frame_layers.get(prev)) {
+                character.insert(body);
+            }
+            if let Some(&(15, Some(mouth))) = frame_layers.get(i + 1) {
+                character.insert(mouth);
+            }
+        }
+    }
+    if eyes.is_empty() {
+        return Err(invalid());
+    }
+    Ok((character, eyes))
+}
+
+/// Supplement the composite layers with ordinary and egg sprite groups.
 fn detect_character_groups(
+    sec0: &[u8],
     sec1: &[u8],
     offs: &[usize],
     next_map: &HashMap<usize, usize>,
-) -> (HashSet<usize>, HashSet<usize>) {
-    const GROUP_PARTS: [(u8, u8, u16); 6] = [
-        (64, 64, 20),
-        (64, 32, 20),
-        (64, 32, 18),
-        (32, 32, 24),
-        (32, 16, 14),
-        (32, 16, 14),
+) -> Result<(HashSet<usize>, HashSet<usize>)> {
+    const GROUP: [(u8, u8, u16); 6] = [
+        (64, 64, 20), (64, 32, 20), (64, 32, 18),
+        (32, 32, 24), (32, 16, 14), (32, 16, 14),
     ];
-    let n_spr = offs.len();
-    let mut char_sids = HashSet::new();
-    let mut eye_sids = HashSet::new();
-    if n_spr < 6 {
-        return (char_sids, eye_sids);
-    }
-    for i in 0..=n_spr - 6 {
-        let mut ok = true;
-        for (k, &(w, h, n_fr)) in GROUP_PARTS.iter().enumerate() {
-            let o = offs[i + k];
+    let (mut chars, mut eyes) = composite_character_layers(sec0, offs.len())?;
+    for (i, group) in offs.windows(6).enumerate() {
+        let matches = |k: usize, expected| {
+            let o = group[k];
             let b = &sec1[o..next_map[&o]];
-            if !(b.len() >= 24 && b[5] <= 3 && b[8] == w && b[9] == h && rd_u16(b, 6) == n_fr) {
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            for k in 0..6 {
-                char_sids.insert(i + k);
-            }
-            eye_sids.insert(i + 1);
-            eye_sids.insert(i + 4);
+            b.len() >= 24 && b[5] <= 3 && (b[8], b[9], rd_u16(b, 6)) == expected
+        };
+        let faces_match = [1, 2, 4, 5].into_iter().all(|k| matches(k, GROUP[k]));
+        let bodies_match = (matches(0, GROUP[0]) && matches(3, GROUP[3]))
+            || (matches(0, (32, 32, 5)) && matches(3, (64, 64, 5)));
+        if faces_match && bodies_match {
+            chars.extend(i..i + 6);
+            eyes.extend([i + 1, i + 4]);
         }
     }
-    (char_sids, eye_sids)
+    Ok((chars, eyes))
 }
 
 /// Lossless frame-level deduplication inside an existing Wave-3 LZ4 (`b4 & 0x08`) sprite.
@@ -875,13 +921,7 @@ fn optimize_sprite_to_lz4(blob: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Compact `sec1` sprites (deduplication + DP-RLE8 + Wave-3 native LZ4 + optional font glyph blank-aliasing).
-pub fn compact_sec1(
-    sec1: &[u8],
-    enable_rle_dedup: bool,
-    enable_wave3_lz4_chars: bool,
-    font_keep_sets: &HashMap<usize, HashSet<usize>>,
-) -> Result<(Vec<u8>, Sec1CompactStats)> {
+pub(crate) fn sprite_offsets(sec1: &[u8]) -> Result<Vec<usize>> {
     if sec1.len() < 4 {
         return Err(EcoError::InvalidArc2 {
             offset: 0,
@@ -898,8 +938,35 @@ pub fn compact_sec1(
     let n_spr = first_off / 4;
     let mut offs = Vec::with_capacity(n_spr);
     for i in 0..n_spr {
-        offs.push(rd_u32(sec1, i * 4) as usize);
+        let off = rd_u32(sec1, i * 4) as usize;
+        if !(first_off..sec1.len()).contains(&off) {
+            return Err(EcoError::InvalidArc2 { offset: off, reason: "Sprite offset outside image data".into() });
+        }
+        offs.push(off);
     }
+    Ok(offs)
+}
+
+#[cfg(test)]
+#[test]
+fn sprite_offsets_reject_truncated_and_out_of_range_entries() {
+    assert!(sprite_offsets(&[0; 3]).is_err());
+    assert!(sprite_offsets(&[8, 0, 0, 0, 4, 0, 0, 0, 0]).is_err());
+    assert!(sprite_offsets(&[8, 0, 0, 0, 9, 0, 0, 0, 0]).is_err());
+    assert_eq!(sprite_offsets(&[8, 0, 0, 0, 8, 0, 0, 0, 0]).unwrap(), [8, 8]);
+}
+
+/// Compact `sec1` sprites (deduplication + DP-RLE8 + Wave-3 native LZ4 + optional font glyph blank-aliasing).
+pub fn compact_sec1(
+    sec0: &[u8],
+    sec1: &[u8],
+    enable_rle_dedup: bool,
+    enable_wave3_lz4_chars: bool,
+    font_keep_sets: &HashMap<usize, HashSet<usize>>,
+) -> Result<(Vec<u8>, Sec1CompactStats)> {
+    let offs = sprite_offsets(sec1)?;
+    let n_spr = offs.len();
+    let first_off = n_spr * 4;
     let mut sorted_uniq: Vec<usize> = offs.iter().copied().collect::<HashSet<_>>().into_iter().collect();
     sorted_uniq.sort_unstable();
     let mut next_map: HashMap<usize, usize> = HashMap::with_capacity(sorted_uniq.len());
@@ -912,7 +979,7 @@ pub fn compact_sec1(
         let b = &sec1[o..next_map[&o]];
         b.len() >= 5 && (b[4] & 0x08) != 0
     });
-    let (char_sids, eye_sids) = detect_character_groups(sec1, &offs, &next_map);
+    let (char_sids, eye_sids) = detect_character_groups(sec0, sec1, &offs, &next_map)?;
 
     // Map sprite_id -> kept font frame set, and process each unique physical sprite once
     let mut off_to_sids: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -937,20 +1004,26 @@ pub fn compact_sec1(
         let orig_slice = &sec1[orig_off..orig_end];
         let sids = &off_to_sids[&orig_off];
 
-        // Check if this sprite is one of our prunable Font sprites
+        let is_eye = sids.iter().any(|sid| eye_sids.contains(sid));
+        let is_char = sids.iter().any(|sid| char_sids.contains(sid));
+        if !enable_wave3_lz4_chars && is_char && orig_slice.get(4).is_some_and(|b| b & 0x08 != 0) {
+            return Err(EcoError::InvalidArc2 {
+                offset: orig_off,
+                reason: "Connection Fidelity requires a stock dump. The input contains LZ4 character sprites.".into(),
+            });
+        }
+        let preserve = is_eye || (is_char && !enable_wave3_lz4_chars);
         let mut working = orig_slice.to_vec();
-        if let Some(keep) = sids.iter().find_map(|sid| font_keep_sets.get(sid)) {
-            let pruned = prune_font_sprite_frames(&working, keep)?;
+        if !is_char && sids.iter().all(|sid| font_keep_sets.contains_key(sid)) {
+            let keep = sids.iter().flat_map(|sid| font_keep_sets[sid].iter().copied()).collect();
+            let pruned = prune_font_sprite_frames(&working, &keep)?;
             if pruned.len() < working.len() {
                 font_pruned_bytes += working.len() - pruned.len();
                 working = pruned;
             }
         }
 
-        let is_eye = sids.iter().any(|sid| eye_sids.contains(sid));
-        let is_char = sids.iter().any(|sid| char_sids.contains(sid));
-
-        if enable_rle_dedup && !is_eye {
+        if enable_rle_dedup && !preserve {
             let is_w3 = working.len() >= 5 && (working[4] & 0x08) != 0;
             if is_w3 {
                 let opt = dedup_lz4_sprite(&working)?;
@@ -985,9 +1058,14 @@ pub fn compact_sec1(
             }
         }
 
-        // Pad to 4 bytes
-        let pad = (4 - (working.len() & 3)) & 3;
-        working.resize(working.len() + pad, 0);
+        if !enable_rle_dedup && font_keep_sets.is_empty() {
+            continue;
+        }
+        // Stock sprite offsets are word aligned. Keep protected blobs byte-for-byte.
+        if !preserve {
+            let pad = (4 - (working.len() & 3)) & 3;
+            working.resize(working.len() + pad, 0);
+        }
 
         if enable_rle_dedup {
             if let Some(&existing_off) = blob_dedup.get(&working) {
@@ -1004,11 +1082,15 @@ pub fn compact_sec1(
     }
 
     let mut out = Vec::with_capacity(cur_off);
-    for &o in &offs {
-        out.extend_from_slice(&(orig_off_to_new_off[&o] as u32).to_le_bytes());
-    }
-    for b in &new_blobs {
-        out.extend_from_slice(b);
+    if !enable_rle_dedup && font_keep_sets.is_empty() {
+        out.extend_from_slice(sec1);
+    } else {
+        for &o in &offs {
+            out.extend_from_slice(&(orig_off_to_new_off[&o] as u32).to_le_bytes());
+        }
+        for b in &new_blobs {
+            out.extend_from_slice(b);
+        }
     }
 
     let stats = Sec1CompactStats {
@@ -1029,6 +1111,20 @@ pub fn compact_sec1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn composite_eye_detection_does_not_require_stock_group_dimensions() {
+        let mut tables = vec![Vec::new(); 19];
+        for (layer, sprite) in [(0u16, 8u16), (1, 9), (15, 10)] {
+            for value in [0x600, layer, sprite] {
+                tables[15].extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        tables[18].extend_from_slice(&[0, 0, 3, 0]);
+        let (characters, eyes) = composite_character_layers(&build_sec0_subtables(&tables), 11).unwrap();
+        assert_eq!(characters, HashSet::from([8, 9, 10]));
+        assert_eq!(eyes, HashSet::from([9]));
+    }
 
     #[test]
     fn lz4_hc_roundtrips_all_patterns() {

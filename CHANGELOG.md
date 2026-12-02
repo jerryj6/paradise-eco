@@ -2,6 +2,16 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.4.0]
+
+- Derive the save boundary from the live device and input image. Reject unknown or mismatched layouts in normal mode and compare protected boot and loader bytes before writing. The CLI provides explicit recovery mode.
+- Check applet reply status throughout flashing. Request the Web Serial port on click and keep the active UART dialog open through verification.
+- Use composite-frame records to identify and preserve encoded eye assets. Default to Connection Fidelity and require an untouched dump to recover character assets from a previously Max-compressed archive.
+- Make font pruning opt-in. Combine the glyph sets of shared fonts and preserve assets with untracked uses.
+- Keep slow-clock timing on a failed clock restore and cleanly suspend and restart an interrupted ADC sample.
+- Preserve stock visual policy in Stock Visuals, require the Power Engine for fine controls, and show the ECO controls supported on Wave 1.
+- Default to Space Compactor with stock glyphs and power code. Studio keeps MyLab export-only.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added
