@@ -75,7 +75,7 @@ jobs:
           projectPath: .
           tagName: ${{ github.ref_name }}
           releaseName: "Paradise Eco ${{ github.ref_name }}"
-          releaseBody: "Zero-brick Tamagotchi Paradise power optimizer, multi-language compactor & UART flasher."
+          releaseBody: "Power optimizer, selective multi-language space compactor & USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab."
           releaseDraft: false
           prerelease: false
 
