@@ -171,7 +171,7 @@
       el.statLcdDetail.textContent = 'Varies by device';
     } else if (opts.power_core) {
       el.statLcd.textContent = `0–${frameKiB} KiB`;
-      el.statLcdDetail.textContent = `${frameKiB / 32} KiB per ${rows / 32} rows`;
+      el.statLcdDetail.textContent = `${frameKiB / 32} KiB / ${rows / 32} rows`;
     } else {
       el.statLcd.textContent = `${frameKiB} KiB`;
       el.statLcdDetail.textContent = `${rows}-row full frame`;
