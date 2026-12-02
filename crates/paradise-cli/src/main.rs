@@ -1,0 +1,280 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+use clap::{Parser, Subcommand, ValueEnum};
+use paradise_core::uart::{dump_from_port, flash_to_port, list_serial_ports, FlashOptions};
+use paradise_core::{
+    inspect_rom, patch_rom, PatchOptions, PatchProfile, ALL_LANG_CODES,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "paradise-eco",
+    version,
+    about = "Clean-room zero-brick power optimizer, multi-language compactor & UART flasher for Tamagotchi Paradise"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliProfile {
+    /// Full Safe-Max-Save v3 + 16-step Brightness + 11-step Sound + native 5-row ECO menu
+    SafeMaxV3,
+    /// Identical stock visuals/frame-rate with zero-brick WFI, DMA, ADC, UART0 & ARC2 savings
+    StockVisuals,
+    /// ARC2 lossless DP-RLE8 compaction & language pruning only (zero XIP code changes)
+    SpaceCompactor,
+}
+
+impl From<CliProfile> for PatchProfile {
+    fn from(p: CliProfile) -> Self {
+        match p {
+            CliProfile::SafeMaxV3 => PatchProfile::SafeMaxV3,
+            CliProfile::StockVisuals => PatchProfile::StockVisuals,
+            CliProfile::SpaceCompactor => PatchProfile::SpaceCompactor,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Inspect any 16 MiB Tamagotchi Paradise ROM (Wave 1 / 2 / 3)
+    Inspect {
+        /// Path to 16 MiB stock or patched ROM (.bin)
+        rom: PathBuf,
+        /// Emit machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Patch a 16 MiB stock ROM with Paradise Eco + optional multi-language pruning
+    Patch {
+        /// Input stock 16 MiB ROM (.bin)
+        input: PathBuf,
+        /// Output patched 16 MiB ROM (.bin)
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optimization profile
+        #[arg(long, value_enum, default_value_t = CliProfile::SafeMaxV3)]
+        profile: CliProfile,
+        /// Comma-separated language codes to keep (subset of JP,EN,FR,DE,PT,ES,IT,ZH,KO) or "ALL"
+        #[arg(long, default_value = "ALL")]
+        keep_langs: String,
+        /// Disable lossless ARC2 sprite/table compaction
+        #[arg(long)]
+        no_compact: bool,
+        /// Disable dead font glyph pruning
+        #[arg(long)]
+        no_font_prune: bool,
+        /// Disable 16-step Brightness / 11-step Sound / ECO menu UI (power core only)
+        #[arg(long)]
+        no_eco_ui: bool,
+        /// Emit machine-readable JSON report
+        #[arg(long)]
+        json: bool,
+    },
+    /// List available USB-UART serial ports
+    Ports {
+        /// Emit machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Dump a live 16 MiB ROM from a connected Tamagotchi Paradise over USB-UART (460800 baud)
+    Dump {
+        /// Serial port path (e.g. /dev/cu.usbserial-0001 or COM3)
+        #[arg(short, long)]
+        port: String,
+        /// Output ROM file path (.bin)
+        #[arg(short, long)]
+        output: PathBuf,
+    },
+    /// Flash a 16 MiB ROM to a connected Tamagotchi Paradise (delta-only + Keep Saves by default)
+    Flash {
+        /// Serial port path (e.g. /dev/cu.usbserial-0001 or COM3)
+        #[arg(short, long)]
+        port: String,
+        /// Input 16 MiB ROM file (.bin)
+        input: PathBuf,
+        /// Write every sector instead of only changed sectors
+        #[arg(long)]
+        full_write: bool,
+        /// Overwrite upper flash save area (>= 0xD29000) instead of preserving saves
+        #[arg(long)]
+        overwrite_saves: bool,
+        /// Skip post-write 64 KB CRC verification
+        #[arg(long)]
+        no_verify: bool,
+    },
+}
+
+fn parse_langs(spec: &str) -> Vec<String> {
+    let trimmed = spec.trim();
+    if trimmed.eq_ignore_ascii_case("ALL") || trimmed.is_empty() {
+        return ALL_LANG_CODES.iter().map(|s| s.to_string()).collect();
+    }
+    trimmed
+        .split(',')
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn fmt_mib(bytes: usize) -> String {
+    format!("{:.2} MiB ({bytes} B)", bytes as f64 / (1024.0 * 1024.0))
+}
+
+fn main() {
+    let cli = Cli::parse();
+    if let Err(e) = run(cli) {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    match cli.cmd {
+        Command::Inspect { rom, json } => {
+            let data = fs::read(&rom)?;
+            let info = inspect_rom(&data)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&info)?);
+            } else {
+                println!("Edition:            {} ({})", info.edition, info.wave_label);
+                println!("SHA-256:            {}", info.sha256);
+                println!("XIP Used / Slack:   {} / {} B", info.xip_used_bytes, info.xip_slack_bytes);
+                println!("ARC2 Size:          {} (checksum: {})", fmt_mib(info.arc2_total_bytes), if info.arc2_checksum_ok { "OK" } else { "INVALID" });
+                println!("Sprites:            {}", info.sprite_count);
+                println!("Languages ({}):      {}", info.language_count, info.language_sizes.iter().map(|(c, sz)| format!("{c}:{}KB", sz / 1024)).collect::<Vec<_>>().join(" "));
+                println!("Font Assets:        {} KB", info.font_total_bytes / 1024);
+                println!("Free Before Saves:  {}", fmt_mib(info.free_flash_before_saves));
+                println!("Stock BL Max Duty:  {} | PRAM-main: {} | tbl[12] active: {}", info.stock_bl_max_duty, info.pram_main_mode, info.has_active_tbl12);
+                println!("Already Patched:    {}", info.already_patched);
+            }
+        }
+        Command::Patch {
+            input,
+            output,
+            profile,
+            keep_langs,
+            no_compact,
+            no_font_prune,
+            no_eco_ui,
+            json,
+        } => {
+            let data = fs::read(&input)?;
+            let prof: PatchProfile = profile.into();
+            let opts = PatchOptions {
+                profile: prof,
+                power_core: prof != PatchProfile::SpaceCompactor,
+                fine_ui_eco: prof == PatchProfile::SafeMaxV3 && !no_eco_ui,
+                compact_arc2: !no_compact,
+                prune_dead_glyphs: !no_font_prune,
+                keep_languages: parse_langs(&keep_langs),
+            };
+            let (patched, report) = patch_rom(&data, &opts)?;
+            fs::write(&output, &patched)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("Patched:            {} -> {}", input.display(), output.display());
+                println!("Edition:            {} ({})", report.edition, report.wave_label);
+                println!("Output SHA-256:     {}", report.output_sha256);
+                println!("XIP Payload Added:  {} bytes", report.xip_slack_added_bytes);
+                println!(
+                    "ARC2 Compacted:     {} -> {} (saved {:+.2} KiB)",
+                    fmt_mib(report.orig_arc2_bytes),
+                    fmt_mib(report.new_arc2_bytes),
+                    report.total_space_saved_bytes as f64 / 1024.0
+                );
+                println!(
+                    "  Breakdown:        sec0={} B, RLE={} B, dedup={} B, fonts={} B, langs={} B",
+                    report.sec0_bytes_saved,
+                    report.sec1_rle_bytes_saved,
+                    report.sec1_dedup_bytes_saved,
+                    report.sec1_font_bytes_saved,
+                    report.sec2_lang_bytes_saved
+                );
+                println!("Free Before Saves:  {}", fmt_mib(report.free_flash_before_saves));
+                println!(
+                    "Languages Kept:     {} (fallback: {})",
+                    report.kept_languages.join(", "),
+                    report.primary_fallback_lang
+                );
+                if !report.dropped_languages.is_empty() {
+                    println!("Languages Aliased:  {}", report.dropped_languages.join(", "));
+                }
+                println!("Hooks Applied ({}):", report.hooks_applied.len());
+                for h in &report.hooks_applied {
+                    println!("  - {h}");
+                }
+                println!("Zero-Brick Audit:   PASSED (Boot/PRAM/DPD/Saves/BL-LUT untouched, ARC2 checksum OK)");
+            }
+        }
+        Command::Ports { json } => {
+            let ports = list_serial_ports()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&ports)?);
+            } else if ports.is_empty() {
+                println!("No serial ports found.");
+            } else {
+                for p in ports {
+                    println!(
+                        "{:<30}  {}{}",
+                        p.name,
+                        p.description,
+                        if p.is_usb { " [USB]" } else { "" }
+                    );
+                }
+            }
+        }
+        Command::Dump { port, output } => {
+            let cancel = AtomicBool::new(false);
+            let (rom, dev) = dump_from_port(&port, &cancel, |p| {
+                eprint!("\r{:<64}", p.message);
+            })?;
+            eprintln!();
+            fs::write(&output, &rom)?;
+            println!(
+                "Dumped 16 MiB ({}) to {}",
+                dev.edition_name,
+                output.display()
+            );
+        }
+        Command::Flash {
+            port,
+            input,
+            full_write,
+            overwrite_saves,
+            no_verify,
+        } => {
+            let rom = fs::read(&input)?;
+            let cancel = AtomicBool::new(false);
+            let report = flash_to_port(
+                &port,
+                &rom,
+                FlashOptions {
+                    only_changed: !full_write,
+                    keep_saves: !overwrite_saves,
+                    verify_after: !no_verify,
+                },
+                &cancel,
+                |p| {
+                    eprint!("\r{:<64}", p.message);
+                },
+            )?;
+            eprintln!();
+            println!(
+                "Flashed {} in {:.1}s ({} sectors written, {} skipped, {} save sectors preserved, {} 64KB blocks verified)",
+                report.device.edition_name,
+                report.elapsed_ms as f64 / 1000.0,
+                report.sectors_written,
+                report.sectors_skipped,
+                report.sectors_kept_saves,
+                report.verified_blocks
+            );
+        }
+    }
+    Ok(())
+}

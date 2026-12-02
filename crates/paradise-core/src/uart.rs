@@ -1,0 +1,1189 @@
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::rom::{validate_sonix_rom, EcoError, Result, ROM_SIZE, SAVE_AREA_START};
+
+/// GPL-3.0-or-later RAM-only flasher applet (`flashapp.bin`, originally from Paramix Studio).
+/// Executed in device PRAM via the Paradise download screen; never written to flash unless requested.
+pub const FLASHAPP_BIN: &[u8] = include_bytes!("../../../firmware/flashapp.bin");
+
+pub const UART_BAUD: u32 = 460_800;
+const SECTOR: usize = 0x1000;
+const BLOCK64: usize = 0x10000;
+const FIRST_USER: usize = 0x111000;
+const IMAGE_SIZE: usize = 0x10000;
+const CHUNK: usize = 0x1000;
+
+// PAU1 command codes
+const CMD_HELLO: u8 = 1;
+const CMD_READ: u8 = 5;
+const CMD_CRC: u8 = 6;
+const CMD_WRITE_TEST: u8 = 8;
+const CMD_WRITE_BEGIN: u8 = 9;
+const CMD_WRITE_DATA: u8 = 10;
+const CMD_WRITE_COMMIT: u8 = 11;
+const CMD_WRITE_FINISH: u8 = 12;
+const CMD_WRITE_STATE: u8 = 13;
+
+// Download protocol link constants (PDLO framing & SHA-256 chunk keystream)
+const LV_A: [u8; 22] = [
+    3, 175, 246, 44, 204, 25, 45, 199, 29, 242, 14, 63, 238, 148, 219, 113, 91, 21, 50, 246, 127,
+    248,
+];
+const LV_B: [u8; 22] = [
+    11, 238, 128, 40, 225, 137, 250, 116, 146, 111, 247, 251, 126, 100, 255, 4, 18, 238, 64, 95,
+    162, 62,
+];
+
+fn derive_link_values() -> ([u8; 32], [u8; 8], u32) {
+    let mut lv = [0u8; 44];
+    let mut s: u32 = 0x2C1B_3C6D;
+    for (i, out) in lv.iter_mut().enumerate() {
+        s = s.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7FFF_FFFF;
+        let src = if (i & 1) != 0 { LV_B[i >> 1] } else { LV_A[i >> 1] };
+        *out = src ^ ((s >> 16) as u8);
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&lv[0..32]);
+    let mut token = [0u8; 8];
+    token.copy_from_slice(&lv[32..40]);
+    let xor = u32::from_le_bytes([lv[40], lv[41], lv[42], lv[43]]);
+    (key, token, xor)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SerialPortEntry {
+    pub name: String,
+    pub description: String,
+    pub is_usb: bool,
+    pub usb_vid: Option<u16>,
+    pub usb_pid: Option<u16>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UartProgress {
+    pub phase: String,
+    pub done: usize,
+    pub total: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub edition_id: u8,
+    pub edition_name: String,
+    pub wave: u8,
+    pub max_block: u16,
+    pub jedec_id: u32,
+    pub capacity: u32,
+    pub flash_error: u32,
+    pub app_loaded: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct FlashOptions {
+    pub only_changed: bool,
+    pub keep_saves: bool,
+    pub verify_after: bool,
+}
+
+impl Default for FlashOptions {
+    fn default() -> Self {
+        Self {
+            only_changed: true,
+            keep_saves: true,
+            verify_after: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FlashReport {
+    pub device: DeviceInfo,
+    pub sectors_written: usize,
+    pub sectors_skipped: usize,
+    pub sectors_kept_saves: usize,
+    pub verified_blocks: usize,
+    pub elapsed_ms: u64,
+}
+
+pub fn list_serial_ports() -> Result<Vec<SerialPortEntry>> {
+    let ports = serialport::available_ports().map_err(|e| EcoError::Uart(e.to_string()))?;
+    let mut out = Vec::new();
+    for p in ports {
+        // On macOS prefer /dev/cu.* callout devices over blocking /dev/tty.* devices
+        #[cfg(target_os = "macos")]
+        if p.port_name.starts_with("/dev/tty.") {
+            continue;
+        }
+        let (description, is_usb, usb_vid, usb_pid) = match p.port_type {
+            serialport::SerialPortType::UsbPort(u) => {
+                let prod = u.product.unwrap_or_else(|| "USB-UART Adapter".to_string());
+                let mfg = u.manufacturer.unwrap_or_default();
+                let desc = if mfg.is_empty() {
+                    format!("{prod} ({:04X}:{:04X})", u.vid, u.pid)
+                } else {
+                    format!("{mfg} {prod} ({:04X}:{:04X})", u.vid, u.pid)
+                };
+                (desc, true, Some(u.vid), Some(u.pid))
+            }
+            serialport::SerialPortType::BluetoothPort => ("Bluetooth Serial".into(), false, None, None),
+            serialport::SerialPortType::PciPort => ("PCI Serial".into(), false, None, None),
+            serialport::SerialPortType::Unknown => ("Serial Port".into(), false, None, None),
+        };
+        out.push(SerialPortEntry {
+            name: p.port_name,
+            description,
+            is_usb,
+            usb_vid,
+            usb_pid,
+        });
+    }
+    // Sort USB adapters first
+    out.sort_by(|a, b| b.is_usb.cmp(&a.is_usb).then_with(|| a.name.cmp(&b.name)));
+    Ok(out)
+}
+
+/* ---- Framing & Checksums ---- */
+
+pub fn crc32_slice(data: &[u8]) -> u32 {
+    crc32fast::hash(data)
+}
+
+pub fn crc16_modbus(data: &[u8]) -> u16 {
+    let mut c: u16 = 0;
+    for &b in data {
+        c ^= b as u16;
+        for _ in 0..8 {
+            if (c & 1) != 0 {
+                c = (c >> 1) ^ 0xA001;
+            } else {
+                c >>= 1;
+            }
+        }
+    }
+    c
+}
+
+pub fn cobs_encode(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len() + src.len() / 254 + 4);
+    out.push(0); // leading delimiter
+    let mut code_idx = out.len();
+    out.push(0);
+    let mut code: u8 = 1;
+    for &b in src {
+        if b != 0 {
+            out.push(b);
+            code += 1;
+            if code == 255 {
+                out[code_idx] = code;
+                code_idx = out.len();
+                out.push(0);
+                code = 1;
+            }
+        } else {
+            out[code_idx] = code;
+            code_idx = out.len();
+            out.push(0);
+            code = 1;
+        }
+    }
+    out[code_idx] = code;
+    out.push(0); // trailing delimiter
+    out
+}
+
+pub fn cobs_decode(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len());
+    let mut i = 0;
+    while i < src.len() {
+        let code = src[i] as usize;
+        i += 1;
+        if code == 0 {
+            continue;
+        }
+        for _ in 1..code {
+            if i >= src.len() {
+                break;
+            }
+            out.push(src[i]);
+            i += 1;
+        }
+        if code != 255 && i < src.len() {
+            out.push(0);
+        }
+    }
+    out
+}
+
+pub fn build_pdlo(img: &[u8]) -> Vec<u8> {
+    let (_, token, xor_mask) = derive_link_values();
+    let mut out = vec![0u8; 16 + IMAGE_SIZE];
+    out[0..4].copy_from_slice(b"PDLO");
+    out[4..8].copy_from_slice(&((IMAGE_SIZE / 4) as u32).to_le_bytes());
+    out[8..16].copy_from_slice(&token);
+    let n = img.len().min(IMAGE_SIZE);
+    out[16..16 + n].copy_from_slice(&img[..n]);
+    for chunk in out.chunks_exact_mut(4) {
+        let w = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) ^ xor_mask;
+        chunk.copy_from_slice(&w.to_le_bytes());
+    }
+    out
+}
+
+pub fn build_pdlo_chunk(idx: u8, payload: &[u8]) -> Vec<u8> {
+    let (link_key, _, _) = derive_link_values();
+    let nonce = [1u8, 0, 0, 0];
+    let mut h = Sha256::new();
+    h.update(nonce);
+    h.update(link_key);
+    let mut ks: [u8; 32] = h.finalize().into();
+
+    let mut body = vec![0u8; 12 + payload.len()];
+    body[4..7].copy_from_slice(b"TCP");
+    body[7] = 3;
+    body[8] = idx;
+    body[9] = 255u8.wrapping_sub(idx);
+    let c = crc16_modbus(payload);
+    body[10..12].copy_from_slice(&c.to_le_bytes());
+    body[12..].copy_from_slice(payload);
+
+    for (i, b) in body.iter_mut().enumerate() {
+        let j = i & 31;
+        *b ^= ks[j];
+        ks[j] = ks[j].wrapping_mul(2).wrapping_add(1);
+    }
+
+    let mut out = Vec::with_capacity(4 + body.len());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&body);
+    out
+}
+
+/* ---- Serial Link Layer ---- */
+
+#[derive(Debug, Clone)]
+pub struct PauFrame {
+    pub cmd: u8,
+    pub seq: u32,
+    pub off: u32,
+    pub status: u16,
+    pub payload: Vec<u8>,
+}
+
+pub fn encode_pau_frame(session: u32, cmd: u8, seq: u32, off: u32, payload: &[u8]) -> Vec<u8> {
+    let mut raw = vec![0u8; 28 + payload.len()];
+    raw[0..8].copy_from_slice(&[0x50, 0x41, 0x55, 0x31, 1, 1, cmd, 0]);
+    raw[8..12].copy_from_slice(&session.to_le_bytes());
+    raw[12..16].copy_from_slice(&seq.to_le_bytes());
+    raw[16..20].copy_from_slice(&off.to_le_bytes());
+    raw[20..22].copy_from_slice(&(payload.len() as u16).to_le_bytes());
+    raw[24..24 + payload.len()].copy_from_slice(payload);
+    let crc = crc32_slice(&raw[..24 + payload.len()]);
+    raw[24 + payload.len()..28 + payload.len()].copy_from_slice(&crc.to_le_bytes());
+    cobs_encode(&raw)
+}
+
+pub fn parse_pau_frame(raw: &[u8]) -> Option<PauFrame> {
+    if raw.len() < 28 || &raw[0..4] != b"PAU1" {
+        return None;
+    }
+    let plen = u16::from_le_bytes([raw[20], raw[21]]) as usize;
+    if raw.len() < 28 + plen {
+        return None;
+    }
+    let want_crc = u32::from_le_bytes([
+        raw[24 + plen],
+        raw[25 + plen],
+        raw[26 + plen],
+        raw[27 + plen],
+    ]);
+    if crc32_slice(&raw[..24 + plen]) != want_crc {
+        return None;
+    }
+    Some(PauFrame {
+        cmd: raw[6],
+        seq: u32::from_le_bytes([raw[12], raw[13], raw[14], raw[15]]),
+        off: u32::from_le_bytes([raw[16], raw[17], raw[18], raw[19]]),
+        status: u16::from_le_bytes([raw[22], raw[23]]),
+        payload: raw[24..24 + plen].to_vec(),
+    })
+}
+
+struct SerialLink {
+    port: Box<dyn serialport::SerialPort>,
+    session: u32,
+    seq: u32,
+    asm: Vec<u8>,
+    line_buf: Vec<u8>,
+    lines: VecDeque<String>,
+    frames: VecDeque<PauFrame>,
+    rx_bytes: usize,
+    rx_head: Vec<u8>,
+}
+
+impl SerialLink {
+    fn open(port_name: &str) -> Result<Self> {
+        let port = serialport::new(port_name, UART_BAUD)
+            .data_bits(serialport::DataBits::Eight)
+            .parity(serialport::Parity::None)
+            .stop_bits(serialport::StopBits::One)
+            .timeout(Duration::from_millis(40))
+            .open()
+            .map_err(|e| EcoError::Uart(format!("Failed to open {port_name}: {e}")))?;
+
+        let now_seed = Instant::now().elapsed().subsec_nanos() ^ 0x51A7_9E13;
+        Ok(Self {
+            port,
+            session: (now_seed & 0x7FFF_FFFF).max(1),
+            seq: 0,
+            asm: Vec::with_capacity(0x10000),
+            line_buf: Vec::with_capacity(256),
+            lines: VecDeque::new(),
+            frames: VecDeque::new(),
+            rx_bytes: 0,
+            rx_head: Vec::with_capacity(16),
+        })
+    }
+
+    fn clear(&mut self) {
+        self.asm.clear();
+        self.line_buf.clear();
+        self.lines.clear();
+        self.frames.clear();
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> Result<()> {
+        self.port
+            .write_all(data)
+            .map_err(|e| EcoError::Uart(format!("UART write failed: {e}")))?;
+        let _ = self.port.flush();
+        Ok(())
+    }
+
+    fn write_line(&mut self, s: &str) -> Result<()> {
+        let mut buf = s.as_bytes().to_vec();
+        buf.extend_from_slice(b"\r\n");
+        self.write_all(&buf)
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        self.rx_bytes += bytes.len();
+        for &b in bytes {
+            if self.rx_head.len() < 16 {
+                self.rx_head.push(b);
+            }
+            if b == 0 {
+                if !self.asm.is_empty() {
+                    let dec = cobs_decode(&self.asm);
+                    if let Some(f) = parse_pau_frame(&dec) {
+                        self.frames.push_back(f);
+                    }
+                    self.asm.clear();
+                }
+            } else if self.asm.len() < 0x10000 {
+                self.asm.push(b);
+            } else {
+                self.asm.clear();
+            }
+
+            if b == b'\n' {
+                let s = String::from_utf8_lossy(&self.line_buf).trim().to_string();
+                self.line_buf.clear();
+                if !s.is_empty() {
+                    self.lines.push_back(s);
+                }
+            } else if b != b'\r' {
+                if self.line_buf.len() < 200 && (32..127).contains(&b) {
+                    self.line_buf.push(b);
+                } else {
+                    self.line_buf.clear();
+                }
+            }
+        }
+    }
+
+    fn pump_once(&mut self) -> Result<()> {
+        let mut buf = [0u8; 4096];
+        match self.port.read(&mut buf) {
+            Ok(n) if n > 0 => {
+                self.feed(&buf[..n]);
+                Ok(())
+            }
+            Ok(_) => Ok(()),
+            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(()),
+            Err(e) => Err(EcoError::Uart(format!("UART read failed: {e}"))),
+        }
+    }
+
+    fn wait_line(&mut self, timeout: Duration) -> Result<Option<String>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(l) = self.lines.pop_front() {
+                return Ok(Some(l));
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            self.pump_once()?;
+        }
+    }
+
+    fn request(
+        &mut self,
+        cmd: u8,
+        off: u32,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> Result<Option<PauFrame>> {
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        let wire = encode_pau_frame(self.session, cmd, seq, off, payload);
+        self.write_all(&wire)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            while let Some(f) = self.frames.pop_front() {
+                if f.cmd == cmd && f.seq == seq && f.off == off {
+                    return Ok(Some(f));
+                }
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            self.pump_once()?;
+        }
+    }
+
+    fn diag_no_answer(&self) -> EcoError {
+        if self.rx_bytes == 0 {
+            EcoError::Uart(
+                "No data received from UART adapter. Put the Paradise on the CONNECTION download screen and verify TX/RX/GND wiring."
+                    .into(),
+            )
+        } else {
+            let hex: Vec<String> = self.rx_head.iter().map(|b| format!("{b:02X}")).collect();
+            EcoError::Uart(format!(
+                "Received {} unreadable bytes ({}). Check TX/RX swap, GND wire, and adapter driver.",
+                self.rx_bytes,
+                hex.join(" ")
+            ))
+        }
+    }
+}
+
+/* ---- Device Session ---- */
+
+fn edition_name(id: u8) -> &'static str {
+    match id {
+        1 => "Land",
+        2 => "Water",
+        3 => "Sky",
+        4 => "Jade Forest",
+        5 => "Tropical",
+        6 => "Glacier",
+        7 => "Tropical/Glacier",
+        8 => "Neon Planets",
+        _ => "Tamagotchi Paradise",
+    }
+}
+
+fn edition_family(id: u8) -> u8 {
+    match id {
+        1 | 2 | 3 => 1,
+        4 => 2,
+        5 | 6 | 7 => 3,
+        8 => 4,
+        _ => 0,
+    }
+}
+
+fn detect_rom_edition_id(rom: &[u8]) -> Option<u8> {
+    let rd = |off: usize| -> u32 {
+        u32::from_le_bytes([rom[off], rom[off + 1], rom[off + 2], rom[off + 3]])
+    };
+    let check_neon = |p: usize| -> bool {
+        if rd(p) != 7 {
+            return false;
+        }
+        let k = rd(p + 0xFF8);
+        let inv = rd(p + 0xFFC);
+        k.wrapping_add(7) == 0x9943_1749 && inv == !k
+    };
+    if check_neon(0xD85000) || check_neon(0xEFD000) {
+        return Some(8);
+    }
+    const C: [u32; 7] = [
+        0,
+        0x7016_9E2C,
+        0x7016_9E2C,
+        0x7016_9E2C,
+        0x8496_33DB,
+        0x96CB_83B8,
+        0x96CB_83B8,
+    ];
+    let check_at = |p: usize, ids: &[u32]| -> Option<u8> {
+        let v = rd(p);
+        if !ids.contains(&v) {
+            return None;
+        }
+        let k = rd(p + 0xFF8);
+        let inv = rd(p + 0xFFC);
+        let ft = |cc: u32| k.wrapping_add(v) == cc && inv == !k;
+        if v == 4 && p != 0xD49000 && ft(C[5]) {
+            return Some(7);
+        }
+        if ft(C[v as usize]) {
+            return Some(v as u8);
+        }
+        None
+    };
+    check_at(0xD29000, &[5, 6, 4])
+        .or_else(|| check_at(0xD49000, &[1, 2, 3, 4]))
+        .or_else(|| check_at(0xEFD000, &[1, 2, 3, 4, 5, 6]))
+}
+
+pub struct ParadiseDevice {
+    link: SerialLink,
+    pub info: DeviceInfo,
+}
+
+impl ParadiseDevice {
+    fn chunk_size(&self) -> usize {
+        match self.info.max_block {
+            1024 | 2048 | 4096 => self.info.max_block as usize,
+            _ => 1024,
+        }
+    }
+
+    pub fn connect<F>(port_name: &str, cancel: &AtomicBool, mut on_progress: F) -> Result<Self>
+    where
+        F: FnMut(UartProgress),
+    {
+        let mut link = SerialLink::open(port_name)?;
+        on_progress(UartProgress {
+            phase: "connect".into(),
+            done: 0,
+            total: 1,
+            message: format!("Probing {port_name} at {UART_BAUD} baud..."),
+        });
+
+        // 1. Check if flashapp.bin is already running in PRAM
+        if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(2000), false)? {
+            let mut dev = Self { link, info };
+            dev.detect_live_edition();
+            return Ok(dev);
+        }
+
+        // 2. Probe Paradise download screen ("CONNECTION")
+        let mut answered = false;
+        for _ in 0..3 {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EcoError::Uart("Cancelled".into()));
+            }
+            link.write_all(b"\r\n")?;
+            std::thread::sleep(Duration::from_millis(150));
+            link.clear();
+            link.write_line("ECHO REQ")?;
+            let end = Instant::now() + Duration::from_millis(2000);
+            while Instant::now() < end {
+                let left = end.saturating_duration_since(Instant::now());
+                if let Some(line) = link.wait_line(left)? {
+                    if line.contains("ECHO REP") {
+                        answered = true;
+                        break;
+                    }
+                }
+            }
+            if answered {
+                break;
+            }
+        }
+        if !answered {
+            return Err(link.diag_no_answer());
+        }
+
+        // 3. Load RAM-only flashapp.bin over PDLO
+        let pdlo = build_pdlo(FLASHAPP_BIN);
+        link.clear();
+        link.write_line(&format!("PKT {}", pdlo.len()))?;
+        let ack = link.wait_line(Duration::from_secs(4))?.unwrap_or_default();
+        if !ack.starts_with("ACK") {
+            return Err(EcoError::Uart(
+                "Device did not ACK PKT header — ensure it is on the CONNECTION download screen."
+                    .into(),
+            ));
+        }
+
+        let mut idx: usize = 0;
+        let mut guard: usize = 0;
+        while idx * CHUNK < pdlo.len() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EcoError::Uart("Cancelled".into()));
+            }
+            guard += 1;
+            if guard > 200 {
+                return Err(EcoError::Uart(
+                    "Too many PDLO retries while loading flasher applet".into(),
+                ));
+            }
+            let off = idx * CHUNK;
+            let n = CHUNK.min(pdlo.len() - off);
+            let pkt = build_pdlo_chunk(idx as u8, &pdlo[off..off + n]);
+            link.write_all(&pkt)?;
+            let resp = link
+                .wait_line(Duration::from_secs(6))?
+                .ok_or_else(|| EcoError::Uart("Timeout waiting for PDLO chunk ACK".into()))?;
+            if resp.starts_with("ACK") {
+                idx += 1;
+                on_progress(UartProgress {
+                    phase: "load".into(),
+                    done: (idx * CHUNK).min(pdlo.len()),
+                    total: pdlo.len(),
+                    message: format!("Loading RAM flasher ({idx}/17)..."),
+                });
+            } else if let Some(rest) = resp.strip_prefix("ENQ") {
+                if let Ok(req_idx) = rest.trim().parse::<usize>() {
+                    idx = req_idx;
+                }
+            } else if resp.starts_with("NAK") {
+                // Retry same chunk
+            } else if resp.starts_with("CAN") {
+                return Err(EcoError::Uart("Device cancelled PDLO load".into()));
+            } else {
+                return Err(EcoError::Uart(format!("Unexpected PDLO reply: {resp}")));
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(1200));
+        link.clear();
+
+        for _ in 0..4 {
+            if let Some(info) = Self::try_hello(&mut link, Duration::from_secs(4), true)? {
+                let mut dev = Self { link, info };
+                dev.detect_live_edition();
+                return Ok(dev);
+            }
+        }
+        Err(EcoError::Uart(
+            "Flasher applet was sent to RAM but did not reply to HELLO. Power-cycle and try again."
+                .into(),
+        ))
+    }
+
+    fn try_hello(
+        link: &mut SerialLink,
+        timeout: Duration,
+        app_loaded: bool,
+    ) -> Result<Option<DeviceInfo>> {
+        let Some(resp) = link.request(CMD_HELLO, 0, &[], timeout)? else {
+            return Ok(None);
+        };
+        let p = &resp.payload;
+        if p.len() != 44 {
+            return Err(EcoError::Uart(format!(
+                "Unexpected PAU1 HELLO payload length ({})",
+                p.len()
+            )));
+        }
+        let ed = p[8];
+        let info = DeviceInfo {
+            edition_id: ed,
+            edition_name: edition_name(ed).to_string(),
+            wave: p[9],
+            max_block: u16::from_le_bytes([p[10], p[11]]),
+            jedec_id: u32::from_le_bytes([p[24], p[25], p[26], p[27]]),
+            capacity: u32::from_le_bytes([p[32], p[33], p[34], p[35]]),
+            flash_error: u32::from_le_bytes([p[36], p[37], p[38], p[39]]),
+            app_loaded,
+        };
+        Ok(Some(info))
+    }
+
+    fn detect_live_edition(&mut self) {
+        let rd_u32 = |dev: &mut Self, off: usize| -> Option<u32> {
+            let b = dev.read_bytes(off, 4).ok()?;
+            Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let check_neon = |dev: &mut Self, p: usize| -> bool {
+            if rd_u32(dev, p) != Some(7) {
+                return false;
+            }
+            let Ok(f) = dev.read_bytes(p + 0xFF8, 8) else {
+                return false;
+            };
+            let k = u32::from_le_bytes([f[0], f[1], f[2], f[3]]);
+            let inv = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
+            k.wrapping_add(7) == 0x9943_1749 && inv == !k
+        };
+        if check_neon(self, 0xD85000) || check_neon(self, 0xEFD000) {
+            self.info.edition_id = 8;
+            self.info.edition_name = edition_name(8).to_string();
+            return;
+        }
+        const C: [u32; 7] = [
+            0,
+            0x7016_9E2C,
+            0x7016_9E2C,
+            0x7016_9E2C,
+            0x8496_33DB,
+            0x96CB_83B8,
+            0x96CB_83B8,
+        ];
+        let check_at = |dev: &mut Self, p: usize, ids: &[u32]| -> Option<u8> {
+            let v = rd_u32(dev, p)?;
+            if !ids.contains(&v) {
+                return None;
+            }
+            let f = dev.read_bytes(p + 0xFF8, 8).ok()?;
+            let k = u32::from_le_bytes([f[0], f[1], f[2], f[3]]);
+            let inv = u32::from_le_bytes([f[4], f[5], f[6], f[7]]);
+            let ft = |cc: u32| k.wrapping_add(v) == cc && inv == !k;
+            if v == 4 && p != 0xD49000 && ft(C[5]) {
+                return Some(7);
+            }
+            if ft(C[v as usize]) {
+                return Some(v as u8);
+            }
+            None
+        };
+        if let Some(ed) = check_at(self, 0xD29000, &[5, 6, 4])
+            .or_else(|| check_at(self, 0xD49000, &[1, 2, 3, 4]))
+            .or_else(|| check_at(self, 0xEFD000, &[1, 2, 3, 4, 5, 6]))
+        {
+            self.info.edition_id = ed;
+            self.info.edition_name = edition_name(ed).to_string();
+        }
+    }
+
+    fn ensure_ready(&self) -> Result<()> {
+        if self.info.capacity != ROM_SIZE as u32 || self.info.flash_error != 0 {
+            return Err(EcoError::Uart(format!(
+                "Flash chip not ready (capacity={}, err={})",
+                self.info.capacity, self.info.flash_error
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn read_bytes(&mut self, off: usize, len: usize) -> Result<Vec<u8>> {
+        let mut out = vec![0u8; len];
+        let blk = self.chunk_size();
+        let mut o = 0;
+        while o < len {
+            let mut got = None;
+            for _ in 0..5 {
+                if let Some(f) = self.link.request(
+                    CMD_READ,
+                    (off + o) as u32,
+                    &(blk as u32).to_le_bytes(),
+                    Duration::from_secs(6),
+                )? {
+                    if f.payload.len() == blk && f.status == 0 {
+                        got = Some(f.payload);
+                        break;
+                    }
+                }
+            }
+            let payload = got.ok_or_else(|| {
+                EcoError::Uart(format!("Flash read failed at 0x{:06X}", off + o))
+            })?;
+            let take = blk.min(len - o);
+            out[o..o + take].copy_from_slice(&payload[..take]);
+            o += blk;
+        }
+        Ok(out)
+    }
+
+    pub fn crc(&mut self, off: usize, len: usize) -> Result<u32> {
+        for _ in 0..4 {
+            if let Some(f) = self.link.request(
+                CMD_CRC,
+                off as u32,
+                &(len as u32).to_le_bytes(),
+                Duration::from_secs(15),
+            )? {
+                if f.payload.len() == 4 && f.status == 0 {
+                    return Ok(u32::from_le_bytes([
+                        f.payload[0],
+                        f.payload[1],
+                        f.payload[2],
+                        f.payload[3],
+                    ]));
+                }
+            }
+        }
+        Err(EcoError::Uart(format!("No CRC reply at 0x{off:06X}")))
+    }
+
+    pub fn dump<F>(&mut self, cancel: &AtomicBool, mut on_progress: F) -> Result<Vec<u8>>
+    where
+        F: FnMut(UartProgress),
+    {
+        self.ensure_ready()?;
+        let mut img = vec![0u8; ROM_SIZE];
+        for off in (0..ROM_SIZE).step_by(BLOCK64) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EcoError::Uart("Dump cancelled".into()));
+            }
+            let blk = self.read_bytes(off, BLOCK64)?;
+            img[off..off + BLOCK64].copy_from_slice(&blk);
+            on_progress(UartProgress {
+                phase: "read".into(),
+                done: off + BLOCK64,
+                total: ROM_SIZE,
+                message: format!(
+                    "Dumping flash {:.1} / 16.0 MiB...",
+                    (off + BLOCK64) as f64 / (1024.0 * 1024.0)
+                ),
+            });
+        }
+        Ok(img)
+    }
+
+    fn write_state(&mut self) -> Result<PauFrame> {
+        for _ in 0..3 {
+            if let Some(f) =
+                self.link
+                    .request(CMD_WRITE_STATE, 0, &[], Duration::from_secs(6))?
+            {
+                return Ok(f);
+            }
+            let _ = self.link.request(CMD_HELLO, 0, &[], Duration::from_secs(3));
+        }
+        Err(EcoError::Uart(
+            "Device stopped answering before write began (nothing written). Power-cycle and retry."
+                .into(),
+        ))
+    }
+
+    fn put_sector(&mut self, addr: usize, data: &[u8]) -> Result<()> {
+        let blk = self.chunk_size();
+        let want = crc32_slice(&data[..SECTOR]);
+        for _attempt in 0..3 {
+            for o in (0..SECTOR).step_by(blk) {
+                let mut ok = false;
+                for _retry in 0..3 {
+                    if self
+                        .link
+                        .request(
+                            CMD_WRITE_DATA,
+                            (addr + o) as u32,
+                            &data[o..o + blk],
+                            Duration::from_secs(5),
+                        )?
+                        .is_some()
+                    {
+                        ok = true;
+                        break;
+                    }
+                }
+                if !ok {
+                    return Err(EcoError::Uart(format!(
+                        "Timeout sending sector data at 0x{:06X}. Keep device powered on and retry.",
+                        addr + o
+                    )));
+                }
+            }
+            let mut commit_reply = None;
+            for _retry in 0..3 {
+                if let Some(f) = self.link.request(
+                    CMD_WRITE_COMMIT,
+                    addr as u32,
+                    &want.to_le_bytes(),
+                    Duration::from_secs(15),
+                )? {
+                    commit_reply = Some(f);
+                    break;
+                }
+            }
+            let c = commit_reply.ok_or_else(|| {
+                EcoError::Uart(format!(
+                    "Sector 0x{addr:06X} commit timed out. Keep device powered on and retry."
+                ))
+            })?;
+            if c.payload.len() != 8 {
+                return Err(EcoError::Uart(format!(
+                    "Sector 0x{addr:06X} rejected by flasher."
+                )));
+            }
+            let dev_crc = u32::from_le_bytes([c.payload[0], c.payload[1], c.payload[2], c.payload[3]]);
+            let st = u32::from_le_bytes([c.payload[4], c.payload[5], c.payload[6], c.payload[7]]);
+            if st == 2 {
+                // Device RAM buffer mismatch before erase: resend cleanly
+                continue;
+            }
+            if st != 0 || dev_crc != want {
+                return Err(EcoError::Uart(format!(
+                    "Sector 0x{addr:06X} verification mismatch (status={st}). Keep device powered on and retry."
+                )));
+            }
+            return Ok(());
+        }
+        Err(EcoError::Uart(format!(
+            "Sector 0x{addr:06X} failed after 3 retries. Keep device powered on and retry."
+        )))
+    }
+
+    pub fn flash<F>(
+        &mut self,
+        rom: &[u8],
+        opts: FlashOptions,
+        cancel: &AtomicBool,
+        mut on_progress: F,
+    ) -> Result<FlashReport>
+    where
+        F: FnMut(UartProgress),
+    {
+        validate_sonix_rom(rom)?;
+        self.ensure_ready()?;
+        let t0 = Instant::now();
+
+        let mut image = rom.to_vec();
+        let mut sectors_kept_saves = 0usize;
+
+        // If keeping saves, verify edition family matches (when detectable)
+        if opts.keep_saves {
+            if let Some(img_ed) = detect_rom_edition_id(&image) {
+                let dev_ed = self.info.edition_id;
+                if edition_family(dev_ed) != 0
+                    && edition_family(img_ed) != 0
+                    && edition_family(dev_ed) != edition_family(img_ed)
+                {
+                    return Err(EcoError::Uart(format!(
+                        "Edition mismatch with Keep Saves enabled: device is {} but image is {}. Untick Keep Saves to switch editions.",
+                        edition_name(dev_ed),
+                        edition_name(img_ed)
+                    )));
+                }
+            }
+        }
+
+        // Determine write limit (with Keep Saves, upper flash >= 0xD29000 stays untouched!)
+        let scan_end = if opts.keep_saves {
+            SAVE_AREA_START
+        } else {
+            ROM_SIZE
+        };
+        if opts.keep_saves {
+            sectors_kept_saves = (ROM_SIZE - SAVE_AREA_START) / SECTOR;
+        }
+
+        // Compare 64 KB blocks -> 4 KB sectors
+        let mut changed_sectors = Vec::new();
+        for off in (0..scan_end).step_by(BLOCK64) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EcoError::Uart("Cancelled before writing".into()));
+            }
+            let block_len = BLOCK64.min(scan_end - off);
+            let want_block = crc32_slice(&image[off..off + block_len]);
+            let dev_block = self.crc(off, block_len)?;
+            if dev_block != want_block {
+                for s in (off..off + block_len).step_by(SECTOR) {
+                    if !opts.only_changed || self.crc(s, SECTOR)? != crc32_slice(&image[s..s + SECTOR])
+                    {
+                        changed_sectors.push(s);
+                    }
+                }
+            }
+            on_progress(UartProgress {
+                phase: "compare".into(),
+                done: off + block_len,
+                total: scan_end,
+                message: format!(
+                    "Comparing flash CRCs ({}/{})...",
+                    (off + block_len) / BLOCK64,
+                    scan_end / BLOCK64
+                ),
+            });
+        }
+
+        // Order sectors safely: user data (>= 0x111000) first, then 0x1000..0x111000, sector 0 last
+        let mut order: Vec<usize> = Vec::with_capacity(changed_sectors.len());
+        order.extend(changed_sectors.iter().copied().filter(|&s| s >= FIRST_USER));
+        order.extend(
+            changed_sectors
+                .iter()
+                .copied()
+                .filter(|&s| s >= SECTOR && s < FIRST_USER),
+        );
+        if changed_sectors.contains(&0) {
+            order.push(0);
+        }
+
+        let total_sectors = scan_end / SECTOR;
+        let sectors_skipped = total_sectors.saturating_sub(order.len());
+
+        if order.is_empty() {
+            let _ = self
+                .link
+                .request(CMD_WRITE_FINISH, 0, &[], Duration::from_secs(10));
+            return Ok(FlashReport {
+                device: self.info.clone(),
+                sectors_written: 0,
+                sectors_skipped,
+                sectors_kept_saves,
+                verified_blocks: 0,
+                elapsed_ms: t0.elapsed().as_millis() as u64,
+            });
+        }
+
+        // Prepare writer state
+        let st = self.write_state()?;
+        let tested = st.payload.len() >= 16
+            && u32::from_le_bytes([st.payload[12], st.payload[13], st.payload[14], st.payload[15]])
+                != 0;
+        if !tested {
+            on_progress(UartProgress {
+                phase: "prepare".into(),
+                done: 0,
+                total: 1,
+                message: "Preparing flash controller...".into(),
+            });
+            let _ = self
+                .link
+                .request(CMD_WRITE_TEST, 0, &[], Duration::from_secs(15))?;
+        }
+
+        // If keeping saves, mirror device's save range into our SHA/CRC metadata only if needed
+        // (WRITE_BEGIN stores SHA256+CRC32 as session fingerprint)
+        let mut begin = [0u8; 36];
+        let digest = Sha256::digest(&image);
+        begin[0..32].copy_from_slice(&digest);
+        begin[32..36].copy_from_slice(&crc32_slice(&image).to_le_bytes());
+        let _ = self
+            .link
+            .request(CMD_WRITE_BEGIN, 0, &begin, Duration::from_secs(15))?;
+
+        let total_write = order.len();
+        for (i, &s) in order.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(EcoError::Uart(
+                    "Write cancelled! Keep device powered on and flash again.".into(),
+                ));
+            }
+            self.put_sector(s, &image[s..s + SECTOR])?;
+            on_progress(UartProgress {
+                phase: "write".into(),
+                done: i + 1,
+                total: total_write,
+                message: format!(
+                    "Flashing sector {}/{} (0x{:06X})...",
+                    i + 1,
+                    total_write,
+                    s
+                ),
+            });
+        }
+
+        let mut verified_blocks = 0usize;
+        if opts.verify_after {
+            for off in (0..scan_end).step_by(BLOCK64) {
+                let block_len = BLOCK64.min(scan_end - off);
+                let want = crc32_slice(&image[off..off + block_len]);
+                let got = self.crc(off, block_len)?;
+                if got != want {
+                    return Err(EcoError::Uart(format!(
+                        "Post-flash CRC verification failed at 0x{off:06X}! Keep device powered on and retry."
+                    )));
+                }
+                verified_blocks += 1;
+                on_progress(UartProgress {
+                    phase: "verify".into(),
+                    done: off + block_len,
+                    total: scan_end,
+                    message: format!(
+                        "Verifying CRCs ({}/{})...",
+                        verified_blocks,
+                        scan_end / BLOCK64
+                    ),
+                });
+            }
+        }
+
+        let _ = self
+            .link
+            .request(CMD_WRITE_FINISH, 0, &[], Duration::from_secs(15))?;
+        let _ = &mut image;
+
+        Ok(FlashReport {
+            device: self.info.clone(),
+            sectors_written: total_write,
+            sectors_skipped,
+            sectors_kept_saves,
+            verified_blocks,
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+        })
+    }
+}
+
+/// Convenience helper: connect and dump full 16 MiB ROM.
+pub fn dump_from_port<F>(
+    port_name: &str,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<(Vec<u8>, DeviceInfo)>
+where
+    F: FnMut(UartProgress),
+{
+    let mut dev = ParadiseDevice::connect(port_name, cancel, &mut on_progress)?;
+    let rom = dev.dump(cancel, &mut on_progress)?;
+    Ok((rom, dev.info))
+}
+
+/// Convenience helper: connect and flash 16 MiB ROM (delta-only + Keep Saves by default).
+pub fn flash_to_port<F>(
+    port_name: &str,
+    rom: &[u8],
+    opts: FlashOptions,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<FlashReport>
+where
+    F: FnMut(UartProgress),
+{
+    let mut dev = ParadiseDevice::connect(port_name, cancel, &mut on_progress)?;
+    dev.flash(rom, opts, cancel, &mut on_progress)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cobs_roundtrip_with_zeros() {
+        let data = [0u8, 1, 2, 0, 0, 255, 42, 0];
+        let enc = cobs_encode(&data);
+        assert_eq!(enc[0], 0);
+        assert_eq!(*enc.last().unwrap(), 0);
+        assert!(!enc[1..enc.len() - 1].contains(&0));
+        let dec = cobs_decode(&enc[1..enc.len() - 1]);
+        assert_eq!(dec, data);
+    }
+
+    #[test]
+    fn pau1_frame_roundtrip() {
+        let payload = [0xDE, 0xAD, 0xBE, 0xEF];
+        let wire = encode_pau_frame(0x1234_5678, CMD_READ, 7, 0x0011_1000, &payload);
+        let dec = cobs_decode(&wire[1..wire.len() - 1]);
+        let f = parse_pau_frame(&dec).expect("valid PAU1 frame");
+        assert_eq!(f.cmd, CMD_READ);
+        assert_eq!(f.seq, 7);
+        assert_eq!(f.off, 0x0011_1000);
+        assert_eq!(f.payload, payload);
+    }
+
+    #[test]
+    fn pdlo_header_and_flashapp_embedded() {
+        assert_eq!(FLASHAPP_BIN.len(), 56_692);
+        let pdlo = build_pdlo(FLASHAPP_BIN);
+        assert_eq!(pdlo.len(), 16 + IMAGE_SIZE);
+        let (_, _, xor_mask) = derive_link_values();
+        let w0 = u32::from_le_bytes([pdlo[0], pdlo[1], pdlo[2], pdlo[3]]) ^ xor_mask;
+        assert_eq!(&w0.to_le_bytes(), b"PDLO");
+    }
+}

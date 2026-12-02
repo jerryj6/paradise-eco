@@ -1,0 +1,11 @@
+/target/
+/dist/
+/src-tauri/gen/
+**/*.bin
+!firmware/eco_payload.bin
+!firmware/flashapp.bin
+!web/assets/eco_payload.bin
+!web/assets/flashapp.bin
+.DS_Store
+*.log
+node_modules/

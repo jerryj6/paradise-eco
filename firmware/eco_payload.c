@@ -1,0 +1,1059 @@
+/*
+ * Paradise Eco — Universal Zero-Brick-Risk Power & Fine-UI Payload (ARMv7-M Thumb-2)
+ *
+ * 100% clean-room freestanding C compiled to a position-independent flat binary
+ * (zero absolute relocations). Works across Tamagotchi Paradise Wave 1 (Land,
+ * Water, Sky), Wave 2 (Jade Forest, Tropical, Glacier), and Wave 3 (Neon Planets)
+ * by reading all ROM-specific addresses from the PC-relative EcoConfig header
+ * populated dynamically by the Paradise Eco patcher.
+ *
+ * License: GNU GPL v3 or later (see LICENSE).
+ */
+
+#include <stdint.h>
+
+/* ---- Feature flags set by Paradise Eco patcher in ECO_CFG.feature_flags ---- */
+#define FEAT_POWER_CORE     (1u << 0) /* WFI, 32-strip partial LCD blit, 93% SAR ADC HW gate, fast SysTick */
+#define FEAT_STOCK_VISUALS  (1u << 1) /* Keep active 27 FPS & skip idle auto-dim/IDMON */
+#define FEAT_FINE_UI_ECO    (1u << 2) /* 16-step BL, 11-step Vol, 5-row native ECO menu */
+#define FEAT_WAVE1_PRAM     (1u << 3) /* Wave 1 PRAM-main hooks (te_wait / dma_start / dma_busy / adc) */
+
+/* ---- Fixed hardware MMIO addresses (SONiX SNC73410, identical across all waves) ---- */
+#define REG_GPIO_P2_DATA    (*(volatile uint32_t *)0x4001A000u)
+#define REG_SAR_ADC_CMD     (*(volatile uint32_t *)0x4003A004u)
+#define REG_NVIC_ISER0      (*(volatile uint32_t *)0xE000E100u)
+#define REG_NVIC_ICER0      (*(volatile uint32_t *)0xE000E180u)
+#define REG_NVIC_ICPR0      (*(volatile uint32_t *)0xE000E280u)
+
+/* ---- Exact Bandai Stock RGB565 Palette ---- */
+#define COL_WHITE           0xFFFFu
+#define COL_BANDAI_NAVY     0x000Cu
+#define COL_PILL_RIM        0x4C37u
+#define COL_ARROW_PINK      0xF23Fu
+#define COL_ARROW_SHINE     0xF9BFu
+#define COL_VAL_ACCENT      0xD814u
+
+#define COL_BAR_GRAY        0xC638u
+#define COL_BL_BEVEL        0xFD80u
+#define COL_BL_FILL         0xFEE0u
+#define COL_VOL_BEVEL       0x059Fu
+#define COL_VOL_FILL        0x071Fu
+
+/* ---- Save Word Bit-Field Layout (bits [31:7] free on Wave 1, 2, and 3) ---- */
+#define V2_MAGIC_BIT        (1u << 31)
+#define V2_BL_SHIFT         7u       /* [10:7]  4-bit fine brightness (0..15) */
+#define V2_VOL_SHIFT        11u      /* [14:11] 4-bit fine volume (0..10) */
+#define V2_DIM_SHIFT        15u      /* [17:15] 3-bit auto-dim delay (0..5) */
+#define V2_SLEEP_SHIFT      18u      /* [20:18] 3-bit auto-sleep DPD delay (0..5) */
+#define V2_FLOOR_SHIFT      21u      /* [22:21] 2-bit dim floor duty (0..3) */
+#define V2_IDLE_SHIFT       23u      /* [24:23] 2-bit idle mode (0=MAX, 1=ECO, 2=STOCK) */
+#define V2_FPS_SHIFT        25u      /* [26:25] 2-bit active FPS (0=27, 1=20, 2=16) */
+
+#define STRIP_MAGIC_VAL     0x54414D41u /* 'TAMA' */
+#define ECO_CFG_MAGIC       0x4F434550u /* 'PECO' */
+
+/* ---- ROM Function Pointer Typedefs ---- */
+typedef uint32_t *(*timer_cfg_fn)(uint32_t idx);
+typedef void (*timer_apply_fn)(uint32_t idx);
+typedef void (*timer_stop_fn)(uint32_t idx, uint32_t ch);
+typedef uint32_t (*btn_trig_fn)(uint32_t mask);
+typedef void (*sfx_play_fn)(uint32_t id, uint32_t vol);
+typedef void (*state_set_fn)(void *obj, uint32_t state);
+typedef void (*substate_set_fn)(void *obj, int32_t sub);
+typedef void (*scene_draw_fn)(void *spr_mgr);
+typedef void (*spr_clear_fn)(void *spr_mgr);
+typedef void *(*spr_spawn_fn)(void *spr_mgr, void *parent, uint32_t obj_id, uint32_t flags, void *cb);
+typedef void (*save_flash_fn)(uint32_t force);
+typedef uint32_t (*spi_status_fn)(void *handle);
+typedef void (*spi_reconf_fn)(void *handle);
+typedef void (*spi_write_fn)(void *handle, const void *buf, uint32_t len, uint32_t flags);
+typedef void (*gpio_set_fn)(uint32_t pin, uint32_t dir, uint32_t mode, uint32_t val);
+typedef void (*set_next_scene_fn)(uint16_t sid);
+typedef uint16_t *(*menu_get_item_fn)(void *menu_obj);
+typedef void (*void_fn)(void);
+typedef uint32_t (*u32_void_fn)(void);
+typedef void (*lcd_win_fn)(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
+typedef void (*lcd_rect_dma_fn)(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, const void *buf);
+
+/*
+ * EcoConfig — Populated dynamically by the host patcher at offset 0x0000 of
+ * eco_payload.bin. All function pointers MUST have Thumb bit 0 set (va | 1).
+ * All tables and UI strings live inline here -> ZERO absolute relocations!
+ */
+typedef struct __attribute__((packed, aligned(4))) {
+    uint32_t magic;                /* 0x000: ECO_CFG_MAGIC */
+    uint32_t version;              /* 0x004: 3 */
+    uint32_t feature_flags;        /* 0x008: FEAT_* bitmask */
+    uint32_t bg_obj_id;            /* 0x00C: Pink gingham background obj ID (0x275 W1, 0x288 W2, 0x2BA W3) */
+
+    /* Dynamically resolved SRAM globals (all 0x1800xxxx..0x1801xxxx) */
+    uint32_t reg_save_cfg;         /* 0x010: save_base + 4 */
+    uint32_t reg_audio_gain;       /* 0x014 */
+    uint32_t reg_idle_base;        /* 0x018: +7=flags, +8=bypass, +e=dpd_frames, +10=dim_frames */
+    uint32_t reg_bl_state;         /* 0x01C */
+    uint32_t reg_snd_tempo_div;    /* 0x020 */
+    uint32_t reg_dial_prev;        /* 0x024: +0=prev, +1=anchor, +3=detent */
+    uint32_t reg_adc_ready_flag;   /* 0x028: +0=ready, +1=active, +2=snd_init, +4=snd_playing */
+    uint32_t reg_snd_tick;         /* 0x02C */
+    uint32_t reg_fps_stat;         /* 0x030 */
+    uint32_t reg_tick_80hz;        /* 0x034 */
+    uint32_t reg_fb_ptr;           /* 0x038 */
+    uint32_t reg_spi_lcd_handle;   /* 0x03C */
+    uint32_t ptr_settings_obj;     /* 0x040 */
+    uint32_t ptr_sound_obj;        /* 0x044 */
+    uint32_t ptr_contrast_obj;     /* 0x048 */
+    uint32_t rom_font_bitmaps;     /* 0x04C: 8x8 2bpp built-in ASCII font in XIP */
+    uint32_t scratch_base;         /* 0x050: 256 B reclaimed dead-UART0 RAM */
+
+    /* Dynamically resolved ROM helper function pointers (Thumb bit 0 = 1) */
+    uint32_t fn_adc_update;        /* 0x054 */
+    uint32_t fn_lcd_dma_rect;      /* 0x058 */
+    uint32_t fn_lcd_set_window;    /* 0x05C */
+    uint32_t fn_timer_cfg_ptr;     /* 0x060 */
+    uint32_t fn_timer_apply;       /* 0x064 */
+    uint32_t fn_timer_stop;        /* 0x068 */
+    uint32_t fn_btn_trig;          /* 0x06C */
+    uint32_t fn_sfx_play;          /* 0x070 */
+    uint32_t fn_state_set;         /* 0x074 */
+    uint32_t fn_substate_set;      /* 0x078 */
+    uint32_t fn_scene_draw;        /* 0x07C */
+    uint32_t fn_spr_clear_all;     /* 0x080 */
+    uint32_t fn_spr_spawn;         /* 0x084 */
+    uint32_t fn_dma_busy;          /* 0x088 */
+    uint32_t fn_dma_busy_inner;    /* 0x08C: raw inner DMA status check for Wave-1 WFI wrapper */
+    uint32_t fn_te_wait;           /* 0x090 */
+    uint32_t fn_audio_step;        /* 0x094 */
+    uint32_t fn_save_flash;        /* 0x098 */
+    uint32_t fn_spi_ready;         /* 0x09C */
+    uint32_t fn_spi_reconf;        /* 0x0A0 */
+    uint32_t fn_spi_tx;            /* 0x0A4 */
+    uint32_t fn_gpio_set;          /* 0x0A8 */
+    uint32_t fn_set_next_scene;    /* 0x0AC */
+    uint32_t fn_menu_get_item;     /* 0x0B0 */
+    uint32_t fn_w1_adc_inner;      /* 0x0B4: optional Wave-1 continuation */
+
+    /* Inline Lookup Tables (max BL duty customized per wave: 281 / 290 / 316) */
+    uint16_t fine_bl_lut[16];      /* 0x0B8 (32 B) */
+    uint8_t  fine_vol_lut[11];     /* 0x0D8 (11 B) */
+    uint8_t  _pad0;                /* 0x0E3 */
+    uint16_t dim_delay_ds[6];      /* 0x0E4 (12 B) */
+    uint16_t sleep_delay_ds[6];    /* 0x0F0 (12 B) */
+    uint8_t  dim_floor_duty[4];    /* 0x0FC (4 B) */
+    uint8_t  migrate_bl[8];        /* 0x100 (8 B) */
+    uint8_t  migrate_vol[4];       /* 0x108 (4 B) */
+
+    /* 4-item SETTINGS menu table (3 rows copied verbatim from stock ROM + 4th ECO row) */
+    uint16_t settings_menu_table[4 * 6]; /* 0x10C (48 B) */
+
+    /* Inline fixed-stride UI strings & shapes (zero pointer relocations!) */
+    char     str_dim_val[6][6];    /* 0x13C (36 B) */
+    char     str_sleep_val[6][6];  /* 0x160 (36 B) */
+    char     str_floor_val[4][6];  /* 0x184 (24 B) */
+    char     str_idle_val[3][6];   /* 0x19C (18 B) */
+    char     str_fps_val[3][4];    /* 0x1AE (12 B) */
+    char     str_pwr_lbl[5][6];    /* 0x1BA (30 B) */
+    uint8_t  pill_inset[23];       /* 0x1D8 (23 B) */
+    uint8_t  arrow_w[11];          /* 0x1EF (11 B) */
+    uint8_t  _pad1[2];             /* 0x1FA..0x1FB -> total 0x1FC (508 B, 4-byte aligned) */
+} EcoConfig;
+
+__attribute__((section(".eco_cfg"), used))
+const EcoConfig ECO_CFG = {
+    .magic = ECO_CFG_MAGIC,
+    .version = 3u,
+    .feature_flags = FEAT_POWER_CORE | FEAT_FINE_UI_ECO,
+    .bg_obj_id = 0x2BAu,
+    .fine_bl_lut = { 4, 7, 10, 15, 20, 25, 30, 37, 45, 55, 68, 85, 110, 150, 220, 316 },
+    .fine_vol_lut = { 0, 5, 10, 16, 24, 34, 46, 60, 74, 88, 100 },
+    .dim_delay_ds = { 30, 45, 60, 100, 150, 0xFFFFu },
+    .sleep_delay_ds = { 60, 85, 120, 180, 225, 300 },
+    .dim_floor_duty = { 3, 5, 8, 0xFFu },
+    .migrate_bl = { 3, 6, 8, 9, 10, 11, 12, 15 },
+    .migrate_vol = { 0, 3, 6, 7 },
+    .settings_menu_table = {
+        28, 0, 0x49, 0, 0, 0,
+        27, 0, 0x4A, 0, 0, 0,
+        26, 0, 0x00, 0, 0, 0,
+        49, 0, 0x00, 0, 0, 0,
+    },
+    .str_dim_val   = { "3.0s", "4.5s", "6.0s", "10s", "15s", "OFF" },
+    .str_sleep_val = { "6.0s", "8.5s", "12s", "18s", "22.5s", "30s" },
+    .str_floor_val = { "LOW 3", "MID 5", "HI 8", "OFF" },
+    .str_idle_val  = { "MAX", "ECO", "STOCK" },
+    .str_fps_val   = { "27", "20", "16" },
+    .str_pwr_lbl   = { "DIM", "SLEEP", "FLOOR", "IDLE", "FPS" },
+    .pill_inset    = { 6, 4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4, 6 },
+    .arrow_w       = { 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1 },
+};
+
+/*
+ * PC-relative anchor placed in `.text.eco_anchor` IMMEDIATELY after `.eco_cfg`,
+ * so `adr.w` is always within ~512 bytes of ECO_CFG (well inside ±4095 B range),
+ * and every other function calls eco_cfg() via PC-relative BL (±16 MB range).
+ */
+__attribute__((section(".text.eco_anchor"), noinline, used))
+static const EcoConfig *eco_cfg(void) {
+    const EcoConfig *p;
+    __asm volatile("adr.w %0, ECO_CFG" : "=r"(p));
+    return p;
+}
+
+/* ---- Reclaimed 256 B Scratch RAM Accessors ---- */
+typedef struct {
+    uint32_t strip_magic;      /* +0x00 */
+    uint8_t  win_y0;           /* +0x04 */
+    uint8_t  win_y1;           /* +0x05 */
+    uint8_t  adc_warmup;       /* +0x06 */
+    uint8_t  adc_state;        /* +0x07 */
+    uint8_t  adc_div;          /* +0x08 */
+    uint8_t  prev_idle;        /* +0x09 */
+    uint8_t  idmon_act;        /* +0x0A */
+    uint8_t  pwr_row;          /* +0x0B */
+    uint32_t _rsv[4];          /* +0x0C..0x1B */
+    uint32_t strip_hash[32];   /* +0x1C..0x9B (128 B) */
+} EcoScratch;
+
+static inline volatile EcoScratch *eco_scratch(const EcoConfig *c) {
+    return (volatile EcoScratch *)(uintptr_t)c->scratch_base;
+}
+
+static inline volatile uint32_t *reg32(uint32_t addr) { return (volatile uint32_t *)(uintptr_t)addr; }
+static inline volatile uint16_t *reg16(uint32_t addr) { return (volatile uint16_t *)(uintptr_t)addr; }
+static inline volatile uint8_t  *reg8(uint32_t addr)  { return (volatile uint8_t  *)(uintptr_t)addr; }
+
+/* ---- Core Save Migration & Helpers ---- */
+
+__attribute__((used))
+uint32_t v2_ensure_migrated(void) {
+    const EcoConfig *c = eco_cfg();
+    volatile uint32_t *save_p = reg32(c->reg_save_cfg);
+    uint32_t cfg = *save_p;
+    if ((cfg & V2_MAGIC_BIT) == 0u) {
+        uint32_t old_bl  = cfg & 7u;
+        uint32_t old_vol = (cfg >> 3) & 3u;
+        uint32_t fine_bl  = c->migrate_bl[old_bl];
+        uint32_t fine_vol = c->migrate_vol[old_vol];
+        uint32_t stock_vis = (c->feature_flags & FEAT_STOCK_VISUALS) != 0u;
+        uint32_t def_dim   = stock_vis ? 5u : 1u; /* OFF if stock visuals, else 4.5s */
+        uint32_t def_sleep = stock_vis ? 4u : 1u; /* 22.5s if stock visuals, else 8.5s */
+        uint32_t def_floor = stock_vis ? 3u : 1u; /* OFF if stock visuals, else duty 5 */
+        uint32_t def_idle  = stock_vis ? 2u : 0u; /* STOCK if stock visuals, else MAX */
+        cfg = (cfg & 0x7Fu)
+            | (fine_bl   << V2_BL_SHIFT)
+            | (fine_vol  << V2_VOL_SHIFT)
+            | (def_dim   << V2_DIM_SHIFT)
+            | (def_sleep << V2_SLEEP_SHIFT)
+            | (def_floor << V2_FLOOR_SHIFT)
+            | (def_idle  << V2_IDLE_SHIFT)
+            | (0u        << V2_FPS_SHIFT)
+            | V2_MAGIC_BIT;
+        *save_p = cfg;
+    }
+    return cfg;
+}
+
+static uint32_t get_active_fps_div(uint32_t cfg) {
+    uint32_t m = (cfg >> V2_FPS_SHIFT) & 3u;
+    if (m == 1u) return 4u; /* 80/4 = 20.00 FPS */
+    if (m == 2u) return 5u; /* 80/5 = 16.00 FPS */
+    return 3u;              /* 80/3 = 26.67 FPS (100% stock) */
+}
+
+static uint32_t vol_to_legacy_bar(uint32_t lv) {
+    if (lv == 0u) return 0u;
+    if (lv <= 3u) return 1u;
+    if (lv <= 7u) return 2u;
+    return 3u;
+}
+
+static void set_sprite_frame(uint32_t *spr_obj, uint32_t frame) {
+    volatile uint16_t *freg = (volatile uint16_t *)((uintptr_t)spr_obj + 0x0Au);
+    *freg = (uint16_t)((*freg & 0xFE00u) | (frame & 0x01FFu));
+}
+
+/* Forward declarations */
+void v2_idle_dim_hook(void);
+
+/* ---- 1. 32-Strip Dirty-Bounding-Box Partial LCD Blit + Adaptive WFI ---- */
+
+static void compute_dirty_strips(const EcoConfig *c, const uint16_t *fb, uint32_t *out_min, uint32_t *out_max) {
+    volatile EcoScratch *sc = eco_scratch(c);
+    const uint32_t *wp = (const uint32_t *)fb;
+    uint32_t valid = (sc->strip_magic == STRIP_MAGIC_VAL);
+    uint32_t s_min = 32u;
+    uint32_t s_max = 0u;
+
+    for (uint32_t s = 0u; s < 32u; ++s) {
+        uint32_t h = 0x811C9DC5u ^ (s * 0x01000193u);
+        const uint32_t *end = wp + 256u;
+        while (wp < end) {
+            uint32_t w0 = wp[0];
+            uint32_t w1 = wp[1];
+            uint32_t w2 = wp[2];
+            uint32_t w3 = wp[3];
+            wp += 4;
+            h = ((h << 5) | (h >> 27)) ^ w0; h += 0x9E3779B9u;
+            h = ((h << 5) | (h >> 27)) ^ w1; h += 0x9E3779B9u;
+            h = ((h << 5) | (h >> 27)) ^ w2; h += 0x9E3779B9u;
+            h = ((h << 5) | (h >> 27)) ^ w3; h += 0x9E3779B9u;
+        }
+        if (!valid || sc->strip_hash[s] != h) {
+            sc->strip_hash[s] = h;
+            if (s < s_min) s_min = s;
+            s_max = s;
+        }
+    }
+    if (!valid) {
+        sc->strip_magic = STRIP_MAGIC_VAL;
+        sc->win_y0 = 0xFFu;
+        s_min = 0u;
+        s_max = 31u;
+    }
+    *out_min = s_min;
+    *out_max = s_max;
+}
+
+__attribute__((used))
+void v2_dma_start_guard(const uint16_t *fb) {
+    const EcoConfig *c = eco_cfg();
+    volatile EcoScratch *sc = eco_scratch(c);
+    if (sc->win_y0 != 0u || sc->win_y1 != 127u) {
+        ((lcd_win_fn)c->fn_lcd_set_window)(0u, 0u, 127u, 127u);
+        sc->win_y0 = 0u;
+        sc->win_y1 = 127u;
+    }
+    sc->strip_magic = 0u;
+    ((lcd_rect_dma_fn)c->fn_lcd_dma_rect)(0u, 0u, 127u, 127u, fb);
+}
+
+/* Wave 2 & Wave 3 main-loop unified dirty-strip partial blit + adaptive WFI */
+__attribute__((used))
+void v2_dirty_sync_and_blit(void) {
+    const EcoConfig *c = eco_cfg();
+    volatile EcoScratch *sc = eco_scratch(c);
+    const uint16_t *fb = (const uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
+    uint32_t s_min = 32u, s_max = 0u;
+    compute_dirty_strips(c, fb, &s_min, &s_max);
+
+    volatile uint8_t  *idle_flags   = reg8(c->reg_idle_base + 7u);
+    volatile uint16_t *bypass_flags = reg16(c->reg_idle_base + 8u);
+    volatile uint32_t *tick_80hz    = reg32(c->reg_tick_80hz);
+    volatile uint32_t *save_cfg     = reg32(c->reg_save_cfg);
+
+    uint32_t slept = 0u;
+    for (;;) {
+        if ((*bypass_flags & 2u) != 0u) break;
+        uint32_t cfg = *save_cfg;
+        uint32_t target = get_active_fps_div(cfg);
+        if ((*idle_flags & 0x10u) != 0u) {
+            uint32_t imode = (cfg >> V2_IDLE_SHIFT) & 3u;
+            if (imode <= 1u) target = 8u; /* 80/8 = 10.00 FPS idle */
+        }
+        if (*tick_80hz >= target) break;
+        slept = 1u;
+        __asm volatile("wfi");
+    }
+
+    uint32_t ticks = *tick_80hz;
+    if (ticks == 0u) ticks = 1u;
+    *reg32(c->reg_fps_stat) = 80u / ticks;
+    *tick_80hz = 0u;
+
+    if (s_min > s_max) {
+        return;
+    }
+
+    uint32_t y0 = s_min << 2;
+    uint32_t y1 = (s_max << 2) + 3u;
+    if (slept == 0u) {
+        ((void_fn)c->fn_te_wait)();
+    }
+    if (y0 != (uint32_t)sc->win_y0 || y1 != (uint32_t)sc->win_y1) {
+        ((lcd_win_fn)c->fn_lcd_set_window)(0u, y0, 127u, y1);
+        sc->win_y0 = (uint8_t)y0;
+        sc->win_y1 = (uint8_t)y1;
+    }
+    ((lcd_rect_dma_fn)c->fn_lcd_dma_rect)(0u, y0, 127u, y1, fb + (y0 << 7));
+    u32_void_fn busy_fn = (u32_void_fn)c->fn_dma_busy;
+    while (busy_fn() != 0u) {
+        __asm volatile("wfi");
+    }
+}
+
+/* Wave 1 PRAM-main hooks (main() lives in encrypted PRAM, calls these XIP entry points) */
+__attribute__((used))
+uint32_t v2_w1_dma_busy_wfi(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t busy = ((u32_void_fn)c->fn_dma_busy_inner)();
+    if (busy != 0u) {
+        __asm volatile("wfi");
+    }
+    return busy;
+}
+
+__attribute__((used))
+void v2_w1_dma_start_dirty(const uint16_t *fb) {
+    const EcoConfig *c = eco_cfg();
+    volatile EcoScratch *sc = eco_scratch(c);
+    /* Also keep Wave-1 idle dim / ST7735S IDMON synced every frame! */
+    v2_idle_dim_hook();
+
+    uint32_t s_min = 32u, s_max = 0u;
+    compute_dirty_strips(c, fb, &s_min, &s_max);
+    if (s_min > s_max) {
+        return; /* Static frame: skip SPI0 DMA completely! */
+    }
+    uint32_t y0 = s_min << 2;
+    uint32_t y1 = (s_max << 2) + 3u;
+    if (y0 != (uint32_t)sc->win_y0 || y1 != (uint32_t)sc->win_y1) {
+        ((lcd_win_fn)c->fn_lcd_set_window)(0u, y0, 127u, y1);
+        sc->win_y0 = (uint8_t)y0;
+        sc->win_y1 = (uint8_t)y1;
+    }
+    ((lcd_rect_dma_fn)c->fn_lcd_dma_rect)(0u, y0, 127u, y1, fb + (y0 << 7));
+}
+
+/* ---- 2. True SAR ADC Hardware Power-Gating (0x4003A004 bit 15) ---- */
+
+__attribute__((used))
+void v2_adc_power_gate_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    volatile uint8_t *adc_ready  = reg8(c->reg_adc_ready_flag);
+    volatile uint8_t *adc_active = reg8(c->reg_adc_ready_flag + 1u);
+    if (*adc_active == 0u) {
+        return;
+    }
+
+    volatile EcoScratch *sc = eco_scratch(c);
+    uint8_t w = sc->adc_warmup;
+    if (w < 32u) {
+        w++;
+        sc->adc_warmup = w;
+        ((void_fn)c->fn_adc_update)();
+        if (w == 32u) {
+            REG_NVIC_ICER0 = (1u << 9);
+            REG_NVIC_ICPR0 = (1u << 9);
+            REG_SAR_ADC_CMD &= ~0x8000u;
+            sc->adc_state = 0u;
+            sc->adc_div = 0u;
+        }
+        return;
+    }
+
+    uint8_t st = sc->adc_state;
+    if (st == 0u) {
+        uint8_t d = (uint8_t)(sc->adc_div + 1u);
+        if (d >= 30u) {
+            sc->adc_div = 0u;
+            REG_SAR_ADC_CMD |= 0x8000u;
+            sc->adc_state = 1u;
+        } else {
+            sc->adc_div = d;
+        }
+        return;
+    }
+
+    if (st == 1u) {
+        *adc_ready = 0u;
+        REG_NVIC_ICPR0 = (1u << 9);
+        REG_NVIC_ISER0 = (1u << 9);
+        REG_SAR_ADC_CMD |= 1u;
+        sc->adc_state = 2u;
+        return;
+    }
+
+    ((void_fn)c->fn_adc_update)();
+    REG_NVIC_ICER0 = (1u << 9);
+    REG_NVIC_ICPR0 = (1u << 9);
+    REG_SAR_ADC_CMD &= ~0x8000u;
+    sc->adc_state = 0u;
+}
+
+/* ---- 3. Ultra-Fast 1 kHz SysTick XIP Callbacks (Dial + Silent/MUTE Audio) ---- */
+
+__attribute__((used))
+void v2_dial_systick_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    volatile uint8_t *prev_p   = reg8(c->reg_dial_prev);
+    volatile uint8_t *anchor_p = reg8(c->reg_dial_prev + 1u);
+    volatile uint8_t *detent_p = reg8(c->reg_dial_prev + 3u);
+
+    uint32_t cur = REG_GPIO_P2_DATA & 3u;
+    uint32_t prev = *prev_p;
+    if (cur == prev) {
+        return;
+    }
+    if (*anchor_p == 0u) {
+        if (cur == 3u) {
+            if (prev == 2u) *detent_p = (uint8_t)(*detent_p - 1u);
+            if (prev == 1u) *detent_p = (uint8_t)(*detent_p + 1u);
+            *anchor_p = 3u;
+        }
+    } else {
+        if (cur == 0u) {
+            if (prev == 1u) *detent_p = (uint8_t)(*detent_p - 1u);
+            if (prev == 2u) *detent_p = (uint8_t)(*detent_p + 1u);
+            *anchor_p = 0u;
+        }
+    }
+    *prev_p = (uint8_t)cur;
+}
+
+__attribute__((used))
+void v2_audio_systick_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    volatile uint8_t *snd_init    = reg8(c->reg_adc_ready_flag + 2u);
+    volatile uint8_t *snd_playing = reg8(c->reg_adc_ready_flag + 4u);
+    if (*snd_init == 0u || *snd_playing == 0u) {
+        return;
+    }
+    if (*reg32(c->reg_audio_gain) == 0u) {
+        ((timer_stop_fn)c->fn_timer_stop)(7u, 0u);
+        *snd_playing = 0u;
+        return;
+    }
+    volatile uint32_t *tick_p = reg32(c->reg_snd_tick);
+    uint32_t t = *tick_p;
+    *tick_p = t + 1u;
+    if ((int32_t)t >= (int32_t)(*reg16(c->reg_snd_tempo_div))) {
+        ((void_fn)c->fn_audio_step)();
+        *tick_p = 0u;
+    }
+}
+
+/* ---- 4. 16-Step Backlight & 11-Step Audio Hardware Drivers ---- */
+
+__attribute__((used))
+void v2_bl_set(uint32_t level) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t lv = level & 0x0Fu;
+    volatile uint16_t *bl_st = reg16(c->reg_bl_state);
+    uint16_t st = *bl_st;
+    uint32_t duty = (st & 1u) ? (uint32_t)c->fine_bl_lut[lv] : 0u;
+    uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
+    tcfg[8] = duty;
+    ((timer_apply_fn)c->fn_timer_apply)(2u);
+    *bl_st = (uint16_t)((st & ~0x001Eu) | (lv << 1));
+}
+
+__attribute__((used))
+void v2_boot_apply_contrast(void) {
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t lv = (cfg >> V2_BL_SHIFT) & 0x0Fu;
+    v2_bl_set(lv);
+}
+
+__attribute__((used))
+void v2_audio_set(uint32_t level) {
+    const EcoConfig *c = eco_cfg();
+    if (level > 10u) level = 10u;
+    *reg32(c->reg_audio_gain) = (uint32_t)c->fine_vol_lut[level];
+    if (level == 0u && *reg8(c->reg_adc_ready_flag + 2u) != 0u) {
+        ((timer_stop_fn)c->fn_timer_stop)(7u, 0u);
+        *reg8(c->reg_adc_ready_flag + 4u) = 0u;
+    }
+}
+
+__attribute__((used))
+void v2_boot_apply_sound(void) {
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t lv = (cfg >> V2_VOL_SHIFT) & 0x0Fu;
+    if (lv > 10u) lv = 7u;
+    v2_audio_set(lv);
+}
+
+/* ---- 5. Safe ST7735S 1-Byte SPI Command ---- */
+
+__attribute__((used))
+void v2_send_lcd_cmd(uint32_t cmd) {
+    const EcoConfig *c = eco_cfg();
+    volatile uint8_t *h = reg8(c->reg_spi_lcd_handle);
+    spi_status_fn spi_ready = (spi_status_fn)c->fn_spi_ready;
+    uint16_t cmd_hw = (uint16_t)(cmd & 0xFFu);
+    while (spi_ready((void *)h) != 1u) {}
+    h[0x1A] = 8u;
+    ((spi_reconf_fn)c->fn_spi_reconf)((void *)h);
+    while (spi_ready((void *)h) != 1u) {}
+    ((gpio_set_fn)c->fn_gpio_set)(5u, 1u, 2u, 0u);
+    ((spi_write_fn)c->fn_spi_tx)((void *)h, &cmd_hw, 1u, 0u);
+    while (spi_ready((void *)h) != 1u) {}
+}
+
+/* ---- 6. Dynamic Power Policy: FPS-Aware Idle Timeouts, Auto-Dim Floor, ST7735S IDMON ---- */
+
+__attribute__((used))
+void v2_apply_idle_timeouts(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t dim_i   = (cfg >> V2_DIM_SHIFT)   & 7u;
+    uint32_t sleep_i = (cfg >> V2_SLEEP_SHIFT) & 7u;
+    uint32_t imode   = (cfg >> V2_IDLE_SHIFT)  & 3u;
+    uint32_t adiv    = get_active_fps_div(cfg);
+    if (dim_i > 5u)   dim_i = 1u;
+    if (sleep_i > 5u) sleep_i = 1u;
+
+    uint32_t dim_ds   = c->dim_delay_ds[dim_i];
+    uint32_t sleep_ds = c->sleep_delay_ds[sleep_i];
+
+    uint32_t dim_frames;
+    uint32_t dpd_frames;
+    if (dim_i == 5u || dim_ds >= sleep_ds) {
+        dim_frames = 0x7FFFu;
+        dpd_frames = (sleep_ds * 8u) / adiv;
+    } else {
+        dim_frames = (dim_ds * 8u) / adiv;
+        uint32_t tail_ds = sleep_ds - dim_ds;
+        if (imode <= 1u) {
+            dpd_frames = dim_frames + tail_ds;
+        } else {
+            dpd_frames = (sleep_ds * 8u) / adiv;
+        }
+    }
+
+    *reg16(c->reg_idle_base + 0x10u) = (uint16_t)dim_frames;
+    *reg16(c->reg_idle_base + 0x0Eu) = (uint16_t)dpd_frames;
+}
+
+__attribute__((used))
+void v2_idle_dim_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    volatile EcoScratch *sc = eco_scratch(c);
+    uint8_t cur_idle = (*reg8(c->reg_idle_base + 7u) & 0x10u) ? 1u : 0u;
+    if (cur_idle == sc->prev_idle) {
+        return;
+    }
+    sc->prev_idle = cur_idle;
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t floor_i = (cfg >> V2_FLOOR_SHIFT) & 3u;
+    uint32_t imode   = (cfg >> V2_IDLE_SHIFT)  & 3u;
+
+    if (cur_idle != 0u) {
+        uint16_t bl_st = *reg16(c->reg_bl_state);
+        if (floor_i < 3u && (bl_st & 1u) != 0u) {
+            uint32_t cur_lv   = (bl_st >> 1) & 0x0Fu;
+            uint32_t cur_duty = c->fine_bl_lut[cur_lv];
+            uint32_t flr_duty = c->dim_floor_duty[floor_i];
+            if (flr_duty < cur_duty) {
+                uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
+                tcfg[8] = flr_duty;
+                ((timer_apply_fn)c->fn_timer_apply)(2u);
+            }
+        }
+        if (imode == 0u && sc->idmon_act == 0u) {
+            v2_send_lcd_cmd(0x39u);
+            sc->idmon_act = 1u;
+        }
+    } else {
+        if (sc->idmon_act != 0u) {
+            v2_send_lcd_cmd(0x38u);
+            sc->idmon_act = 0u;
+        }
+        v2_bl_set((*reg16(c->reg_bl_state) >> 1) & 0x0Fu);
+    }
+}
+
+/* ---- Stock-Matched RGB565 Drawing & Solid-Ink Font Primitives ---- */
+
+static void fb_fill_rect(const EcoConfig *c, int32_t x, int32_t y, int32_t w, int32_t h, uint16_t color) {
+    uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > 128) w = 128 - x;
+    if (y + h > 128) h = 128 - y;
+    if (w <= 0 || h <= 0) return;
+    for (int32_t row = y; row < y + h; ++row) {
+        uint16_t *dst = fb + (row << 7) + x;
+        for (int32_t col = 0; col < w; ++col) {
+            dst[col] = color;
+        }
+    }
+}
+
+static void fb_hline(const EcoConfig *c, int32_t x0, int32_t x1, int32_t y, uint16_t color) {
+    if (y < 0 || y >= 128 || x1 < x0) return;
+    fb_fill_rect(c, x0, y, x1 - x0 + 1, 1, color);
+}
+
+static void fb_draw_stock_text(const EcoConfig *c, int32_t x, int32_t y, uint16_t color, uint32_t align, uint32_t bold, const char *s) {
+    uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
+    const uint8_t *font = (const uint8_t *)(uintptr_t)c->rom_font_bitmaps;
+    int32_t pitch = bold ? 8 : 7;
+    int32_t len = 0;
+    while (s[len] != '\0') len++;
+    if (len == 0) return;
+
+    int32_t total_w = len * pitch;
+    int32_t cx = x;
+    if (align == 1u)      cx = x - (total_w >> 1);
+    else if (align == 2u) cx = x - total_w;
+
+    for (int32_t i = 0; i < len; ++i) {
+        uint8_t ch = (uint8_t)s[i];
+        if (ch >= 0x20u && ch <= 0x7Eu) {
+            const uint8_t *glyph = font + ((uint32_t)(ch - 0x20u) << 4);
+            for (int32_t row = 0; row < 8; ++row) {
+                int32_t py = y + row;
+                if (py < 0 || py >= 128) continue;
+                uint16_t bits = (uint16_t)glyph[row * 2] | ((uint16_t)glyph[row * 2 + 1] << 8);
+                uint16_t *dst = fb + (py << 7);
+                for (int32_t col = 0; col < 8; ++col) {
+                    if (((bits >> (col * 2)) & 3u) == 1u) {
+                        int32_t px = cx + col;
+                        if (px >= 0 && px < 128) dst[px] = color;
+                        if (bold && (px + 1) >= 0 && (px + 1) < 128) dst[px + 1] = color;
+                    }
+                }
+            }
+        }
+        cx += pitch;
+    }
+}
+
+static void fb_draw_stock_pill(const EcoConfig *c, int32_t y) {
+    for (int32_t dy = 0; dy < 23; ++dy) {
+        int32_t py = y + dy;
+        int32_t ins = (int32_t)c->pill_inset[dy];
+        int32_t x0 = ins;
+        int32_t x1 = 127 - ins;
+        if (dy == 0) {
+            fb_hline(c, x0, x1, py, COL_PILL_RIM);
+        } else if (dy == 21 || dy == 22) {
+            fb_hline(c, x0, x1, py, COL_BANDAI_NAVY);
+        } else {
+            fb_hline(c, x0, x1, py, COL_WHITE);
+            uint16_t rim = (dy >= 16) ? COL_BANDAI_NAVY : COL_PILL_RIM;
+            int32_t prev_ins = (int32_t)c->pill_inset[dy - 1];
+            int32_t next_ins = (int32_t)c->pill_inset[dy + 1];
+            int32_t edge_w = (prev_ins > ins) ? (prev_ins - ins) : ((next_ins > ins) ? (next_ins - ins) : 1);
+            if (edge_w < 1) edge_w = 1;
+            fb_hline(c, x0, x0 + edge_w - 1, py, rim);
+            fb_hline(c, x1 - edge_w + 1, x1, py, rim);
+            if (dy == 20 && x0 + 1 <= x1 - 1) {
+                fb_hline(c, x0 + 1, x1 - 1, py, COL_WHITE);
+            }
+        }
+    }
+}
+
+static void fb_draw_stock_arrow(const EcoConfig *c, int32_t pill_y) {
+    for (int32_t dy = 0; dy < 11; ++dy) {
+        int32_t w = (int32_t)c->arrow_w[dy];
+        int32_t py = pill_y + 5 + dy;
+        fb_hline(c, 3, 3 + w - 1, py, COL_ARROW_PINK);
+        if (w >= 4) {
+            fb_hline(c, 4, 3 + w - 3, py, COL_ARROW_SHINE);
+        }
+    }
+}
+
+static char *append_u_compact(char *dst, uint32_t v) {
+    if (v >= 10u) {
+        *dst++ = (char)('0' + (v / 10u));
+        *dst++ = (char)('0' + (v % 10u));
+    } else {
+        *dst++ = (char)('0' + v);
+    }
+    return dst;
+}
+
+/* ---- 16-Step Fine Brightness UI ---- */
+
+__attribute__((used))
+void v2_brightness_init_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t lv = (cfg >> V2_BL_SHIFT) & 0x0Fu;
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_contrast_obj));
+    obj[0x30 / 4] = lv;
+    obj[0x34 / 4] = 0u;
+    set_sprite_frame((uint32_t *)(uintptr_t)obj[0x2C / 4], lv >> 2);
+}
+
+__attribute__((used))
+void v2_brightness_update_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_contrast_obj));
+    uint32_t lv = obj[0x30 / 4];
+    btn_trig_fn btn_trig = (btn_trig_fn)c->fn_btn_trig;
+    sfx_play_fn sfx_play = (sfx_play_fn)c->fn_sfx_play;
+
+    if (btn_trig(1u) != 0u) {
+        if (lv > 0u) lv -= 1u;
+        obj[0x30 / 4] = lv;
+        obj[0x34 / 4] = 0u;
+        set_sprite_frame((uint32_t *)(uintptr_t)obj[0x2C / 4], lv >> 2);
+        v2_bl_set(lv);
+        sfx_play(0u, 100u);
+        return;
+    }
+    if (btn_trig(2u) != 0u) {
+        if (lv < 15u) lv += 1u;
+        obj[0x30 / 4] = lv;
+        obj[0x34 / 4] = 0u;
+        set_sprite_frame((uint32_t *)(uintptr_t)obj[0x2C / 4], lv >> 2);
+        v2_bl_set(lv);
+        sfx_play(0u, 100u);
+        return;
+    }
+
+    uint32_t t = obj[0x34 / 4];
+    obj[0x34 / 4] = t + 1u;
+    if (btn_trig(4u) != 0u || t >= 200u) {
+        uint32_t cfg = v2_ensure_migrated();
+        uint32_t leg = (lv >> 2) & 3u;
+        cfg = (cfg & ~((0x0Fu << V2_BL_SHIFT) | 7u))
+            | ((lv & 0x0Fu) << V2_BL_SHIFT)
+            | leg
+            | V2_MAGIC_BIT;
+        *reg32(c->reg_save_cfg) = cfg;
+        ((save_flash_fn)c->fn_save_flash)(1u);
+        sfx_play(1u, 100u);
+        ((state_set_fn)c->fn_state_set)(obj, 0x7FE0u);
+    }
+}
+
+__attribute__((used))
+uint32_t v2_brightness_draw_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_contrast_obj));
+    ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+
+    uint32_t lv = obj[0x30 / 4] & 0x0Fu;
+    int32_t fill_w = (int32_t)((lv + 1u) * 4u);
+    fb_fill_rect(c, 32, 24, 64, 10, COL_BAR_GRAY);
+    fb_fill_rect(c, 32, 24, fill_w, 10, COL_BL_BEVEL);
+    if (fill_w > 2) {
+        fb_fill_rect(c, 33, 26, fill_w - 2, 7, COL_BL_FILL);
+    }
+
+    char buf[8];
+    char *p = append_u_compact(buf, lv + 1u);
+    *p++ = '/'; *p++ = '1'; *p++ = '6'; *p = '\0';
+    fb_draw_stock_text(c, 64, 38, COL_BANDAI_NAVY, 1u, 0u, buf);
+    return 0u;
+}
+
+/* ---- 11-Step Fine Volume UI ---- */
+
+__attribute__((used))
+void v2_sound_init_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t lv = (cfg >> V2_VOL_SHIFT) & 0x0Fu;
+    if (lv > 10u) lv = 7u;
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_sound_obj));
+    obj[0x30 / 4] = lv;
+    obj[0x34 / 4] = 0u;
+    set_sprite_frame((uint32_t *)(uintptr_t)obj[0x28 / 4], vol_to_legacy_bar(lv));
+}
+
+__attribute__((used))
+void v2_sound_update_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_sound_obj));
+    uint32_t lv = obj[0x30 / 4];
+    btn_trig_fn btn_trig = (btn_trig_fn)c->fn_btn_trig;
+    sfx_play_fn sfx_play = (sfx_play_fn)c->fn_sfx_play;
+
+    if (btn_trig(1u) != 0u) {
+        if (lv > 0u) lv -= 1u;
+        obj[0x30 / 4] = lv;
+        obj[0x34 / 4] = 0u;
+        set_sprite_frame((uint32_t *)(uintptr_t)obj[0x28 / 4], vol_to_legacy_bar(lv));
+        v2_audio_set(lv);
+        sfx_play(0u, 100u);
+        return;
+    }
+    if (btn_trig(2u) != 0u) {
+        if (lv < 10u) lv += 1u;
+        obj[0x30 / 4] = lv;
+        obj[0x34 / 4] = 0u;
+        set_sprite_frame((uint32_t *)(uintptr_t)obj[0x28 / 4], vol_to_legacy_bar(lv));
+        v2_audio_set(lv);
+        sfx_play(0u, 100u);
+        return;
+    }
+
+    uint32_t t = obj[0x34 / 4];
+    obj[0x34 / 4] = t + 1u;
+    if (btn_trig(4u) != 0u || t >= 200u) {
+        uint32_t cfg = v2_ensure_migrated();
+        uint32_t leg = vol_to_legacy_bar(lv);
+        cfg = (cfg & ~((0x0Fu << V2_VOL_SHIFT) | 0x18u))
+            | ((lv & 0x0Fu) << V2_VOL_SHIFT)
+            | (leg << 3)
+            | V2_MAGIC_BIT;
+        *reg32(c->reg_save_cfg) = cfg;
+        ((save_flash_fn)c->fn_save_flash)(1u);
+        sfx_play(1u, 100u);
+        ((state_set_fn)c->fn_state_set)(obj, 0x7FE0u);
+    }
+}
+
+__attribute__((used))
+uint32_t v2_sound_draw_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_sound_obj));
+    ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+
+    uint32_t lv = obj[0x30 / 4];
+    if (lv > 10u) lv = 10u;
+    if (lv == 0u) {
+        return 0u;
+    }
+
+    int32_t fill_w = (int32_t)((lv * 64u + 5u) / 10u);
+    if (fill_w > 64) fill_w = 64;
+    fb_fill_rect(c, 32, 24, 64, 10, COL_BAR_GRAY);
+    fb_fill_rect(c, 32, 24, fill_w, 10, COL_VOL_BEVEL);
+    if (fill_w > 2) {
+        fb_fill_rect(c, 33, 26, fill_w - 2, 7, COL_VOL_FILL);
+    }
+
+    char buf[8];
+    char *p = append_u_compact(buf, lv);
+    *p++ = '/'; *p++ = '1'; *p++ = '0'; *p = '\0';
+    fb_draw_stock_text(c, 64, 38, COL_BANDAI_NAVY, 1u, 0u, buf);
+    return 0u;
+}
+
+/* ---- Native 4th "ECO" Item + 5-Row Scrollable Stock-Styled POWER SETTINGS UI ---- */
+
+__attribute__((used))
+void v2_settings_select_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
+    int16_t cur = *(volatile int16_t *)((uintptr_t)obj + 0x28u);
+    if (cur == 3) {
+        void *spr_mgr = (void *)(uintptr_t)obj[0x18 / 4];
+        ((spr_clear_fn)c->fn_spr_clear_all)(spr_mgr);
+        ((spr_spawn_fn)c->fn_spr_spawn)(spr_mgr, 0, c->bg_obj_id, 0u, 0);
+        eco_scratch(c)->pwr_row = 0u;
+        v2_ensure_migrated();
+        ((state_set_fn)c->fn_state_set)(obj, 0xBB8u);
+        ((substate_set_fn)c->fn_substate_set)(obj, 0);
+        ((sfx_play_fn)c->fn_sfx_play)(0u, 100u);
+        return;
+    }
+    uint16_t *item = ((menu_get_item_fn)c->fn_menu_get_item)((void *)(uintptr_t)obj[0x24 / 4]);
+    ((set_next_scene_fn)c->fn_set_next_scene)(item[2]);
+    ((state_set_fn)c->fn_state_set)(obj, 0x7FE0u);
+}
+
+static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
+    uint32_t cfg = v2_ensure_migrated();
+    volatile EcoScratch *sc = eco_scratch(c);
+    btn_trig_fn btn_trig = (btn_trig_fn)c->fn_btn_trig;
+    sfx_play_fn sfx_play = (sfx_play_fn)c->fn_sfx_play;
+    uint8_t row = sc->pwr_row;
+    if (row >= 5u) row = 0u;
+
+    if (btn_trig(1u) != 0u) {
+        row = (uint8_t)(row + 1u);
+        if (row >= 5u) row = 0u;
+        sc->pwr_row = row;
+        sfx_play(0u, 100u);
+        return;
+    }
+
+    if (btn_trig(2u) != 0u) {
+        if (row == 0u) {
+            uint32_t v = ((cfg >> V2_DIM_SHIFT) & 7u) + 1u;
+            if (v >= 6u) v = 0u;
+            cfg = (cfg & ~(7u << V2_DIM_SHIFT)) | (v << V2_DIM_SHIFT);
+        } else if (row == 1u) {
+            uint32_t v = ((cfg >> V2_SLEEP_SHIFT) & 7u) + 1u;
+            if (v >= 6u) v = 0u;
+            cfg = (cfg & ~(7u << V2_SLEEP_SHIFT)) | (v << V2_SLEEP_SHIFT);
+        } else if (row == 2u) {
+            uint32_t v = ((cfg >> V2_FLOOR_SHIFT) & 3u) + 1u;
+            if (v >= 4u) v = 0u;
+            cfg = (cfg & ~(3u << V2_FLOOR_SHIFT)) | (v << V2_FLOOR_SHIFT);
+        } else if (row == 3u) {
+            uint32_t v = ((cfg >> V2_IDLE_SHIFT) & 3u) + 1u;
+            if (v >= 3u) v = 0u;
+            cfg = (cfg & ~(3u << V2_IDLE_SHIFT)) | (v << V2_IDLE_SHIFT);
+        } else {
+            uint32_t v = ((cfg >> V2_FPS_SHIFT) & 3u) + 1u;
+            if (v >= 3u) v = 0u;
+            cfg = (cfg & ~(3u << V2_FPS_SHIFT)) | (v << V2_FPS_SHIFT);
+        }
+        *reg32(c->reg_save_cfg) = cfg | V2_MAGIC_BIT;
+        v2_apply_idle_timeouts();
+        sfx_play(0u, 100u);
+        return;
+    }
+
+    if (btn_trig(4u) != 0u) {
+        *reg32(c->reg_save_cfg) = cfg | V2_MAGIC_BIT;
+        v2_apply_idle_timeouts();
+        ((save_flash_fn)c->fn_save_flash)(1u);
+        sfx_play(1u, 100u);
+        *(volatile int16_t *)((uintptr_t)obj + 0x28u) = 3;
+        ((state_set_fn)c->fn_state_set)(obj, 0x3E8u);
+        ((substate_set_fn)c->fn_substate_set)(obj, 0);
+    }
+}
+
+__attribute__((used))
+void v2_settings_switch_tail(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
+    uint32_t st = obj[0];
+    if (st == 0x7FF0u) {
+        obj[0x0C / 4] = 1u;
+    } else if (st == 0xBB8u) {
+        v2_power_ui_update(c, obj);
+    }
+}
+
+static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
+    ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+
+    uint32_t cfg = v2_ensure_migrated();
+    uint32_t dim_i   = (cfg >> V2_DIM_SHIFT)   & 7u;
+    uint32_t sleep_i = (cfg >> V2_SLEEP_SHIFT) & 7u;
+    uint32_t floor_i = (cfg >> V2_FLOOR_SHIFT) & 3u;
+    uint32_t imode   = (cfg >> V2_IDLE_SHIFT)  & 3u;
+    uint32_t fps_i   = (cfg >> V2_FPS_SHIFT)   & 3u;
+    if (dim_i > 5u)   dim_i = 1u;
+    if (sleep_i > 5u) sleep_i = 1u;
+    if (imode > 2u)   imode = 0u;
+    if (fps_i > 2u)   fps_i = 0u;
+
+    uint8_t sel = eco_scratch(c)->pwr_row;
+    if (sel >= 5u) sel = 0u;
+    uint32_t top = (sel >= 4u) ? 1u : 0u;
+
+    const char *vals[5] = {
+        c->str_dim_val[dim_i],
+        c->str_sleep_val[sleep_i],
+        c->str_floor_val[floor_i],
+        c->str_idle_val[imode],
+        c->str_fps_val[fps_i],
+    };
+
+    for (uint32_t slot = 0u; slot < 4u; ++slot) {
+        uint32_t r = top + slot;
+        int32_t py = 7 + (int32_t)(slot * 28u);
+        uint32_t is_sel = (r == sel);
+        fb_draw_stock_pill(c, py);
+        if (is_sel) {
+            fb_draw_stock_arrow(c, py);
+        }
+        fb_draw_stock_text(c, 15, py + 7, COL_BANDAI_NAVY, 0u, 1u, c->str_pwr_lbl[r]);
+        fb_draw_stock_text(c, 120, py + 7, is_sel ? COL_VAL_ACCENT : COL_BANDAI_NAVY, 2u, 1u, vals[r]);
+    }
+}
+
+__attribute__((used))
+uint32_t v2_settings_draw_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
+    if (obj != 0 && obj[0] == 0xBB8u) {
+        v2_power_ui_draw(c, obj);
+        return 0u;
+    }
+    ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+    return 0u;
+}

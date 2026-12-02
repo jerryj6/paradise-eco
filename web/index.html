@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Paradise Eco — Tamagotchi Paradise Power Optimizer, Language Compactor &amp; UART Flasher</title>
+  <meta name="description" content="Clean-room, zero-brick power optimizer, multi-language compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, Wave 2, Wave 3).">
+  <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bandai Pill Header -->
+    <header class="bandai-header">
+      <div class="brand">
+        <img class="brand-logo" src="./assets/logo.svg" width="46" height="46" alt="" aria-hidden="true">
+        <div>
+          <h1>Paradise Eco <span class="ver-pill">v1.0.0</span></h1>
+          <p>Zero-Brick Power Optimizer, Multi-Language Compactor &amp; UART Flasher</p>
+        </div>
+      </div>
+      <div class="header-pills">
+        <span class="pill-badge safe" id="safety-badge">✓ 0% Brick Risk · PRAM Untouched</span>
+        <button type="button" class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide">
+          ⚡ <span id="runtime-badge-text">UART 460800 Ready</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="studio-grid">
+      <!-- Left Column: 3-Step Workflow -->
+      <div class="col">
+        <!-- Step 1: Load or Dump ROM -->
+        <section class="bandai-card" aria-labelledby="step1-title">
+          <div class="card-title">
+            <h2 id="step1-title"><span class="arrow-tri" aria-hidden="true"></span> 1. Load or Dump ROM</h2>
+            <span class="step-num">Wave 1 / 2 / 3 &amp; MyLab</span>
+          </div>
+
+          <div class="rom-row">
+            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a 16 MiB Tamagotchi Paradise .bin ROM here or click to browse">
+              <input type="file" id="rom-file-input" accept=".bin,application/octet-stream" hidden>
+              <div class="rom-info">
+                <span class="rom-name" id="rom-name">Drop 16 MiB Paradise .bin here (or click to browse)</span>
+                <span class="rom-meta" id="rom-meta">Supports Land, Water, Sky, Jade Forest, Tropical, Glacier, Neon Planets &amp; MyLab</span>
+              </div>
+              <span class="wave-tag" id="wave-tag">READY</span>
+            </div>
+            <button type="button" class="btn-pill uart-btn" id="btn-dump-uart">
+              <span aria-hidden="true">🔌</span>
+              <span>Dump Live<br><small>via UART</small></span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Step 2: Power & Firmware Upgrades -->
+        <section class="bandai-card" aria-labelledby="step2-title">
+          <div class="card-title">
+            <h2 id="step2-title"><span class="arrow-tri" aria-hidden="true"></span> 2. Power &amp; Firmware Upgrades</h2>
+            <div class="preset-row" role="group" aria-label="Optimization presets">
+              <button type="button" class="mini-chip active" data-preset="safe_max_v3">Safe-Max v3</button>
+              <button type="button" class="mini-chip" data-preset="stock_visuals">Stock Visuals</button>
+              <button type="button" class="mini-chip" data-preset="space_compactor">Space Only</button>
+            </div>
+          </div>
+
+          <div class="pill-list">
+            <label class="opt-pill" for="opt-power-core">
+              <div class="opt-left">
+                <input id="opt-power-core" type="checkbox" switch checked>
+                <div>
+                  <div class="opt-title">Safe-Max-Save v3 Power Engine</div>
+                  <div class="opt-desc">WFI clock-gate, 32-strip partial LCD blits, 93% SAR ADC HW gate, fast SysTick, UART0 off</div>
+                </div>
+              </div>
+              <span class="opt-val">-76% CPU</span>
+            </label>
+
+            <label class="opt-pill" for="opt-fine-ui">
+              <div class="opt-left">
+                <input id="opt-fine-ui" type="checkbox" switch checked>
+                <div>
+                  <div class="opt-title">Fine Controls &amp; Native ECO Menu</div>
+                  <div class="opt-desc">16-step Brightness, 11-step Sound, 5-row ECO menu (DIM / SLEEP / FLOOR / IDLE / FPS)</div>
+                </div>
+              </div>
+              <span class="opt-val">ST7735 IDMON</span>
+            </label>
+
+            <label class="opt-pill" for="opt-compact-arc2">
+              <div class="opt-left">
+                <input id="opt-compact-arc2" type="checkbox" switch checked>
+                <div>
+                  <div class="opt-title">Lossless ARC2 Sprite Compaction</div>
+                  <div class="opt-desc">Wave-3 safe DP-RLE8 packing + duplicate sprite dedup + dead zero-table strip</div>
+                </div>
+              </div>
+              <span class="opt-val" id="val-arc2-est">+410 KB</span>
+            </label>
+
+            <label class="opt-pill" for="opt-prune-fonts">
+              <div class="opt-left">
+                <input id="opt-prune-fonts" type="checkbox" switch checked>
+                <div>
+                  <div class="opt-title">Zero-Index-Shift Dead Font Pruner</div>
+                  <div class="opt-desc">Aliases unreferenced CJK/unused glyphs to blank frame 0 — zero save or glyph-ID shift</div>
+                </div>
+              </div>
+              <span class="opt-val" id="val-font-est">+590 KB</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Step 3: Selective 1-9 Language Picker -->
+        <section class="bandai-card" aria-labelledby="step3-title">
+          <div class="card-title">
+            <h2 id="step3-title"><span class="arrow-tri" aria-hidden="true"></span> 3. Keep Languages (Any 1–9)</h2>
+            <div class="preset-row" role="group" aria-label="Language presets">
+              <button type="button" class="mini-chip" data-lang-preset="ALL">All 9</button>
+              <button type="button" class="mini-chip active" data-lang-preset="JP,EN">JP + EN</button>
+              <button type="button" class="mini-chip" data-lang-preset="EN">EN Only</button>
+              <button type="button" class="mini-chip" data-lang-preset="EN,ZH">EN + ZH</button>
+              <button type="button" class="mini-chip" data-lang-preset="EN,KO">EN + KO</button>
+            </div>
+          </div>
+
+          <div class="lang-grid" id="lang-grid" role="group" aria-label="Languages to keep in firmware">
+            <button type="button" class="lang-chip keep" data-lang="JP" aria-pressed="true">JP</button>
+            <button type="button" class="lang-chip keep" data-lang="EN" aria-pressed="true">EN</button>
+            <button type="button" class="lang-chip" data-lang="FR" aria-pressed="false">FR</button>
+            <button type="button" class="lang-chip" data-lang="DE" aria-pressed="false">DE</button>
+            <button type="button" class="lang-chip" data-lang="PT" aria-pressed="false">PT</button>
+            <button type="button" class="lang-chip" data-lang="ES" aria-pressed="false">ES</button>
+            <button type="button" class="lang-chip" data-lang="IT" aria-pressed="false">IT</button>
+            <button type="button" class="lang-chip" data-lang="ZH" aria-pressed="false">ZH</button>
+            <button type="button" class="lang-chip" data-lang="KO" aria-pressed="false">KO</button>
+          </div>
+
+          <div class="lang-note">
+            <span id="lang-summary">Keeping <strong>JP + EN</strong> (dropped slots safely aliased to EN)</span>
+            <span id="lang-savings-est">Reclaims <strong>~+760 KB</strong> (strings + glyphs)</span>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Live Paradise Screen Preview + Flash Budget + Actions -->
+      <div class="col">
+        <section class="preview-bezel" aria-label="Interactive on-device UI preview">
+          <div class="lcd-frame">
+            <canvas id="lcd-primary" class="lcd-screen" width="128" height="128" aria-label="Primary Tamagotchi Paradise screen preview"></canvas>
+            <canvas id="lcd-secondary" class="lcd-screen" width="128" height="128" aria-label="Secondary Tamagotchi Paradise screen preview"></canvas>
+          </div>
+          <div class="lcd-controls">
+            <div class="lcd-tabs" role="tablist" aria-label="Device preview screens">
+              <button type="button" class="lcd-tab sel" role="tab" aria-selected="true" data-preview="eco">ECO Menu</button>
+              <button type="button" class="lcd-tab" role="tab" aria-selected="false" data-preview="brightness">Brightness 16</button>
+              <button type="button" class="lcd-tab" role="tab" aria-selected="false" data-preview="sound">Sound 11</button>
+            </div>
+            <span class="preview-hint" id="preview-hint">Click screen to cycle demo step</span>
+          </div>
+        </section>
+
+        <section class="bandai-card output-card" aria-labelledby="budget-title">
+          <div class="meter-block">
+            <div class="meter-head">
+              <span id="budget-title">16 MiB Flash Space (Before Saves)</span>
+              <span class="meter-highlight" id="free-highlight">Load a ROM to calculate</span>
+            </div>
+            <div class="meter-track" role="img" aria-label="Flash memory allocation bar">
+              <div class="seg-used" id="seg-used" style="width: 72%"></div>
+              <div class="seg-saved" id="seg-saved" style="width: 11%"></div>
+              <div class="seg-free" id="seg-free" style="width: 17%"></div>
+            </div>
+            <div class="legend">
+              <span id="leg-used">■ Firmware</span>
+              <span class="leg-saved" id="leg-saved">■ Reclaimed</span>
+              <span class="leg-free" id="leg-free">■ Free for Paramix / Mods</span>
+            </div>
+          </div>
+
+          <div class="stat-duo">
+            <div class="stat-box">
+              <div class="stat-val" id="stat-battery">3.5× – 5×</div>
+              <div class="stat-lbl">Daily Care Battery Life</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val" id="stat-dma">-76.7%</div>
+              <div class="stat-lbl">SPI0 LCD DMA Traffic</div>
+            </div>
+          </div>
+
+          <div class="status-banner" id="status-banner" role="status" aria-live="polite">
+            Ready — drop any Wave 1 / 2 / 3 stock .bin ROM or click <strong>Dump Live via UART</strong>.
+          </div>
+
+          <div class="action-stack">
+            <button type="button" class="btn-pill primary" id="btn-build-save" disabled>
+              <span aria-hidden="true">⬇</span> Build &amp; Save Patched .bin
+            </button>
+            <button type="button" class="btn-pill flash-btn" id="btn-flash-uart" disabled>
+              <span aria-hidden="true">⚡</span> Flash Directly to Paradise (Keep Saves)
+            </button>
+            <div class="compat-line">100% clean output · Works directly in Paramix Studio &amp; ParaLab · Boot/PRAM/Saves untouched</div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Modal Dialog for USB-UART Dump / Flash / Wiring Guide -->
+  <dialog id="uart-dialog" closedby="any" aria-labelledby="uart-dialog-title">
+    <div class="dialog-head">
+      <h1 id="uart-dialog-title">USB-UART Connection (460800 baud)</h1>
+      <form method="dialog">
+        <button type="submit" value="close" class="dialog-close" aria-label="Close UART dialog">✕</button>
+      </form>
+    </div>
+
+    <div class="dialog-body">
+      <div class="wiring-box">
+        <div class="wiring-title">3-Wire Top-Prong Connection Guide</div>
+        <ol class="wiring-steps">
+          <li>Connect a 3.3V USB-UART adapter (CP2102 / FT232 / CH340) to the top 2-prong / GND pads: <strong>TX → RX</strong>, <strong>RX → TX</strong>, <strong>GND → GND</strong>.</li>
+          <li>On your Tamagotchi Paradise, hold <strong>A + B</strong> while resetting (or open <em>CONNECTION</em> download mode) until the download screen appears.</li>
+          <li>Select your serial port below. Paradise Eco loads <code>flashapp.bin</code> into RAM only — turning the device off restores normal firmware immediately.</li>
+        </ol>
+      </div>
+
+      <div id="native-port-row" class="port-row" hidden>
+        <label for="serial-port-select" class="port-label">Serial Port</label>
+        <div class="port-controls">
+          <select id="serial-port-select"></select>
+          <button type="button" class="mini-chip" id="btn-refresh-ports">Refresh</button>
+        </div>
+      </div>
+
+      <div id="flash-options-box" class="flash-opts">
+        <label class="mini-switch">
+          <input id="uart-keep-saves" type="checkbox" switch checked>
+          <span><strong>Keep Saves</strong> (preserve <code>0xD29000+</code> pet progress &amp; edition check)</span>
+        </label>
+        <label class="mini-switch">
+          <input id="uart-only-changed" type="checkbox" switch checked>
+          <span><strong>Delta Flash Only</strong> (skip unchanged Boot/PRAM/DPD sectors — 3× faster &amp; safer)</span>
+        </label>
+      </div>
+
+      <div class="uart-progress-wrap" id="uart-progress-wrap" hidden>
+        <div class="uart-progress-head">
+          <span id="uart-progress-label">Connecting...</span>
+          <span id="uart-progress-pct">0%</span>
+        </div>
+        <progress id="uart-progress-bar" max="100" value="0"></progress>
+      </div>
+
+      <div class="uart-log" id="uart-log" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="dialog-actions">
+      <button type="button" class="btn-pill uart-btn" id="dialog-run-dump" autofocus>🔌 Dump 16 MiB ROM</button>
+      <button type="button" class="btn-pill flash-btn" id="dialog-run-flash">⚡ Flash Patched ROM</button>
+      <form method="dialog">
+        <button type="submit" value="cancel" class="btn-pill" id="dialog-cancel-btn">Close</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script src="./engine-web.js"></script>
+  <script src="./flash-web.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

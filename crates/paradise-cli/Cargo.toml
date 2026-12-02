@@ -1,0 +1,15 @@
+[package]
+name = "paradise-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI for Paradise Eco — Tamagotchi Paradise power optimizer, multi-language compactor & UART flasher"
+
+[[bin]]
+name = "paradise-eco"
+path = "src/main.rs"
+
+[dependencies]
+paradise-core = { path = "../paradise-core" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"

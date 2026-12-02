@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Paradise Eco logo">
+  <defs>
+    <linearGradient id="eggGrad" x1="0.18" y1="0.08" x2="0.82" y2="0.95">
+      <stop offset="0%" stop-color="#FF8AD0"/>
+      <stop offset="55%" stop-color="#FF47AC"/>
+      <stop offset="100%" stop-color="#D91F87"/>
+    </linearGradient>
+    <linearGradient id="scrGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFCE0"/>
+      <stop offset="100%" stop-color="#FFE873"/>
+    </linearGradient>
+    <linearGradient id="boltGrad" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#3AE09A"/>
+      <stop offset="100%" stop-color="#0E8A58"/>
+    </linearGradient>
+  </defs>
+  <!-- Navy drop shadow -->
+  <ellipse cx="64" cy="116" rx="34" ry="7" fill="#0B1254" opacity="0.22"/>
+  <!-- Paradise egg silhouette -->
+  <path d="M64 10 C92 10 110 42 110 74 C110 101 90 116 64 116 C38 116 18 101 18 74 C18 42 36 10 64 10 Z"
+        fill="url(#eggGrad)" stroke="#0B1254" stroke-width="6" stroke-linejoin="round"/>
+  <!-- Top specular highlight -->
+  <path d="M44 25 C50 18 62 16 70 18" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity="0.55"/>
+  <!-- Side Paradise dial nub -->
+  <rect x="106" y="54" width="10" height="22" rx="5" fill="#4886BC" stroke="#0B1254" stroke-width="4.5"/>
+  <!-- Rounded sky-blue bezel -->
+  <rect x="33" y="37" width="62" height="50" rx="12" fill="#FFFFFF" stroke="#4886BC" stroke-width="4.5"/>
+  <!-- Inner LCD screen -->
+  <rect x="40" y="44" width="48" height="36" rx="7" fill="url(#scrGrad)" stroke="#0B1254" stroke-width="4"/>
+  <!-- Crisp eco lightning bolt -->
+  <polygon points="67,48 53,64 63,64 59,76 75,59 65,59"
+           fill="url(#boltGrad)" stroke="#0B1254" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Classic 3 buttons (A / B / C) -->
+  <circle cx="46" cy="100" r="5.5" fill="#FFE033" stroke="#0B1254" stroke-width="3.5"/>
+  <circle cx="64" cy="103" r="5.5" fill="#29D9FF" stroke="#0B1254" stroke-width="3.5"/>
+  <circle cx="82" cy="100" r="5.5" fill="#FFE033" stroke="#0B1254" stroke-width="3.5"/>
+</svg>

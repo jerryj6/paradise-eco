@@ -1,0 +1,157 @@
+<div align="center">
+  <img src="web/assets/logo.svg" width="84" height="84" alt="Paradise Eco logo">
+  <h1>Paradise Eco</h1>
+  <p><strong>Zero-brick power optimizer, selective multi-language compactor &amp; USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.</strong></p>
+
+  <p>
+    <img src="https://img.shields.io/github/v/release/jerryj6/paradise-eco?style=flat-square&color=E6009E&label=Release" alt="Release">
+    <img src="https://img.shields.io/github/actions/workflow/status/jerryj6/paradise-eco/ci.yml?style=flat-square&label=CI" alt="CI">
+    <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-0F7A51?style=flat-square" alt="License: GPL-3.0-or-later">
+    <img src="https://img.shields.io/badge/Waves-1%20%7C%202%20%7C%203%20%7C%20MyLab-4886BC?style=flat-square" alt="Supported Hardware">
+    <img src="https://img.shields.io/badge/Brick%20Risk-0%25%20(PRAM%20Untouched)-12875A?style=flat-square" alt="0% Brick Risk">
+  </p>
+
+  <p>
+    <a href="#quick-start">Quick Start</a> ·
+    <a href="#verified-benchmarks">Benchmarks</a> ·
+    <a href="#supported-hardware--space-savings">Space Savings</a> ·
+    <a href="#zero-brick-safety-guarantees">Zero-Brick Guarantees</a> ·
+    <a href="#cli-reference">CLI</a> ·
+    <a href="NOTICE.md">Clean-Room Notice</a>
+  </p>
+</div>
+
+---
+
+<div align="center">
+  <img src="docs/screenshots/app-main.png" width="960" alt="Paradise Eco — Bandai Gingham Pill Studio GUI">
+</div>
+
+## What It Does
+
+**Paradise Eco** takes your own legally dumped 16 MiB Tamagotchi Paradise (or MyLab) `.bin` ROM — or dumps it live over a 3.3V USB-UART cable — and builds a verified, **0%-brick-risk** optimized ROM that:
+
+1. **Extends AAA battery life by ~3.5×–5× in daily care** via ARMv7-M Normal-Sleep `WFI` clock-gating, 32-strip dirty-rect partial ST7735S LCD blits (`-76.7%` SPI0 DMA), true 93.3%-OFF SAR ADC hardware power-gating, fast 1 kHz SysTick callbacks, unused debug `UART0` shutdown, dynamic auto-dim floor, and ST7735S Hardware Idle Mode (`IDMON 0x39`).
+2. **Upgrades on-device settings in Bandai's native aesthetic** with **16-step fine brightness** (`4..316` wave-calibrated PWM), **11-step perceptual volume** (`0..100%` with `CT32B7` hard-stop on MUTE), and a native 4th **`ECO`** menu inside `SETTINGS` (`DIM`, `SLEEP`, `FLOOR`, `IDLE`, `FPS`).
+3. **Reclaims `+1.16 to +1.37 MiB` of flash space** (leaving **`2.05–2.33 MiB` free before saves** on Wave 2/3 and **`6.08 MiB` free** on Wave 1 — ideal for installing emulators and mods in **Paramix Studio** or **ParaLab**):
+   - Keep **any 1–9 languages** (`JP, EN, FR, DE, PT, ES, IT, ZH, KO`); dropped language slots alias cleanly to your primary kept language (`0` extra bytes, crash-proof on existing saves).
+   - **Zero-index-shift dead font glyph pruning** aliases unreferenced CJK/unused frames to Frame 0 (blank space) with **0 glyph-ID shifting**.
+   - **Wave-3-safe lossless ARC2 compaction** (optimal DP-RLE8 packing + duplicate sprite dedup + provably-zero `sec0` table stripping; Wave-3 `b4 & 0x08` codecs preserved verbatim).
+4. **Flashes directly via USB-UART (`460800` baud)** with **Delta-Only writes**, **Keep Saves (`0xD29000+`)**, and **post-write 64 KB CRC-32 verification** — or exports a clean 16 MiB `.bin` for **Paramix Studio** / **ParaLab**.
+
+---
+
+## Quick Start
+
+Choose whichever workflow fits you best — **all three produce 100% byte-for-byte identical output (verified matching SHA-256 across Wave 1, Wave 2, Wave 3, and MyLab)**:
+
+| Delivery | Best For | Install / Run |
+|---|---|---|
+| **Offline Single-File HTML** (`ParadiseEco-v1.0.0.html`) | Zero install, Chrome/Edge Web Serial flashing | Download from [Releases](https://github.com/jerryj6/paradise-eco/releases) and double-click |
+| **Native Desktop App** (Tauri v2 / Rust) | macOS / Windows / Linux native UART flashing | Download `.dmg` / `.msi` / `.AppImage` from [Releases](https://github.com/jerryj6/paradise-eco/releases) |
+| **CLI** (`paradise-eco`) | Scripting, batch patching, headless UART | `cargo build --release --bin paradise-eco` |
+
+### 3-Step Workflow
+
+1. **Drop** your 16 MiB `.bin` ROM (or click **Dump Live via UART** while holding `A + B` on the Paradise download screen).
+2. **Pick** your profile (`Safe-Max v3`, `Stock Visuals`, or `Space Only`) and click the languages you want to keep (`All 9`, `JP + EN`, `EN Only`, `EN + ZH`, `EN + KO`, or any custom mix).
+3. **Click** **Build & Save Patched .bin** (compatible with Paramix Studio / ParaLab) or **Flash Directly to Paradise (Keep Saves)**.
+
+<details>
+<summary>View USB-UART Wiring &amp; Direct Flash Dialog</summary>
+<p align="center">
+  <img src="docs/screenshots/app-uart-dialog.png" width="760" alt="Paradise Eco USB-UART Connection &amp; Direct Flash Modal">
+</p>
+</details>
+
+---
+
+## Verified Benchmarks
+
+Measured in bare-metal ARM Cortex-M4 cycle-accurate emulation (`capybara` `power_bench`) on **Wave 3 (`Neon Planets`, EN-only + Safe-Max v3)**:
+
+| Scenario | Metric | Stock Firmware | Paradise Eco v3 | Improvement |
+|---|---|---:|---:|---|
+| **Cold Boot (3.0s)** | Active CPU Duty | `100.0%` | **`19.7%`** | **-80.3% CPU** (`100.00%` pixel match) |
+| **Cold Boot (3.0s)** | LCD SPI DMA Frames | `50` frames | **`10`** frames | **-80.0% DMA** |
+| **Active Play (10.0s)** | Active CPU Duty | `100.0%` | **`24.1%`** | **-75.9% CPU** (`99.78%` pixel match) |
+| **Active Play (10.0s)** | LCD SPI0 DMA Bytes | `6,592 KB` | **`1,548 KB`** | **-76.7% SPI0 traffic** |
+| **Active Play (10.0s)** | SAR ADC Hardware ON | `99.4%` (`206` IRQs) | **`6.7%`** (`7` IRQs) | **-93.3% ADC HW power** |
+| **Idle → `<1 µA` DPD (36s)** | Overall CPU Duty | `86.7%` | **`8.4%`** | **-90.3% CPU** |
+| **Idle → `<1 µA` DPD (36s)** | Backlight Integral | `984.6` | **`283.5`** | **-71.2% BL energy** (instant exact wake restore) |
+| **120s Multi-Cycle Soak** | Faults / Halts | `0` | **`0`** (`87,888` WFIs) | **0 HardFault / 0 Undef / 0 Halt** |
+
+---
+
+## Supported Hardware & Space Savings
+
+Verified across **all 7 real stock ROMs** (exact 70/70 symbol parity on Wave 3, 100% JS/Rust SHA-256 parity across all 4 hardware families):
+
+| Hardware Family | Editions Tested | Power Engine + ECO UI | Stock Free (Before Saves) | Compacted Free (`ALL 9`) | Compacted Free (`JP + EN`) | Compacted Free (`EN Only`) |
+|---|---|---:|---:|---:|---:|---:|
+| **Wave 1** | Pink Land, Blue Water, Purple Sky | Full XIP-entry WFI + 32-strip + ADC + UI | `5.00 MiB` | `5.85 MiB` (`+860 KB`) | `6.06 MiB` (`+1,083 KB`) | **`6.08 MiB` (`+1,096 KB`)** |
+| **Wave 2** | Tropical, White Glacier *(+ Jade Forest)* | Full Safe-Max v3 + IDMON + ECO UI | `0.96 MiB` | `2.06 MiB` (`+1,126 KB`) | `2.31 MiB` (`+1,383 KB`) | **`2.33 MiB` (`+1,400 KB`)** |
+| **Wave 3** | Neon Planets | Full Safe-Max v3 + IDMON + ECO UI | `0.88 MiB` | `1.74 MiB` (`+875 KB`) | `2.03 MiB` (`+1,172 KB`) | **`2.05 MiB` (`+1,193 KB`)** |
+| **MyLab** | Tamagotchi MyLab (`128×160`) | 24-section lossless ARC2 + Language/Font Pruner | `2.21 MiB` | `3.12 MiB` | `3.35 MiB` (`+1,164 KB`) | **`3.36 MiB` (`+1,179 KB`)** *(+3.31 MiB >`0xCA1000`)* |
+
+---
+
+## Zero-Brick Safety Guarantees
+
+Every build runs an automated post-patch **Zero-Brick Invariant Audit** before a single byte is written to disk or UART:
+
+- **Boot Header (`0x000000..0x001000`)**: 0 bytes modified.
+- **Encrypted 64 KB PRAM (`0x001000..0x011000`)**: 0 bytes modified — no LDO undervolting, no PLL/HCLK overclocking/underclocking, no `SLEEPDEEP`, no external SPI flash `0xB9` deep power-down.
+- **DPD Header (`0x110000..0x111000`)**: 0 bytes modified.
+- **Upper Flash / Pet Saves (`0xD29000..0x1000000`, MyLab `0xCA0000+`)**: 0 bytes modified.
+- **Stock Backlight LUT & Top-Prong `UART1` (`0x4000B000`)**: 100% intact so USB-UART recovery and flashing always work.
+- **ARC2 Byte-Sum Checksum**: Re-parsed and verified after every compaction.
+
+---
+
+## CLI Reference
+
+```bash
+# Inspect any 16 MiB Paradise or MyLab ROM (Wave 1/2/3/MyLab auto-detect)
+paradise-eco inspect stock.bin
+
+# Patch with Safe-Max-Save v3 + keep JP & EN only
+paradise-eco patch stock.bin -o optimized.bin --profile safe-max-v3 --keep-langs JP,EN
+
+# Patch with Stock Visuals (no ECO UI changes) + keep ALL 9 languages
+paradise-eco patch stock.bin -o stock_vis.bin --profile stock-visuals --keep-langs ALL
+
+# Space Compactor only (0 XIP code changes) + keep EN & ZH
+paradise-eco patch stock.bin -o compact.bin --profile space-compactor --keep-langs EN,ZH
+
+# List USB-UART serial ports, dump live ROM, or delta-flash preserving saves
+paradise-eco ports
+paradise-eco dump --port /dev/cu.usbserial-0001 -o my_backup.bin
+paradise-eco flash --port /dev/cu.usbserial-0001 optimized.bin
+```
+
+---
+
+## Building From Source
+
+```bash
+# 1. Build & test Rust core + CLI
+cargo test -p paradise-core -p paradise-cli --release
+cargo build --release --bin paradise-eco
+
+# 2. Build 237 KB standalone offline HTML bundle
+node scripts/build_single_html.mjs
+
+# 3. Build native Tauri v2 desktop binary
+cargo build --release -p paradise-eco-desktop
+
+# Optional: rebuild position-independent ARMv7-M firmware payload (requires clang + rust-lld)
+./firmware/build_payload.sh
+```
+
+---
+
+## License & Clean-Room Notice
+
+Licensed under **GNU General Public License v3.0 or later** ([`LICENSE`](LICENSE)).  
+This repository contains **zero Bandai ROMs, sprites, fonts, or audio assets**. See [`NOTICE.md`](NOTICE.md) for upstream GPL-3.0 attribution (`flashapp.bin` and PAU1/PDLO protocol from [Paramix Studio](https://github.com/mameise/Paramix-Studio)).
