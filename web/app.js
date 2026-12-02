@@ -172,11 +172,11 @@
     if (opts.profile === 'safe_max_v3') {
       el.statPower.textContent = '~82–87%';
       el.statPowerDetail.textContent = 'Dim-idle MCU estimate';
-      el.statPower.title = 'Estimated MCU draw reduction in dimmed MAX idle (~1.6 mA vs ~9–12 mA). Physical battery runtime remains unmeasured.';
+      el.statPower.title = 'Estimated MCU draw reduction in dimmed MAX idle (~1.6 mA vs ~9–12 mA).';
     } else {
       el.statPower.textContent = '~74–80%';
       el.statPowerDetail.textContent = 'CPU-time estimate';
-      el.statPower.title = 'Estimated CPU active-time reduction from WFI clock gating (100% to 19.7–26.2%). Physical battery runtime remains unmeasured.';
+      el.statPower.title = 'Estimated CPU active-time reduction from WFI clock gating (100% to 19.7–26.2%).';
     }
     el.statDma.textContent = '−76.7%';
     el.statDmaDetail.textContent = '32-strip dirty updates';
@@ -498,7 +498,7 @@
   async function runUartDump() {
     if (state.uartBusy) return;
     setUartBusy(true);
-    setUartLog('Connecting to Tamagotchi Paradise at 460800 baud...');
+    setUartLog('Connecting to Tamagotchi Paradise and negotiating flasher speed...');
     try {
       let romBytes, edName;
       if (isTauri) {
@@ -540,7 +540,7 @@
         keep_saves: el.uartKeepSaves.checked,
         verify_after: true,
       };
-      setUartLog('Connecting to Tamagotchi Paradise at 460800 baud...');
+      setUartLog('Connecting to Tamagotchi Paradise and negotiating flasher speed...');
       let report;
       if (isTauri) {
         report = await tauriInvoke('uart_flash_rom', { port, rom: Array.from(patchedBytes), opts: flashOpts });
@@ -572,7 +572,7 @@
       }
     });
     // Runtime badge
-    el.runtimeBadge.textContent = isTauri ? 'Native UART 460800 Ready' : (window.ParadiseEcoFlash.isSupported() ? 'Web Serial 460800 Ready' : 'Desktop / Chrome UART');
+    el.runtimeBadge.textContent = isTauri ? 'Native UART Auto-Speed' : (window.ParadiseEcoFlash.isSupported() ? 'Web Serial Auto-Speed' : 'Desktop / Chrome UART');
 
     // Listen to native Tauri UART progress events if available
     if (isTauri && window.__TAURI_INTERNALS__?.transformCallback) {

@@ -1,5 +1,5 @@
 /**
- * Paradise Eco — Web Serial UART Dumper & Delta Flasher (460800 baud, 8N1)
+ * Paradise Eco — Web Serial UART Dumper & Delta Flasher (460800/921600 baud, 8N1)
  *
  * Implements the two-stage Paradise download protocol (PDLO RAM loader) and
  * COBS-framed PAU1 flasher protocol spoken by `firmware/flashapp.bin` (GPL-3.0-or-later,
@@ -22,6 +22,8 @@
   const PARADISE_PROTECTED = [[0, 0x11000], [0x110000, 0x111000]];
   const SAVE_AREA_START = 0xD29000;
   const BAUD = 460800;
+  const FAST_BAUD = 921600;
+  const FAST_BAUD_DIV = 13;
   const IMAGE_SIZE = 0x10000;
   const CHUNK = 0x1000;
 
@@ -34,6 +36,13 @@
   const CMD_WRITE_COMMIT = 11;
   const CMD_WRITE_FINISH = 12;
   const CMD_WRITE_STATE = 13;
+  const CMD_WRITE_SECTOR = 18;
+  const CMD_COMPARE_SECTORS = 19;
+  const CMD_SET_BAUD = 20;
+  const CMD_BATCH_READ = 26;
+  const CAP_FAST_WRITE = 64;
+  const CAP_SET_BAUD = 128;
+  const CAP_BATCH_READ = 2048;
 
   const EDITIONS = {
     1: 'Pink Land',
@@ -303,15 +312,33 @@
         return null;
       }, ms, `cmd=${type} off=0x${(off >>> 0).toString(16)}`);
     }
+    async requestBatch(type, off, take, ms) {
+      const seq = ++this.seq;
+      await this.io.write(this.frame(type, seq, off >>> 0, new Uint8Array(0)));
+      return this.until(() => {
+        let end = null;
+        while (this.frames.length) {
+          const f = this.frames.shift();
+          if (f.type !== type || f.seq !== seq) continue;
+          if (f.off === (off >>> 0) && f.payload.length === 0) {
+            end = f;
+          } else {
+            take(f);
+          }
+        }
+        return end;
+      }, ms, `batch cmd=${type} off=0x${(off >>> 0).toString(16)}`);
+    }
   }
 
   async function serialOpen(port) {
     await port.open({ baudRate: BAUD, bufferSize: 1 << 16 });
-    const writer = port.writable.getWriter();
-    const io = { onData: null, closed: false, rx: 0, rxHead: '' };
+    let writer = port.writable.getWriter();
+    const io = { onData: null, closed: false, rx: 0, rxHead: '', baud: BAUD };
     let reader = null;
     let stop = false;
-    (async () => {
+    let loop = null;
+    const run = () => (async () => {
       while (!stop && port.readable) {
         reader = port.readable.getReader();
         try {
@@ -332,7 +359,23 @@
       }
       io.closed = true;
     })();
+    loop = run();
     io.write = (d) => writer.write(d);
+    io.setBaud = async (baud) => {
+      if (baud === io.baud) return;
+      stop = true;
+      try { await reader?.cancel(); } catch (_) {}
+      try { await loop; } catch (_) {}
+      try { writer.releaseLock(); } catch (_) {}
+      try { await port.close(); } catch (_) {}
+      io.baud = 0;
+      await port.open({ baudRate: baud, bufferSize: 1 << 16 });
+      writer = port.writable.getWriter();
+      stop = false;
+      io.baud = baud;
+      io.closed = false;
+      loop = run();
+    };
     io.close = async () => {
       stop = true;
       try { await reader?.cancel(); } catch (_) {}
@@ -421,6 +464,9 @@
         jedec_id: u32(p, 24),
         capacity: u32(p, 32),
         flash_error: u32(p, 36),
+        capabilities: u32(p, 40),
+        fast_write: !!(u32(p, 40) & CAP_FAST_WRITE),
+        baud_rate: BAUD,
       };
       // Read real edition from ID page footer
       try {
@@ -460,19 +506,50 @@
         throw new Error('Flash chip not ready on connected Paradise.');
       }
     }
+    async readBlock(off) {
+      if (!(this.info?.capabilities & CAP_BATCH_READ) || (off & (BLOCK64 - 1))) return null;
+      const out = new Uint8Array(BLOCK64);
+      let got = 0;
+      try {
+        const end = await this.link.requestBatch(CMD_BATCH_READ, off, (f) => {
+          const i = (f.off - off) / SECTOR;
+          if (!f.status && f.payload.length === SECTOR && Number.isInteger(i) && i >= 0 && i < 16) {
+            out.set(f.payload, i * SECTOR);
+            got |= 1 << i;
+          }
+        }, 20000);
+        if (end.status) return null;
+      } catch (e) {
+        if (!(e instanceof TimeoutError)) throw e;
+        await sleep(300);
+        this.link.frames = [];
+        return null;
+      }
+      return got === 0xFFFF ? out : null;
+    }
     async read(off, len) {
       const out = new Uint8Array(len);
       const blk = this.block;
-      for (let o = 0; o < len; o += blk) {
+      for (let o = 0; o < len;) {
+        if (len - o >= BLOCK64 && !((off + o) & (BLOCK64 - 1))) {
+          const batch = await this.readBlock(off + o);
+          if (batch) {
+            out.set(batch, o);
+            o += BLOCK64;
+            continue;
+          }
+        }
+        const take = Math.min(blk, len - o);
         let got = null;
         for (let t = 0; t < 5 && !got; t++) {
           try {
-            const x = await this.link.request(CMD_READ, off + o, u32le(blk));
-            if (x.payload.length === blk && !x.status) got = x;
+            const x = await this.link.request(CMD_READ, off + o, u32le(take));
+            if (x.payload.length === take && !x.status) got = x;
           } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
         }
         if (!got) throw new Error(`Flash read error at 0x${(off + o).toString(16)}`);
-        out.set(got.payload.subarray(0, Math.min(blk, len - o)), o);
+        out.set(got.payload.subarray(0, take), o);
+        o += take;
       }
       return out;
     }
@@ -485,7 +562,18 @@
       }
       throw new Error(`No CRC reply at 0x${off.toString(16)}`);
     }
-    async putSector(addr, data) {
+    async compareSectors(img, off, at = off) {
+      const want = new Uint8Array(64);
+      for (let i = 0; i < 16; i++) w32(want, 4 * i, crc32(img, off + i * SECTOR, SECTOR));
+      for (let t = 0; t < 4; t++) {
+        try {
+          const c = await this.link.request(CMD_COMPARE_SECTORS, at, want, 15000);
+          if (c.payload.length === 2 && !c.status) return c.payload[0] | (c.payload[1] << 8);
+        } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+      }
+      throw new Error(`No sector comparison reply at 0x${at.toString(16)}`);
+    }
+    async putSector(addr, data, fast = false) {
       const blk = this.block;
       const want = crc32(data, 0, SECTOR);
       const ask = async (type, off, pl, ms) => {
@@ -494,6 +582,14 @@
           catch (e) { if (!(e instanceof TimeoutError && t < 2)) throw e; }
         }
       };
+      if (fast && this.info.fast_write && addr !== 0) {
+        const c = await ask(CMD_WRITE_SECTOR, addr, data, 15000);
+        if (c.payload.length !== 8) throw new Error(`Sector 0x${addr.toString(16)} rejected.`);
+        if (u32(c.payload, 4) || u32(c.payload, 0) !== want) {
+          throw new Error(`Sector 0x${addr.toString(16)} mismatch after write. Keep device on and retry.`);
+        }
+        return;
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         for (let o = 0; o < SECTOR; o += blk) {
           await ask(CMD_WRITE_DATA, addr + o, data.subarray(o, o + blk), 5000);
@@ -512,9 +608,22 @@
     async dump(onProgress, shouldCancel) {
       this.ensureReady();
       const img = new Uint8Array(FLASH_SIZE);
+      const empty = this.info.fast_write ? new Uint8Array(BLOCK64).fill(0xFF) : null;
       for (let off = 0; off < FLASH_SIZE; off += BLOCK64) {
         if (shouldCancel?.()) throw new Error('Dump cancelled.');
-        img.set(await this.read(off, BLOCK64), off);
+        if (empty) {
+          const mask = await this.compareSectors(empty, 0, off);
+          img.fill(0xFF, off, off + BLOCK64);
+          const batch = mask === 0xFFFF ? await this.readBlock(off) : null;
+          if (batch) img.set(batch, off);
+          else {
+            for (let i = 0; i < BLOCK64 / SECTOR; i++) {
+              if (mask & (1 << i)) img.set(await this.read(off + i * SECTOR, SECTOR), off + i * SECTOR);
+            }
+          }
+        } else {
+          img.set(await this.read(off, BLOCK64), off);
+        }
         onProgress?.({
           phase: 'read',
           done: off + BLOCK64,
@@ -562,11 +671,21 @@
       for (let off = 0; off < scanEnd; off += BLOCK64) {
         if (shouldCancel?.()) throw new Error('Cancelled before writing.');
         const blen = Math.min(BLOCK64, scanEnd - off);
-        if (!onlyChanged || (await this.crc(off, blen)) !== crc32(rom, off, blen)) {
+        if (!onlyChanged) {
           for (let s = off; s < off + blen; s += SECTOR) {
-            if (PARADISE_PROTECTED.some(([start, end]) => s >= start && s < end)) continue;
-            if (!onlyChanged || (await this.crc(s, SECTOR)) !== crc32(rom, s, SECTOR)) {
-              changed.push(s);
+            if (!PARADISE_PROTECTED.some(([start, end]) => s >= start && s < end)) changed.push(s);
+          }
+        } else if ((await this.crc(off, blen)) !== crc32(rom, off, blen)) {
+          if (this.info.fast_write && blen === BLOCK64) {
+            const mask = await this.compareSectors(rom, off);
+            for (let i = 0; i < 16; i++) {
+              const s = off + i * SECTOR;
+              if ((mask & (1 << i)) && !PARADISE_PROTECTED.some(([start, end]) => s >= start && s < end)) changed.push(s);
+            }
+          } else {
+            for (let s = off; s < off + blen; s += SECTOR) {
+              if (PARADISE_PROTECTED.some(([start, end]) => s >= start && s < end)) continue;
+              if ((await this.crc(s, SECTOR)) !== crc32(rom, s, SECTOR)) changed.push(s);
             }
           }
         }
@@ -618,7 +737,7 @@
       for (let i = 0; i < order.length; i++) {
         if (shouldCancel?.()) throw new Error('Write cancelled! Keep device powered on and flash again.');
         const s = order[i];
-        await this.putSector(s, rom.subarray(s, s + SECTOR));
+        await this.putSector(s, rom.subarray(s, s + SECTOR), true);
         onProgress?.({
           phase: 'write',
           done: i + 1,
@@ -631,7 +750,14 @@
       if (verifyAfter) {
         for (let off = 0; off < scanEnd; off += BLOCK64) {
           const blen = Math.min(BLOCK64, scanEnd - off);
-          if ((await this.crc(off, blen)) !== crc32(rom, off, blen)) {
+          if (this.info.fast_write && blen === BLOCK64) {
+            const mask = await this.compareSectors(rom, off);
+            if (mask) {
+              let bad = off;
+              for (let i = 0; i < 16; i++) if (mask & (1 << i)) { bad = off + i * SECTOR; break; }
+              throw new Error(`Post-flash CRC verification failed at 0x${bad.toString(16)}! Keep device on and retry.`);
+            }
+          } else if ((await this.crc(off, blen)) !== crc32(rom, off, blen)) {
             throw new Error(`Post-flash CRC verification failed at 0x${off.toString(16)}! Keep device on and retry.`);
           }
           verifiedBlocks++;
@@ -664,6 +790,52 @@
     return navigator.serial.requestPort();
   }
 
+  async function speedUp(link, dev, io) {
+    if (!io.setBaud || io.baud === FAST_BAUD || !dev.info || !(dev.info.capabilities & CAP_SET_BAUD)) return false;
+    try {
+      await link.request(CMD_SET_BAUD, 0, u32le(FAST_BAUD_DIV), 1500);
+    } catch (e) {
+      if (!(e instanceof TimeoutError)) throw e;
+      return false;
+    }
+
+    await sleep(30);
+    let switched = false;
+    try {
+      await io.setBaud(FAST_BAUD);
+      switched = true;
+    } catch (_) {
+      try { await io.setBaud(BAUD); } catch (_) {}
+    }
+    link.clear();
+
+    if (switched) {
+      for (let t = 0; t < 2; t++) {
+        try {
+          await dev.hello(1200);
+          dev.info.baud_rate = FAST_BAUD;
+          return true;
+        } catch (e) {
+          if (!(e instanceof TimeoutError)) throw e;
+        }
+      }
+      try { await io.setBaud(BAUD); } catch (_) {}
+      link.clear();
+    }
+
+    const end = Date.now() + 12000;
+    for (;;) {
+      try {
+        await dev.hello(1800);
+        dev.info.baud_rate = BAUD;
+        return false;
+      } catch (e) {
+        if (!(e instanceof TimeoutError)) throw e;
+        if (Date.now() > end) throw new Error('Flasher did not answer after fast-baud fallback. Power-cycle and retry.');
+      }
+    }
+  }
+
   async function connectWebSerial(onProgress, shouldCancel, selectedPort) {
     const port = selectedPort ?? await requestWebSerialPort();
     const io = await serialOpen(port);
@@ -673,8 +845,28 @@
       onProgress?.({ phase: 'connect', done: 0, total: 1, message: 'Probing connected Paradise at 460800 baud...' });
       try {
         await dev.hello(2000);
+        await speedUp(link, dev, io);
         return dev;
       } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+
+      // The applet may still be at 921600 baud from an earlier session.
+      if (io.setBaud) {
+        try {
+          await io.setBaud(FAST_BAUD);
+          link.clear();
+          try {
+            await dev.hello(1500);
+            dev.info.baud_rate = FAST_BAUD;
+            return dev;
+          } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+          await io.setBaud(BAUD);
+          link.clear();
+        } catch (e) {
+          if (!(e instanceof TimeoutError)) throw e;
+          try { await io.setBaud(BAUD); } catch (_) {}
+          link.clear();
+        }
+      }
 
       // Probe download screen
       let ok = false;
@@ -733,8 +925,11 @@
       await sleep(1200);
       link.clear();
       for (let t = 0; t < 4; t++) {
-        try { await dev.hello(4000); return dev; }
-        catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+        try {
+          await dev.hello(4000);
+          await speedUp(link, dev, io);
+          return dev;
+        } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
       throw new Error('Flasher loaded into RAM but did not respond to HELLO. Power-cycle and retry.');
     } catch (e) {

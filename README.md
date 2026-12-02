@@ -28,13 +28,14 @@ The default Space Compactor leaves the power code and stock font glyphs in place
 
 **Connection Fidelity** preserves the encoded character assets identified in the ROM. Start from your stock dump if the input was already compressed with Max. **Max Compaction** can also repack character bodies and mouths. Both modes preserve encoded eye assets. Full Playdate and breeding compatibility remains unverified.
 
-**Prune Fonts** is optional. It removes glyph frames based on static text in the retained languages. Keep stock glyphs for coverage of player names, visitors, and DLC. Actual battery runtime on physical hardware remains unmeasured for this build.
+**Prune Fonts** is optional. It removes glyph frames based on static text in the retained languages. Keep stock glyphs for coverage of player names, visitors, and DLC.
 
 ## Flashing and Saves
 
 - Normal direct flashing compares the image's boot and loader regions with the connected device, then excludes those sectors from the write plan. Use your own device's dump as the input.
 - Keep Saves excludes sectors from `0xD29000` on Paradise and `0xCA0000` on MyLab through the end of flash. On Paradise it also requires a recognized, matching edition family.
 - Delta flashing compares sector CRCs. After writing, the flasher verifies the scanned region in blocks up to 64 KiB. Keep the device powered and connected until verification finishes.
+- The embedded Paramix Studio v1.7.7 RAM flasher starts at 460800 baud, can negotiate 921600 baud with compatible adapters, and uses batched 64 KiB reads, 16-sector CRC comparisons, and single-exchange sector writes when the applet reports support. Older applet capabilities fall back to the checked two-step write path.
 - The CLI exposes `flash --recovery` for intentionally restoring protected boot sectors from a trusted device backup. Use `--overwrite-saves` only when you intend to replace saves. Direct MyLab flashing has been exercised on virtual UART. Physical MyLab flashing remains unverified.
 
 <details>

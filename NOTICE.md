@@ -5,7 +5,7 @@
 ## Upstream GPL-3.0 Components
 
 - **`firmware/flashapp.bin` and PAU1 / PDLO UART Flasher Protocol**
-  - Upstream project: [mameise/Paramix-Studio](https://github.com/mameise/Paramix-Studio) (`flash/flashapp.bin`, `src/flash.js`)
+  - Upstream project: [mameise/Paramix-Studio](https://github.com/mameise/Paramix-Studio) v1.7.7 (`flash/flashapp.bin`, `src/flash.js`)
   - Author: mameise
   - License: GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
   - Role in Paradise Eco: Loaded solely into volatile device PRAM via the Tamagotchi Paradise `CONNECTION` download screen to dump 16 MiB SPI flash images and perform CRC-verified delta sector writes without risking Boot Header or Save corruption.

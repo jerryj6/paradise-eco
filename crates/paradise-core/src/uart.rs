@@ -18,6 +18,8 @@ use crate::rom::{
 pub const FLASHAPP_BIN: &[u8] = include_bytes!("../../../firmware/flashapp.bin");
 
 pub const UART_BAUD: u32 = 460_800;
+pub const UART_FAST_BAUD: u32 = 921_600;
+const UART_FAST_BAUD_DIV: u32 = 13;
 const SECTOR: usize = 0x1000;
 const BLOCK64: usize = 0x10000;
 const IMAGE_SIZE: usize = 0x10000;
@@ -33,6 +35,13 @@ const CMD_WRITE_DATA: u8 = 10;
 const CMD_WRITE_COMMIT: u8 = 11;
 const CMD_WRITE_FINISH: u8 = 12;
 const CMD_WRITE_STATE: u8 = 13;
+const CMD_WRITE_SECTOR: u8 = 18;
+const CMD_COMPARE_SECTORS: u8 = 19;
+const CMD_SET_BAUD: u8 = 20;
+const CMD_BATCH_READ: u8 = 26;
+const CAP_FAST_WRITE: u32 = 64;
+const CAP_SET_BAUD: u32 = 128;
+const CAP_BATCH_READ: u32 = 2048;
 
 // Download protocol link constants (PDLO framing & SHA-256 chunk keystream)
 const LV_A: [u8; 22] = [
@@ -86,7 +95,9 @@ pub struct DeviceInfo {
     pub jedec_id: u32,
     pub capacity: u32,
     pub flash_error: u32,
+    pub capabilities: u32,
     pub app_loaded: bool,
+    pub baud_rate: u32,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -379,6 +390,7 @@ struct SerialLink {
     line_buf: Vec<u8>,
     lines: VecDeque<String>,
     frames: VecDeque<PauFrame>,
+    baud: u32,
     rx_bytes: usize,
     rx_head: Vec<u8>,
 }
@@ -402,6 +414,7 @@ impl SerialLink {
             line_buf: Vec::with_capacity(256),
             lines: VecDeque::new(),
             frames: VecDeque::new(),
+            baud: UART_BAUD,
             rx_bytes: 0,
             rx_head: Vec::with_capacity(16),
         })
@@ -426,6 +439,18 @@ impl SerialLink {
         let mut buf = s.as_bytes().to_vec();
         buf.extend_from_slice(b"\r\n");
         self.write_all(&buf)
+    }
+
+    fn set_baud(&mut self, baud: u32) -> Result<()> {
+        if self.baud == baud {
+            return Ok(());
+        }
+        self.port
+            .set_baud_rate(baud)
+            .map_err(|e| EcoError::Uart(format!("UART baud switch to {baud} failed: {e}")))?;
+        let _ = self.port.clear(serialport::ClearBuffer::All);
+        self.baud = baud;
+        Ok(())
     }
 
     fn feed(&mut self, bytes: &[u8]) {
@@ -513,6 +538,43 @@ impl SerialLink {
                     }
                     return Ok(Some(f));
                 }
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            self.pump_once()?;
+        }
+    }
+
+    fn request_batch<F>(
+        &mut self,
+        cmd: u8,
+        off: u32,
+        timeout: Duration,
+        mut take: F,
+    ) -> Result<Option<PauFrame>>
+    where
+        F: FnMut(&PauFrame),
+    {
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        let wire = encode_pau_frame(self.session, cmd, seq, off, &[]);
+        self.write_all(&wire)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let mut end = None;
+            while let Some(f) = self.frames.pop_front() {
+                if f.cmd != cmd || f.seq != seq {
+                    continue;
+                }
+                if f.off == off && f.payload.is_empty() {
+                    end = Some(f);
+                } else {
+                    take(&f);
+                }
+            }
+            if end.is_some() {
+                return Ok(end);
             }
             if Instant::now() >= deadline {
                 return Ok(None);
@@ -627,6 +689,59 @@ impl ParadiseDevice {
         }
     }
 
+    fn negotiate_fast_baud(&mut self) -> Result<bool> {
+        if self.link.baud == UART_FAST_BAUD || (self.info.capabilities & CAP_SET_BAUD) == 0 {
+            return Ok(false);
+        }
+        let Ok(Some(_)) = self.link.request(
+            CMD_SET_BAUD,
+            0,
+            &UART_FAST_BAUD_DIV.to_le_bytes(),
+            Duration::from_millis(1500),
+        ) else {
+            return Ok(false);
+        };
+
+        std::thread::sleep(Duration::from_millis(30));
+        let switched = self.link.set_baud(UART_FAST_BAUD).is_ok();
+        self.link.clear();
+        if switched {
+            for _ in 0..2 {
+                if Self::try_hello(&mut self.link, Duration::from_millis(1200), self.info.app_loaded)?
+                    .is_some()
+                {
+                    self.info.baud_rate = UART_FAST_BAUD;
+                    return Ok(true);
+                }
+            }
+            let _ = self.link.set_baud(UART_BAUD);
+            self.link.clear();
+        } else {
+            let _ = self.link.set_baud(UART_BAUD);
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            if Self::try_hello(&mut self.link, Duration::from_millis(1800), self.info.app_loaded)?
+                .is_some()
+            {
+                self.info.baud_rate = UART_BAUD;
+                return Ok(false);
+            }
+            if Instant::now() >= deadline {
+                return Err(EcoError::Uart(
+                    "Flasher did not answer after fast-baud fallback. Power-cycle and retry.".into(),
+                ));
+            }
+        }
+    }
+
+    fn finalize_connection(&mut self) -> Result<()> {
+        self.negotiate_fast_baud()?;
+        self.detect_live_edition();
+        Ok(())
+    }
+
     pub fn connect<F>(port_name: &str, cancel: &AtomicBool, mut on_progress: F) -> Result<Self>
     where
         F: FnMut(UartProgress),
@@ -642,8 +757,21 @@ impl ParadiseDevice {
         // 1. Check if flashapp.bin is already running in PRAM
         if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(2000), false)? {
             let mut dev = Self { link, info };
-            dev.detect_live_edition();
+            dev.finalize_connection()?;
             return Ok(dev);
+        }
+
+        // The applet can still be at the faster rate from an earlier session.
+        if link.set_baud(UART_FAST_BAUD).is_ok() {
+            link.clear();
+            if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(1500), false)? {
+                let mut dev = Self { link, info };
+                dev.info.baud_rate = UART_FAST_BAUD;
+                dev.detect_live_edition();
+                return Ok(dev);
+            }
+            let _ = link.set_baud(UART_BAUD);
+            link.clear();
         }
 
         // 2. Probe Paradise download screen ("CONNECTION")
@@ -732,7 +860,7 @@ impl ParadiseDevice {
         for _ in 0..4 {
             if let Some(info) = Self::try_hello(&mut link, Duration::from_secs(4), true)? {
                 let mut dev = Self { link, info };
-                dev.detect_live_edition();
+                dev.finalize_connection()?;
                 return Ok(dev);
             }
         }
@@ -766,7 +894,9 @@ impl ParadiseDevice {
             jedec_id: u32::from_le_bytes([p[24], p[25], p[26], p[27]]),
             capacity: u32::from_le_bytes([p[32], p[33], p[34], p[35]]),
             flash_error: u32::from_le_bytes([p[36], p[37], p[38], p[39]]),
+            capabilities: u32::from_le_bytes([p[40], p[41], p[42], p[43]]),
             app_loaded,
+            baud_rate: link.baud,
         };
         Ok(Some(info))
     }
@@ -837,20 +967,64 @@ impl ParadiseDevice {
         Ok(())
     }
 
+    fn read_block_batch(&mut self, off: usize) -> Result<Option<Vec<u8>>> {
+        if (self.info.capabilities & CAP_BATCH_READ) == 0 || (off & (BLOCK64 - 1)) != 0 {
+            return Ok(None);
+        }
+        let mut out = vec![0u8; BLOCK64];
+        let mut got = 0u32;
+        let end = self.link.request_batch(
+            CMD_BATCH_READ,
+            off as u32,
+            Duration::from_secs(20),
+            |f| {
+                if f.status != 0 || f.payload.len() != SECTOR {
+                    return;
+                }
+                let pos = f.off as usize;
+                if pos < off || (pos - off) % SECTOR != 0 {
+                    return;
+                }
+                let idx = (pos - off) / SECTOR;
+                if idx < 16 {
+                    out[idx * SECTOR..(idx + 1) * SECTOR].copy_from_slice(&f.payload);
+                    got |= 1u32 << idx;
+                }
+            },
+        )?;
+        let Some(end) = end else {
+            std::thread::sleep(Duration::from_millis(300));
+            self.link.clear();
+            return Ok(None);
+        };
+        if end.status != 0 || got != 0xFFFF {
+            return Ok(None);
+        }
+        Ok(Some(out))
+    }
+
     pub fn read_bytes(&mut self, off: usize, len: usize) -> Result<Vec<u8>> {
         let mut out = vec![0u8; len];
         let blk = self.chunk_size();
         let mut o = 0;
         while o < len {
+            if len - o >= BLOCK64 && ((off + o) & (BLOCK64 - 1)) == 0 {
+                if let Some(batch) = self.read_block_batch(off + o)? {
+                    out[o..o + BLOCK64].copy_from_slice(&batch);
+                    o += BLOCK64;
+                    continue;
+                }
+            }
+            let take = blk.min(len - o);
             let mut got = None;
             for _ in 0..5 {
                 if let Some(f) = self.link.request(
                     CMD_READ,
                     (off + o) as u32,
-                    &(blk as u32).to_le_bytes(),
+                    &(take as u32).to_le_bytes(),
                     Duration::from_secs(6),
                 )? {
-                    if f.payload.len() == blk && f.status == 0 {
+                    if f.payload.len() == take && f.status == 0 {
                         got = Some(f.payload);
                         break;
                     }
@@ -859,9 +1033,8 @@ impl ParadiseDevice {
             let payload = got.ok_or_else(|| {
                 EcoError::Uart(format!("Flash read failed at 0x{:06X}", off + o))
             })?;
-            let take = blk.min(len - o);
             out[o..o + take].copy_from_slice(&payload[..take]);
-            o += blk;
+            o += take;
         }
         Ok(out)
     }
@@ -887,18 +1060,65 @@ impl ParadiseDevice {
         Err(EcoError::Uart(format!("No CRC reply at 0x{off:06X}")))
     }
 
+    fn compare_sectors(&mut self, image: &[u8], image_off: usize, device_off: usize) -> Result<u16> {
+        let mut want = [0u8; 64];
+        for i in 0..16 {
+            let start = image_off + i * SECTOR;
+            want[i * 4..(i + 1) * 4]
+                .copy_from_slice(&crc32_slice(&image[start..start + SECTOR]).to_le_bytes());
+        }
+        for _ in 0..4 {
+            if let Some(f) = self.link.request(
+                CMD_COMPARE_SECTORS,
+                device_off as u32,
+                &want,
+                Duration::from_secs(15),
+            )? {
+                if f.payload.len() == 2 && f.status == 0 {
+                    return Ok(u16::from_le_bytes([f.payload[0], f.payload[1]]));
+                }
+            }
+        }
+        Err(EcoError::Uart(format!(
+            "No sector comparison reply at 0x{device_off:06X}"
+        )))
+    }
+
     pub fn dump<F>(&mut self, cancel: &AtomicBool, mut on_progress: F) -> Result<Vec<u8>>
     where
         F: FnMut(UartProgress),
     {
         self.ensure_ready()?;
         let mut img = vec![0u8; ROM_SIZE];
+        let fast_empty_skip = (self.info.capabilities & CAP_FAST_WRITE) != 0;
+        let empty = vec![0xFFu8; BLOCK64];
         for off in (0..ROM_SIZE).step_by(BLOCK64) {
             if cancel.load(Ordering::Relaxed) {
                 return Err(EcoError::Uart("Dump cancelled".into()));
             }
-            let blk = self.read_bytes(off, BLOCK64)?;
-            img[off..off + BLOCK64].copy_from_slice(&blk);
+            if fast_empty_skip {
+                let mask = self.compare_sectors(&empty, 0, off)?;
+                img[off..off + BLOCK64].fill(0xFF);
+                let batch = if mask == 0xFFFF {
+                    self.read_block_batch(off)?
+                } else {
+                    None
+                };
+                if let Some(batch) = batch {
+                    img[off..off + BLOCK64].copy_from_slice(&batch);
+                } else {
+                    for i in 0..16 {
+                        if (mask & (1u16 << i)) != 0 {
+                            let sector_off = off + i * SECTOR;
+                            let sector = self.read_bytes(sector_off, SECTOR)?;
+                            img[sector_off..sector_off + SECTOR].copy_from_slice(&sector);
+                        }
+                    }
+                }
+            } else {
+                let blk = self.read_bytes(off, BLOCK64)?;
+                img[off..off + BLOCK64].copy_from_slice(&blk);
+            }
             on_progress(UartProgress {
                 phase: "read".into(),
                 done: off + BLOCK64,
@@ -928,9 +1148,36 @@ impl ParadiseDevice {
         ))
     }
 
-    fn put_sector(&mut self, addr: usize, data: &[u8]) -> Result<()> {
+    fn put_sector(&mut self, addr: usize, data: &[u8], fast: bool) -> Result<()> {
         let blk = self.chunk_size();
         let want = crc32_slice(&data[..SECTOR]);
+        if fast && (self.info.capabilities & CAP_FAST_WRITE) != 0 && addr != 0 {
+            for _retry in 0..3 {
+                if let Some(c) = self.link.request(
+                    CMD_WRITE_SECTOR,
+                    addr as u32,
+                    &data[..SECTOR],
+                    Duration::from_secs(15),
+                )? {
+                    if c.payload.len() != 8 {
+                        return Err(EcoError::Uart(format!(
+                            "Sector 0x{addr:06X} rejected by flasher."
+                        )));
+                    }
+                    let dev_crc = u32::from_le_bytes([c.payload[0], c.payload[1], c.payload[2], c.payload[3]]);
+                    let st = u32::from_le_bytes([c.payload[4], c.payload[5], c.payload[6], c.payload[7]]);
+                    if st == 0 && dev_crc == want {
+                        return Ok(());
+                    }
+                    return Err(EcoError::Uart(format!(
+                        "Sector 0x{addr:06X} verification mismatch (status={st}). Keep device powered on and retry."
+                    )));
+                }
+            }
+            return Err(EcoError::Uart(format!(
+                "Sector 0x{addr:06X} fast write timed out. Keep device powered on and retry."
+            )));
+        }
         for _attempt in 0..3 {
             for o in (0..SECTOR).step_by(blk) {
                 let mut ok = false;
@@ -1086,13 +1333,31 @@ impl ParadiseDevice {
             }
             let block_len = BLOCK64.min(scan_end - off);
             let want_block = crc32_slice(&image[off..off + block_len]);
-            if !opts.only_changed || self.crc(off, block_len)? != want_block {
+            if !opts.only_changed {
                 for s in (off..off + block_len).step_by(SECTOR) {
-                    if protected.iter().any(|&(start, end)| (start..end).contains(&s)) {
-                        continue;
-                    }
-                    if !opts.only_changed || self.crc(s, SECTOR)? != crc32_slice(&image[s..s + SECTOR]) {
+                    if !protected.iter().any(|&(start, end)| (start..end).contains(&s)) {
                         changed_sectors.push(s);
+                    }
+                }
+            } else if self.crc(off, block_len)? != want_block {
+                if (self.info.capabilities & CAP_FAST_WRITE) != 0 && block_len == BLOCK64 {
+                    let mask = self.compare_sectors(image, off, off)?;
+                    for i in 0..16 {
+                        let sector_off = off + i * SECTOR;
+                        if (mask & (1u16 << i)) != 0
+                            && !protected.iter().any(|&(start, end)| (start..end).contains(&sector_off))
+                        {
+                            changed_sectors.push(sector_off);
+                        }
+                    }
+                } else {
+                    for s in (off..off + block_len).step_by(SECTOR) {
+                        if protected.iter().any(|&(start, end)| (start..end).contains(&s)) {
+                            continue;
+                        }
+                        if self.crc(s, SECTOR)? != crc32_slice(&image[s..s + SECTOR]) {
+                            changed_sectors.push(s);
+                        }
                     }
                 }
             }
@@ -1168,7 +1433,7 @@ impl ParadiseDevice {
                     "Write cancelled! Keep device powered on and flash again.".into(),
                 ));
             }
-            self.put_sector(s, &image[s..s + SECTOR])?;
+            self.put_sector(s, &image[s..s + SECTOR], true)?;
             on_progress(UartProgress {
                 phase: "write".into(),
                 done: i + 1,
@@ -1186,12 +1451,25 @@ impl ParadiseDevice {
         if opts.verify_after {
             for off in (0..scan_end).step_by(BLOCK64) {
                 let block_len = BLOCK64.min(scan_end - off);
-                let want = crc32_slice(&image[off..off + block_len]);
-                let got = self.crc(off, block_len)?;
-                if got != want {
-                    return Err(EcoError::Uart(format!(
-                        "Post-flash CRC verification failed at 0x{off:06X}! Keep device powered on and retry."
-                    )));
+                if (self.info.capabilities & CAP_FAST_WRITE) != 0 && block_len == BLOCK64 {
+                    let mask = self.compare_sectors(image, off, off)?;
+                    if mask != 0 {
+                        let bad = (0..16)
+                            .find(|i| (mask & (1u16 << i)) != 0)
+                            .map(|i| off + i * SECTOR)
+                            .unwrap_or(off);
+                        return Err(EcoError::Uart(format!(
+                            "Post-flash CRC verification failed at 0x{bad:06X}! Keep device powered on and retry."
+                        )));
+                    }
+                } else {
+                    let want = crc32_slice(&image[off..off + block_len]);
+                    let got = self.crc(off, block_len)?;
+                    if got != want {
+                        return Err(EcoError::Uart(format!(
+                            "Post-flash CRC verification failed at 0x{off:06X}! Keep device powered on and retry."
+                        )));
+                    }
                 }
                 verified_blocks += 1;
                 on_progress(UartProgress {
@@ -1315,7 +1593,7 @@ mod tests {
 
     #[test]
     fn pdlo_header_and_flashapp_embedded() {
-        assert_eq!(FLASHAPP_BIN.len(), 56_692);
+        assert_eq!(FLASHAPP_BIN.len(), 33_240);
         let pdlo = build_pdlo(FLASHAPP_BIN);
         assert_eq!(pdlo.len(), 16 + IMAGE_SIZE);
         let (_, _, xor_mask) = derive_link_values();

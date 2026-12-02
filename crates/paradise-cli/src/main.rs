@@ -88,7 +88,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Dump a live 16 MiB ROM from a connected Tamagotchi Paradise over USB-UART (460800 baud)
+    /// Dump a live 16 MiB ROM from a connected Tamagotchi Paradise over USB-UART (460800/921600 baud)
     Dump {
         /// Serial port path (e.g. /dev/cu.usbserial-0001 or COM3)
         #[arg(short, long)]
@@ -252,8 +252,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             eprintln!();
             fs::write(&output, &rom)?;
             println!(
-                "Dumped 16 MiB ({}) to {}",
+                "Dumped 16 MiB ({} at {} baud) to {}",
                 dev.edition_name,
+                dev.baud_rate,
                 output.display()
             );
         }
@@ -283,8 +284,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             )?;
             eprintln!();
             println!(
-                "Flashed {} in {:.1}s ({} sectors written, {} skipped, {} save sectors preserved, {} 64KB blocks verified)",
+                "Flashed {} at {} baud in {:.1}s ({} sectors written, {} skipped, {} save sectors preserved, {} 64KB blocks verified)",
                 report.device.edition_name,
+                report.device.baud_rate,
                 report.elapsed_ms as f64 / 1000.0,
                 report.sectors_written,
                 report.sectors_skipped,

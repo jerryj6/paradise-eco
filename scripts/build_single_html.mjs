@@ -33,8 +33,8 @@ let bundled = htmlRaw
   .replace(/href="\.\/assets\/logo\.svg"/g, `href="${logoDataUri}"`)
   .replace(/src="\.\/assets\/logo\.svg"/g, `src="${logoDataUri}"`)
   .replace(/<link rel="stylesheet" href="\.\/styles\.css(?:\?[^"]*)?">/, `<style>\n${cssRaw}\n</style>`)
-  .replace('<script src="./engine-web.js"></script>', `<script>\n${engineInlined}\n</script>`)
-  .replace('<script src="./flash-web.js"></script>', `<script>\n${flashInlined}\n</script>`)
+  .replace(/<script src="\.\/engine-web\.js(?:\?[^"]*)?"><\/script>/, `<script>\n${engineInlined}\n</script>`)
+  .replace(/<script src="\.\/flash-web\.js(?:\?[^"]*)?"><\/script>/, `<script>\n${flashInlined}\n</script>`)
   .replace(/<script src="\.\/app\.js(?:\?[^"]*)?"><\/script>/, `<script>\n${appRaw}\n</script>`);
 
 fs.mkdirSync(distDir, { recursive: true });

@@ -6,7 +6,7 @@
   <title>Paradise Eco — Tamagotchi Paradise Power Optimizer, Language Compactor &amp; UART Flasher</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.4.0-4">
+  <link rel="stylesheet" href="./styles.css?v=1.4.0-5">
 </head>
 <body>
   <div class="app-shell">
@@ -21,7 +21,7 @@
       </div>
       <div class="header-pills">
         <button type="button" class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide">
-          ⚡ <span id="runtime-badge-text">UART 460800 Ready</span>
+          ⚡ <span id="runtime-badge-text">UART Auto-Speed Ready</span>
         </button>
       </div>
     </header>
@@ -203,7 +203,7 @@
   <!-- Native Modal Dialog for USB-UART Dump / Flash / Wiring Guide -->
   <dialog id="uart-dialog" closedby="any" aria-labelledby="uart-dialog-title">
     <div class="dialog-head">
-      <h1 id="uart-dialog-title">USB-UART Connection (460800 baud)</h1>
+      <h1 id="uart-dialog-title">USB-UART Connection (460800/921600 baud)</h1>
       <form method="dialog">
         <button type="submit" value="close" class="dialog-close" aria-label="Close UART dialog">✕</button>
       </form>
@@ -258,8 +258,8 @@
     </div>
   </dialog>
 
-  <script src="./engine-web.js"></script>
-  <script src="./flash-web.js"></script>
-  <script src="./app.js?v=1.4.0-4"></script>
+  <script src="./engine-web.js?v=1.4.0-5"></script>
+  <script src="./flash-web.js?v=1.4.0-5"></script>
+  <script src="./app.js?v=1.4.0-5"></script>
 </body>
 </html>

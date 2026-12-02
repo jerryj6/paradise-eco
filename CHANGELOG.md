@@ -6,6 +6,7 @@ All notable changes to **Paradise Eco** are documented in this file.
 
 - Derive the save boundary from the live device and input image. Reject unknown or mismatched layouts in normal mode and compare protected boot and loader bytes before writing. The CLI provides explicit recovery mode.
 - Check applet reply status throughout flashing. Request the Web Serial port on click and keep the active UART dialog open through verification.
+- Update the RAM-only flasher applet to Paramix Studio v1.7.7 and implement its fast protocol in the browser and native paths: 921600 baud negotiation with 460800 baud fallback, batched 64 KiB reads, 16-sector CRC comparisons, and single-exchange sector writes when supported.
 - Use composite-frame records to identify and preserve encoded eye assets. Default to Connection Fidelity and require an untouched dump to recover character assets from a previously Max-compressed archive.
 - Make font pruning opt-in. Combine the glyph sets of shared fonts and preserve assets with untracked uses.
 - Keep slow-clock timing on a failed clock restore and cleanly suspend and restart an interrupted ADC sample.
