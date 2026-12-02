@@ -354,6 +354,7 @@ pub struct Sec1CompactStats {
     pub dedup_refs: usize,
     pub dedup_bytes_saved: usize,
     pub rle_bytes_saved: usize,
+    pub lz4_bytes_saved: usize,
     pub wave3_verbatim_sprites: usize,
     pub font_pruned_bytes: usize,
 }
@@ -512,10 +513,373 @@ fn optimize_standard_sprite(blob: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Compact `sec1` sprites (deduplication + Wave-3-safe DP-RLE8 + optional font glyph blank-aliasing).
+/// Decode a Wave-3 native LZ4 raw block (after XOR with `xor_key`, typically 0x53).
+pub fn decode_lz4_block(comp: &[u8], xor_key: u8) -> Result<Vec<u8>> {
+    let n = comp.len();
+    let d: Vec<u8> = comp.iter().map(|&b| b ^ xor_key).collect();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let tok = d[i];
+        i += 1;
+        let mut lit = (tok >> 4) as usize;
+        if lit == 15 {
+            loop {
+                if i >= n {
+                    return Err(EcoError::InvalidArc2 {
+                        offset: i,
+                        reason: "Truncated LZ4 literal length".into(),
+                    });
+                }
+                let b = d[i];
+                i += 1;
+                lit += b as usize;
+                if b != 255 {
+                    break;
+                }
+            }
+        }
+        if i + lit > n {
+            return Err(EcoError::InvalidArc2 {
+                offset: i,
+                reason: "Truncated LZ4 literals".into(),
+            });
+        }
+        out.extend_from_slice(&d[i..i + lit]);
+        i += lit;
+        if i + 2 > n {
+            if i == n {
+                break;
+            }
+            return Err(EcoError::InvalidArc2 {
+                offset: i,
+                reason: "Trailing byte before LZ4 offset".into(),
+            });
+        }
+        let off = (d[i] as usize) | ((d[i + 1] as usize) << 8);
+        i += 2;
+        let mut ml = (tok & 0x0F) as usize;
+        if ml == 15 {
+            loop {
+                if i >= n {
+                    return Err(EcoError::InvalidArc2 {
+                        offset: i,
+                        reason: "Truncated LZ4 match length".into(),
+                    });
+                }
+                let b = d[i];
+                i += 1;
+                ml += b as usize;
+                if b != 255 {
+                    break;
+                }
+            }
+        }
+        ml += 4;
+        if off == 0 || off > out.len() {
+            return Err(EcoError::InvalidArc2 {
+                offset: i,
+                reason: format!("Invalid LZ4 match offset {off} (out={})", out.len()),
+            });
+        }
+        for _ in 0..ml {
+            let p = out.len() - off;
+            let b = out[p];
+            out.push(b);
+        }
+    }
+    Ok(out)
+}
+
+/// Deterministic lazy HC-style raw LZ4 block encoder (must match JS `encodeLz4HC` byte-for-byte).
+pub fn encode_lz4_hc(src: &[u8], xor_key: u8) -> Vec<u8> {
+    let n = src.len();
+    let mut out = Vec::with_capacity(n + 16);
+
+    let emit = |out: &mut Vec<u8>, lit_start: usize, lit_end: usize, off: usize, ml: usize| {
+        let lit = lit_end - lit_start;
+        let ln = if lit >= 15 { 15u8 } else { lit as u8 };
+        let mn = if ml == 0 {
+            0u8
+        } else if ml - 4 >= 15 {
+            15u8
+        } else {
+            (ml - 4) as u8
+        };
+        out.push((ln << 4) | mn);
+        if lit >= 15 {
+            let mut r = lit - 15;
+            while r >= 255 {
+                out.push(255);
+                r -= 255;
+            }
+            out.push(r as u8);
+        }
+        out.extend_from_slice(&src[lit_start..lit_end]);
+        if ml > 0 {
+            out.push((off & 0xFF) as u8);
+            out.push(((off >> 8) & 0xFF) as u8);
+            if ml - 4 >= 15 {
+                let mut r = ml - 4 - 15;
+                while r >= 255 {
+                    out.push(255);
+                    r -= 255;
+                }
+                out.push(r as u8);
+            }
+        }
+    };
+
+    if n < 13 {
+        emit(&mut out, 0, n, 0, 0);
+        for b in &mut out {
+            *b ^= xor_key;
+        }
+        return out;
+    }
+
+    let mut head: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mend = n - 5;
+    let find_best = |head: &HashMap<u32, Vec<usize>>, pos: usize| -> (usize, usize) {
+        let key = u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]);
+        let mut best_len = 0usize;
+        let mut best_off = 0usize;
+        if let Some(list) = head.get(&key) {
+            let start = list.len().saturating_sub(64);
+            for &c in list[start..].iter().rev() {
+                let off = pos - c;
+                if off > 0xFFFF {
+                    break;
+                }
+                if best_len >= 4 && src[c + best_len] != src[pos + best_len] {
+                    continue;
+                }
+                let mut ml = 0usize;
+                while pos + ml < mend && src[c + ml] == src[pos + ml] {
+                    ml += 1;
+                }
+                if ml >= 4 && ml > best_len {
+                    best_len = ml;
+                    best_off = off;
+                    if pos + ml >= mend {
+                        break;
+                    }
+                }
+            }
+        }
+        (best_len, best_off)
+    };
+    let insert = |head: &mut HashMap<u32, Vec<usize>>, pos: usize| {
+        let key = u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]);
+        head.entry(key).or_default().push(pos);
+    };
+
+    let mut i = 0usize;
+    let mut anchor = 0usize;
+    let lim = n - 12;
+    while i < lim {
+        let (ml, off) = find_best(&head, i);
+        insert(&mut head, i);
+        if ml < 4 {
+            i += 1;
+            continue;
+        }
+        if i + 1 < lim {
+            let (ml2, _) = find_best(&head, i + 1);
+            if ml2 > ml + 1 {
+                i += 1;
+                continue;
+            }
+        }
+        emit(&mut out, anchor, i, off, ml);
+        let end = i + ml;
+        let lim_end = end.min(lim);
+        for k in (i + 1)..lim_end {
+            insert(&mut head, k);
+        }
+        i = end;
+        anchor = i;
+    }
+    emit(&mut out, anchor, n, 0, 0);
+    for b in &mut out {
+        *b ^= xor_key;
+    }
+    out
+}
+
+/// Detect 6-part Bandai character sprite groups (body, eyes, mouth, small body, small eyes, small mouth)
+/// and identify the character sprite IDs + eye sprite IDs whose byte lengths must stay fixed for Playdate.
+fn detect_character_groups(
+    sec1: &[u8],
+    offs: &[usize],
+    next_map: &HashMap<usize, usize>,
+) -> (HashSet<usize>, HashSet<usize>) {
+    const GROUP_PARTS: [(u8, u8, u16); 6] = [
+        (64, 64, 20),
+        (64, 32, 20),
+        (64, 32, 18),
+        (32, 32, 24),
+        (32, 16, 14),
+        (32, 16, 14),
+    ];
+    let n_spr = offs.len();
+    let mut char_sids = HashSet::new();
+    let mut eye_sids = HashSet::new();
+    if n_spr < 6 {
+        return (char_sids, eye_sids);
+    }
+    for i in 0..=n_spr - 6 {
+        let mut ok = true;
+        for (k, &(w, h, n_fr)) in GROUP_PARTS.iter().enumerate() {
+            let o = offs[i + k];
+            let b = &sec1[o..next_map[&o]];
+            if !(b.len() >= 24 && b[5] <= 3 && b[8] == w && b[9] == h && rd_u16(b, 6) == n_fr) {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            for k in 0..6 {
+                char_sids.insert(i + k);
+            }
+            eye_sids.insert(i + 1);
+            eye_sids.insert(i + 4);
+        }
+    }
+    (char_sids, eye_sids)
+}
+
+/// Lossless frame-level deduplication inside an existing Wave-3 LZ4 (`b4 & 0x08`) sprite.
+/// Keeps the EXACT unpadded frame byte length `flen` in the frame table while aligning `foff` to 4 bytes.
+fn dedup_lz4_sprite(blob: &[u8]) -> Result<Vec<u8>> {
+    if blob.len() < 24 || (blob[4] & 0x08) == 0 {
+        return Ok(blob.to_vec());
+    }
+    let fr = rd_u16(blob, 6) as usize;
+    let dat_off = rd_u32(blob, 20) as usize;
+    let ftbl_sz = fr * 8;
+    if dat_off + ftbl_sz > blob.len() || fr == 0 {
+        return Ok(blob.to_vec());
+    }
+
+    let mut ftbl = vec![0u8; ftbl_sz];
+    let mut payload = Vec::new();
+    let mut seen: HashMap<&[u8], (u32, u32)> = HashMap::new();
+
+    for f in 0..fr {
+        let foff_raw = rd_u32(blob, dat_off + f * 8);
+        if (foff_raw & 0x8000_0000) != 0 {
+            return Ok(blob.to_vec());
+        }
+        let foff = foff_raw as usize;
+        let flen = rd_u32(blob, dat_off + f * 8 + 4) as usize;
+        if dat_off + foff + flen > blob.len() {
+            return Ok(blob.to_vec());
+        }
+        let slice = &blob[dat_off + foff..dat_off + foff + flen];
+        if let Some(&(ro, rl)) = seen.get(slice) {
+            wr_u32(&mut ftbl, f * 8, ro);
+            wr_u32(&mut ftbl, f * 8 + 4, rl);
+        } else {
+            let rel = (ftbl_sz + payload.len()) as u32;
+            let len = flen as u32;
+            payload.extend_from_slice(slice);
+            let pad = (4 - (flen & 3)) & 3;
+            payload.resize(payload.len() + pad, 0);
+            seen.insert(slice, (rel, len));
+            wr_u32(&mut ftbl, f * 8, rel);
+            wr_u32(&mut ftbl, f * 8 + 4, len);
+        }
+    }
+
+    let raw_total = dat_off + ftbl_sz + payload.len();
+    let sz_hdr = ((raw_total + 3) & !3) as u32;
+    if (sz_hdr as usize) >= blob.len() {
+        return Ok(blob.to_vec());
+    }
+    let mut out = Vec::with_capacity(sz_hdr as usize);
+    out.extend_from_slice(&blob[0..dat_off]);
+    wr_u32(&mut out, 0, sz_hdr);
+    out.extend_from_slice(&ftbl);
+    out.extend_from_slice(&payload);
+    out.resize(sz_hdr as usize, 0);
+    Ok(out)
+}
+
+/// Lossless RLE8 (`b4 & 0x20`) -> Wave-3 native LZ4 (`b4 & 0x08`) sprite converter.
+fn optimize_sprite_to_lz4(blob: &[u8]) -> Result<Vec<u8>> {
+    if blob.len() < 24 {
+        return Ok(blob.to_vec());
+    }
+    let b4 = blob[4];
+    if (b4 & 0x08) != 0 || (b4 & 0x20) == 0 {
+        return Ok(blob.to_vec());
+    }
+    let b5 = blob[5];
+    let fr = rd_u16(blob, 6) as usize;
+    let w = blob[8] as usize;
+    let h = blob[9] as usize;
+    let dat_off = rd_u32(blob, 20) as usize;
+    let bpp = 1usize << b5;
+    let stride = (w * h * bpp).div_ceil(8);
+    let ftbl_sz = fr * 8;
+    if dat_off + ftbl_sz > blob.len() || fr == 0 || stride == 0 {
+        return Ok(blob.to_vec());
+    }
+
+    let mut ftbl = vec![0u8; ftbl_sz];
+    let mut payload = Vec::new();
+    let mut seen: HashMap<Vec<u8>, (u32, u32)> = HashMap::new();
+
+    for f in 0..fr {
+        let foff_raw = rd_u32(blob, dat_off + f * 8);
+        if (foff_raw & 0x8000_0000) != 0 {
+            return Ok(blob.to_vec());
+        }
+        let foff = foff_raw as usize;
+        let flen = rd_u32(blob, dat_off + f * 8 + 4) as usize;
+        if dat_off + foff + flen > blob.len() {
+            return Ok(blob.to_vec());
+        }
+        let orig_comp = &blob[dat_off + foff..dat_off + foff + flen];
+        let raw = decode_rle8(orig_comp, stride, 0x53)?;
+        let enc = encode_lz4_hc(&raw, 0x53);
+
+        if let Some(&(ro, rl)) = seen.get(&enc) {
+            wr_u32(&mut ftbl, f * 8, ro);
+            wr_u32(&mut ftbl, f * 8 + 4, rl);
+        } else {
+            let rel = (ftbl_sz + payload.len()) as u32;
+            let len = enc.len() as u32;
+            payload.extend_from_slice(&enc);
+            let pad = (4 - (enc.len() & 3)) & 3;
+            payload.resize(payload.len() + pad, 0);
+            seen.insert(enc, (rel, len));
+            wr_u32(&mut ftbl, f * 8, rel);
+            wr_u32(&mut ftbl, f * 8 + 4, len);
+        }
+    }
+
+    let raw_total = dat_off + ftbl_sz + payload.len();
+    let sz_hdr = ((raw_total + 3) & !3) as u32;
+    if (sz_hdr as usize) >= blob.len() {
+        return Ok(blob.to_vec());
+    }
+    let mut out = Vec::with_capacity(sz_hdr as usize);
+    out.extend_from_slice(&blob[0..dat_off]);
+    wr_u32(&mut out, 0, sz_hdr);
+    out[4] = (b4 & !0x20) | 0x08;
+    out.extend_from_slice(&ftbl);
+    out.extend_from_slice(&payload);
+    out.resize(sz_hdr as usize, 0);
+    Ok(out)
+}
+
+/// Compact `sec1` sprites (deduplication + DP-RLE8 + Wave-3 native LZ4 + optional font glyph blank-aliasing).
 pub fn compact_sec1(
     sec1: &[u8],
     enable_rle_dedup: bool,
+    enable_wave3_lz4_chars: bool,
     font_keep_sets: &HashMap<usize, HashSet<usize>>,
 ) -> Result<(Vec<u8>, Sec1CompactStats)> {
     if sec1.len() < 4 {
@@ -544,6 +908,12 @@ pub fn compact_sec1(
         next_map.insert(o, nxt);
     }
 
+    let sec1_has_lz4 = sorted_uniq.iter().any(|&o| {
+        let b = &sec1[o..next_map[&o]];
+        b.len() >= 5 && (b[4] & 0x08) != 0
+    });
+    let (char_sids, eye_sids) = detect_character_groups(sec1, &offs, &next_map);
+
     // Map sprite_id -> kept font frame set, and process each unique physical sprite once
     let mut off_to_sids: HashMap<usize, Vec<usize>> = HashMap::new();
     for (sid, &o) in offs.iter().enumerate() {
@@ -558,6 +928,7 @@ pub fn compact_sec1(
     let mut dedup_refs = 0usize;
     let mut dedup_bytes_saved = 0usize;
     let mut rle_bytes_saved = 0usize;
+    let mut lz4_bytes_saved = 0usize;
     let mut wave3_verbatim = 0usize;
     let mut font_pruned_bytes = 0usize;
 
@@ -576,15 +947,40 @@ pub fn compact_sec1(
             }
         }
 
-        if enable_rle_dedup {
+        let is_eye = sids.iter().any(|sid| eye_sids.contains(sid));
+        let is_char = sids.iter().any(|sid| char_sids.contains(sid));
+
+        if enable_rle_dedup && !is_eye {
             let is_w3 = working.len() >= 5 && (working[4] & 0x08) != 0;
             if is_w3 {
-                wave3_verbatim += 1;
-            } else {
-                let opt = optimize_standard_sprite(&working)?;
+                let opt = dedup_lz4_sprite(&working)?;
                 if opt.len() < working.len() {
-                    rle_bytes_saved += working.len() - opt.len();
+                    lz4_bytes_saved += working.len() - opt.len();
                     working = opt;
+                } else {
+                    wave3_verbatim += 1;
+                }
+            } else if working.len() >= 5 && (working[4] & 0x20) != 0 {
+                let rle_opt = optimize_standard_sprite(&working)?;
+                let best = if rle_opt.len() < working.len() {
+                    rle_opt
+                } else {
+                    working.clone()
+                };
+                let rle_gain = working.len() - best.len();
+                if sec1_has_lz4 && (!is_char || enable_wave3_lz4_chars) {
+                    let lz4_opt = optimize_sprite_to_lz4(&working)?;
+                    if lz4_opt.len() < best.len() {
+                        lz4_bytes_saved += best.len() - lz4_opt.len();
+                        rle_bytes_saved += rle_gain;
+                        working = lz4_opt;
+                    } else {
+                        rle_bytes_saved += rle_gain;
+                        working = best;
+                    }
+                } else {
+                    rle_bytes_saved += rle_gain;
+                    working = best;
                 }
             }
         }
@@ -623,8 +1019,87 @@ pub fn compact_sec1(
         dedup_refs,
         dedup_bytes_saved,
         rle_bytes_saved,
+        lz4_bytes_saved,
         wave3_verbatim_sprites: wave3_verbatim,
         font_pruned_bytes,
     };
     Ok((out, stats))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lz4_hc_roundtrips_all_patterns() {
+        let mut samples: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![0x42],
+            b"short<13".to_vec(),
+            vec![0xAA; 4096],
+            (0..2048).map(|i| ((i * 7 + (i >> 3)) & 0xFF) as u8).collect(),
+        ];
+        // Pseudo-random incompressible + compressible mix
+        let mut x = 0x1234_5678u32;
+        let mut mix = Vec::with_capacity(1500);
+        for i in 0..1500 {
+            x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+            mix.push(if (i & 3) == 0 { 0x11 } else { (x >> 24) as u8 });
+        }
+        samples.push(mix);
+
+        for raw in samples {
+            let enc = encode_lz4_hc(&raw, 0x53);
+            let dec = decode_lz4_block(&enc, 0x53).expect("valid lz4 block");
+            assert_eq!(dec, raw, "mismatch for raw len {}", raw.len());
+        }
+    }
+
+    #[test]
+    fn lz4_sprite_conversion_preserves_exact_unpadded_flen() {
+        // Construct a synthetic 2-frame 32x32 4bpp (stride 512) identical-frame RLE8 sprite
+        let w = 32usize;
+        let h = 32usize;
+        let stride = (w * h * 4) / 8;
+        let mut raw = vec![0u8; stride];
+        for (idx, b) in raw.iter_mut().enumerate() {
+            *b = if (idx % 32) < 16 { 0x12 } else { ((idx * 13) & 0xFF) as u8 };
+        }
+        let mut rle_f = encode_rle8_optimal(&raw, 0x53);
+        let pad = (4 - (rle_f.len() & 3)) & 3;
+        rle_f.resize(rle_f.len() + pad, 0);
+
+        let dat_off = 24u32;
+        let ftbl_sz = 16u32;
+        let f0_rel = ftbl_sz;
+        let f1_rel = ftbl_sz + rle_f.len() as u32;
+        let total_len = dat_off + ftbl_sz + (rle_f.len() as u32) * 2;
+        let mut blob = vec![0u8; total_len as usize];
+        wr_u32(&mut blob, 0, total_len);
+        blob[4] = 0xA7;
+        blob[5] = 2; // 4bpp
+        blob[6..8].copy_from_slice(&2u16.to_le_bytes());
+        blob[8] = w as u8;
+        blob[9] = h as u8;
+        wr_u32(&mut blob, 20, dat_off);
+        wr_u32(&mut blob, dat_off as usize, f0_rel);
+        wr_u32(&mut blob, dat_off as usize + 4, rle_f.len() as u32);
+        wr_u32(&mut blob, dat_off as usize + 8, f1_rel);
+        wr_u32(&mut blob, dat_off as usize + 12, rle_f.len() as u32);
+        blob[dat_off as usize + ftbl_sz as usize..dat_off as usize + ftbl_sz as usize + rle_f.len()]
+            .copy_from_slice(&rle_f);
+        blob[dat_off as usize + ftbl_sz as usize + rle_f.len()..].copy_from_slice(&rle_f);
+
+        let lz = optimize_sprite_to_lz4(&blob).expect("lz4 pack");
+        assert_eq!(lz[4], 0x8F);
+        let f0_o = rd_u32(&lz, 24) as usize;
+        let f0_l = rd_u32(&lz, 28) as usize;
+        let f1_o = rd_u32(&lz, 32) as usize;
+        let f1_l = rd_u32(&lz, 36) as usize;
+        assert_eq!(f0_o, f1_o, "identical frames must dedup");
+        assert_eq!(f0_l, f1_l);
+        assert_eq!(f0_o % 4, 0, "frame offset must be 4-byte aligned");
+        let dec = decode_lz4_block(&lz[24 + f0_o..24 + f0_o + f0_l], 0x53).expect("decode");
+        assert_eq!(dec, raw);
+    }
 }

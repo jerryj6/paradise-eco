@@ -29,10 +29,11 @@
 
 1. **Extends AAA battery life by ~3.5×–5× in daily care** via ARMv7-M Normal-Sleep `WFI` clock-gating, 32-strip dirty-rect partial ST7735S LCD blits (`-76.7%` SPI0 DMA), true 93.3%-OFF SAR ADC analog + `AHBCLKEN` bit 12 digital clock-gating, **SRAM-stub `12 MHz IHRC` dimmed-idle clock scaling** (PLL+XTAL off → `~1.6 mA` MCU draw with `750 Hz` `CT32B2` anti-flicker PWM rescaling), fast 1 kHz SysTick callbacks, unused debug `UART0` shutdown, dynamic auto-dim floor, and ST7735S Hardware Idle Mode (`IDMON 0x39`).
 2. **Upgrades on-device settings in Bandai's native aesthetic** with **16-step fine brightness** (`4..316` wave-calibrated PWM on Paradise, `4..100` hardware-calibrated PWM on MyLab), **11-step perceptual volume** (`0..100%` with `CT32B7` hard-stop on MUTE), and a native **`ECO`** / **`DISPLAY`** power menu inside `SETTINGS` (`DIM`, `SLEEP`, `FLOOR`, `IDLE`, `FPS` — all 5 rows shown simultaneously without scrolling on MyLab's `128×160` display!).
-3. **Reclaims `+1.16 to +1.37 MiB` of flash space** (leaving **`2.05–2.33 MiB` free before saves** on Wave 2/3 and **`6.08 MiB` free** on Wave 1 — ideal for installing emulators and mods in **Paramix Studio** or **ParaLab**):
+3. **Reclaims `+1.06 to +2.42 MiB` of flash space** (leaving **`3.31 MiB` free before saves on Wave 3** via native `0x08` LZ4 packing, **`2.31 MiB` free on Wave 2**, **`6.07 MiB` free on Wave 1**, and **`3.33 MiB` free on MyLab** — ideal for installing emulators and mods in **Paramix Studio** or **ParaLab**):
+   - **Live Exact Dynamic Flash Size Bar:** Inspects the dropped ROM (`Wave 1/2/3/MyLab`), warms exact per-sprite compaction metrics in the background without blocking the UI, and updates both ARC2 space (`+0 B` discrepancy vs final output) and XIP code slack live as you toggle profiles, Power/UI hooks, Wave-3 LZ4, dead fonts, or languages.
    - Keep **any 1–9 languages** (`JP, EN, FR, DE, PT, ES, IT, ZH, KO`); dropped language slots alias cleanly to your primary kept language (`0` extra bytes, crash-proof on existing saves).
    - **Zero-index-shift dead font glyph pruning** aliases unreferenced CJK/unused frames to Frame 0 (blank space) with **0 glyph-ID shifting**.
-   - **Wave-3-safe lossless ARC2 compaction** (optimal DP-RLE8 packing + duplicate sprite dedup + provably-zero `sec0` table stripping; Wave-3 `b4 & 0x08` codecs preserved verbatim).
+   - **Wave-3 Native `0x08` LZ4 + Lossless ARC2 Compaction:** Packs eligible Wave-3 RLE8 sprites into Bandai's native `0x08` LZ4 codec (`+1.31 MiB` on Neon Planets with eye-sprite lengths preserved verbatim for Playdate compatibility; toggleable with `--no-wave3-char-lz4`), plus DP-RLE8 packing, duplicate sprite & LZ4-frame dedup, and provably-zero `sec0` table stripping.
 4. **Flashes directly via USB-UART (`460800` baud)** with **Delta-Only writes**, **Keep Saves (`0xD29000+`)**, and **post-write 64 KB CRC-32 verification** — or exports a clean 16 MiB `.bin` for **Paramix Studio** / **ParaLab**.
 
 ---
@@ -43,7 +44,7 @@ Choose whichever workflow fits you best — **all three produce 100% byte-for-by
 
 | Delivery | Best For | Install / Run |
 |---|---|---|
-| **Offline Single-File HTML** (`ParadiseEco-v1.2.0.html`) | Zero install, Chrome/Edge Web Serial flashing | Download from [Releases](https://github.com/jerryj6/paradise-eco/releases) and double-click (or use the [Live Web Studio](https://jerryj6.github.io/paradise-eco/)) |
+| **Offline Single-File HTML** (`ParadiseEco-v1.3.0.html`) | Zero install, Chrome/Edge Web Serial flashing | Download from [Releases](https://github.com/jerryj6/paradise-eco/releases) and double-click (or use the [Live Web Studio](https://jerryj6.github.io/paradise-eco/)) |
 | **Native Desktop App** (Tauri v2 / Rust) | macOS / Windows / Linux native UART flashing | Download `.dmg` / `.msi` / `.AppImage` from [Releases](https://github.com/jerryj6/paradise-eco/releases) |
 | **CLI** (`paradise-eco`) | Scripting, batch patching, headless UART | `cargo build --release --bin paradise-eco` |
 
@@ -81,20 +82,20 @@ Measured in bare-metal ARM Cortex-M4 cycle-accurate emulation (`capybara` `power
 
 ## Supported Hardware & Space Savings
 
-Verified across **all 7 real stock ROMs** (exact 70/70 symbol parity on Wave 3, 100% JS/Rust SHA-256 parity across all 4 hardware families):
+Verified across **all 7 real stock ROMs** (exact 70/70 symbol parity on Wave 3, 100% JS/Rust SHA-256 parity and exact 0-byte Space Analyzer match across all 4 hardware families):
 
 | Hardware Family | Editions Tested | Power Engine + ECO UI | Stock Free (Before Saves) | Compacted Free (`ALL 9`) | Compacted Free (`JP + EN`) | Compacted Free (`EN Only`) |
 |---|---|---:|---:|---:|---:|---:|
-| **Wave 1** | Pink Land, Blue Water, Purple Sky | Full XIP-entry WFI + 32-strip + ADC + UI | `5.00 MiB` | `5.85 MiB` (`+860 KB`) | `6.06 MiB` (`+1,083 KB`) | **`6.08 MiB` (`+1,096 KB`)** |
-| **Wave 2** | Tropical, White Glacier *(+ Jade Forest)* | Full Safe-Max v3 + IDMON + ECO UI | `0.96 MiB` | `2.06 MiB` (`+1,126 KB`) | `2.31 MiB` (`+1,383 KB`) | **`2.33 MiB` (`+1,400 KB`)** |
-| **Wave 3** | Neon Planets | Full Safe-Max v3 + IDMON + ECO UI | `0.88 MiB` | `1.74 MiB` (`+875 KB`) | `2.03 MiB` (`+1,172 KB`) | **`2.05 MiB` (`+1,193 KB`)** |
-| **MyLab** | Tamagotchi MyLab (`128×160`) | Full Safe-Max v3 (`60 Hz` / 32×5 strips / `0..100` BL / 5-row UI) + 24-section ARC2 | `2.21 MiB` | `3.11 MiB` | `3.34 MiB` (`+1,159 KB`) | **`3.36 MiB` (`+1,174 KB`)** *(+3.31 MiB >`0xCA1000`)* |
+| **Wave 1** | Pink Land, Blue Water, Purple Sky | Full XIP-entry WFI + 32-strip + ADC + UI | `5.00 MiB` | `5.84 MiB` (`+852 KB`) | `6.06 MiB` (`+1,074 KB`) | **`6.07 MiB` (`+1,088 KB`)** |
+| **Wave 2** | Tropical, White Glacier *(+ Jade Forest)* | Full Safe-Max v3 + IDMON + ECO UI | `0.96 MiB` | `2.04 MiB` (`+1,104 KB`) | `2.29 MiB` (`+1,361 KB`) | **`2.31 MiB` (`+1,378 KB`)** |
+| **Wave 3** | Neon Planets | Full Safe-Max v3 + IDMON + ECO UI + `0x08` LZ4 | `0.88 MiB` | `3.00 MiB` (`+2,159 KB`) | `3.29 MiB` (`+2,456 KB`) | **`3.31 MiB` (`+2,477 KB`)** |
+| **MyLab** | Tamagotchi MyLab (`128×160`) | Full Safe-Max v3 (`60 Hz` / 32×5 strips / `0..100` BL / 5-row UI) + 24-section ARC2 | `2.21 MiB` | `3.07 MiB` (`+879 KB`) | `3.31 MiB` (`+1,124 KB`) | **`3.33 MiB` (`+1,140 KB`)** |
 
 ---
 
 ## Pairing with Paramix Studio & SNC73410 Clock / Sleep
 
-Because **Paradise Eco** reclaims **`+1.16 to +1.40 MiB`** of flash before the save partition (`2.05–2.33 MiB` free on Wave 2/3, `6.08 MiB` on Wave 1, `3.36 MiB` on MyLab), you can feed the output `.bin` straight into [**Paramix Studio**](https://github.com/mameise/Paramix-Studio) to install additional virtual pet firmware emulators (`TamaEmu` for Plus Color / iD L / P's / 4U, `T18Emu` for Meets / On, `T7Emu` for Tama-Go / Friends, `V1Emu`/`V3Emu` for P1/P2/Connection/Digimon) and homebrew/console emulators (Game Boy / GBC, Pokémon mini, Arduboy, DOOM, Wolfenstein 3D) alongside your optimized Paradise ROM.
+Because **Paradise Eco** reclaims **`+1.06 to +2.42 MiB`** of flash before the save partition (`3.31 MiB` free on Wave 3, `2.31 MiB` on Wave 2, `6.07 MiB` on Wave 1, `3.33 MiB` on MyLab), you can feed the output `.bin` straight into [**Paramix Studio**](https://github.com/mameise/Paramix-Studio) to install additional virtual pet firmware emulators (`TamaEmu` for Plus Color / iD L / P's / 4U, `T18Emu` for Meets / On, `T7Emu` for Tama-Go / Friends, `V1Emu`/`V3Emu` for P1/P2/Connection/Digimon) and homebrew/console emulators (Game Boy / GBC, Pokémon mini, Arduboy, DOOM, Wolfenstein 3D) alongside your optimized Paradise ROM.
 
 ### How Paradise Eco Combines `12 MHz IHRC` Dimmed-Idle, `AHBCLKEN` Gating, and `<1 µA` DPD
 
@@ -126,6 +127,9 @@ paradise-eco inspect stock.bin
 # Patch with Safe-Max-Save v3 + keep JP & EN only
 paradise-eco patch stock.bin -o optimized.bin --profile safe-max-v3 --keep-langs JP,EN
 
+# Patch Wave 3 keeping character sprites in RLE8 (for Wave 1/2 Playdate compatibility)
+paradise-eco patch stock.bin -o optimized.bin --profile safe-max-v3 --no-wave3-char-lz4 --keep-langs EN
+
 # Patch with Stock Visuals (no ECO UI changes) + keep ALL 9 languages
 paradise-eco patch stock.bin -o stock_vis.bin --profile stock-visuals --keep-langs ALL
 
@@ -147,7 +151,7 @@ paradise-eco flash --port /dev/cu.usbserial-0001 optimized.bin
 cargo test -p paradise-core -p paradise-cli --release
 cargo build --release --bin paradise-eco
 
-# 2. Build 237 KB standalone offline HTML bundle
+# 2. Build 281 KB standalone offline HTML bundle
 node scripts/build_single_html.mjs
 
 # 3. Build native Tauri v2 desktop binary

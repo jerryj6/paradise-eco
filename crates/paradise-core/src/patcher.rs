@@ -62,12 +62,18 @@ pub enum PatchProfile {
     SpaceCompactor,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchOptions {
     pub profile: PatchProfile,
     pub power_core: bool,
     pub fine_ui_eco: bool,
     pub compact_arc2: bool,
+    #[serde(default = "default_true")]
+    pub wave3_lz4_all_sprites: bool,
     pub prune_dead_glyphs: bool,
     pub keep_languages: Vec<String>,
 }
@@ -79,6 +85,7 @@ impl Default for PatchOptions {
             power_core: true,
             fine_ui_eco: true,
             compact_arc2: true,
+            wave3_lz4_all_sprites: true,
             prune_dead_glyphs: true,
             keep_languages: ALL_LANG_CODES.iter().map(|s| s.to_string()).collect(),
         }
@@ -98,6 +105,7 @@ pub struct PatchReport {
     pub new_arc2_bytes: usize,
     pub sec0_bytes_saved: usize,
     pub sec1_rle_bytes_saved: usize,
+    pub sec1_lz4_bytes_saved: usize,
     pub sec1_dedup_bytes_saved: usize,
     pub sec1_font_bytes_saved: usize,
     pub sec2_lang_bytes_saved: usize,
@@ -434,6 +442,15 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
         .collect();
     offs.sort_unstable();
     offs.dedup();
+    let mut has_lz4_sprites = false;
+    for (idx, &o) in offs.iter().enumerate() {
+        let nxt = offs.get(idx + 1).copied().unwrap_or(sec1.len());
+        let b = &sec1[o..nxt];
+        if b.len() >= 5 && (b[4] & 0x08) != 0 {
+            has_lz4_sprites = true;
+            break;
+        }
+    }
     for ft in &fonts {
         let o = crate::arc2::rd_u32(sec1, ft.spr_id * 4) as usize;
         if let Ok(pos) = offs.binary_search(&o) {
@@ -510,9 +527,13 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
         sha256: sha256_hex(rom),
         xip_used_bytes: xip_used,
         xip_slack_bytes: xip_slack,
+        arc2_offset: arc_off,
+        save_area_start: save_start,
+        flash_budget_bytes: save_start.saturating_sub(arc_off),
         arc2_total_bytes: arc.total_size(),
         arc2_checksum_ok: arc.checksum_ok(),
         sprite_count,
+        has_lz4_sprites,
         language_count: sec2_arc.sections.len(),
         language_sizes,
         font_total_bytes,
@@ -920,7 +941,12 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     )?;
 
     let (new_sec1, sec1_stats) = if opts.compact_arc2 || !font_keep_sets.is_empty() {
-        compact_sec1(orig_sec1, opts.compact_arc2, &font_keep_sets)?
+        compact_sec1(
+            orig_sec1,
+            opts.compact_arc2,
+            opts.wave3_lz4_all_sprites,
+            &font_keep_sets,
+        )?
     } else {
         (
             orig_sec1.clone(),
@@ -932,11 +958,19 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 dedup_refs: 0,
                 dedup_bytes_saved: 0,
                 rle_bytes_saved: 0,
+                lz4_bytes_saved: 0,
                 wave3_verbatim_sprites: 0,
                 font_pruned_bytes: 0,
             },
         )
     };
+
+    if sec1_stats.lz4_bytes_saved > 0 {
+        hooks_applied.push(format!(
+            "Wave-3 native 0x08 LZ4 sprite compaction (+{} KB; eye lengths preserved)",
+            (sec1_stats.lz4_bytes_saved + 512) / 1024
+        ));
+    }
 
     // Preserve any extra ARC2 sections verbatim (e.g. MyLab's 21 nested DLC packs sec[3..23])!
     let mut rebuilt_secs: Vec<(u32, &[u8])> = Vec::with_capacity(orig_arc.sections.len());
@@ -1032,6 +1066,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         new_arc2_bytes: verified_arc.total_size(),
         sec0_bytes_saved,
         sec1_rle_bytes_saved: sec1_stats.rle_bytes_saved,
+        sec1_lz4_bytes_saved: sec1_stats.lz4_bytes_saved,
         sec1_dedup_bytes_saved: sec1_stats.dedup_bytes_saved,
         sec1_font_bytes_saved: sec1_stats.font_pruned_bytes,
         sec2_lang_bytes_saved: loc_stats.sec2_bytes_saved,

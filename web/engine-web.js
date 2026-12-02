@@ -628,7 +628,267 @@
     return out;
   }
 
-  function compactSec1(sec1, enableRleDedup, fontKeepSets) {
+  function decodeLz4Block(comp, xorKey) {
+    const n = comp.length;
+    const d = new Uint8Array(n);
+    for (let i = 0; i < n; i++) d[i] = comp[i] ^ xorKey;
+    const out = [];
+    let i = 0;
+    while (i < n) {
+      const tok = d[i++];
+      let lit = tok >> 4;
+      if (lit === 15) {
+        let b;
+        do {
+          if (i >= n) throw new Error('Truncated LZ4 literal length');
+          b = d[i++];
+          lit += b;
+        } while (b === 255);
+      }
+      if (i + lit > n) throw new Error('Truncated LZ4 literals');
+      for (let k = 0; k < lit; k++) out.push(d[i++]);
+      if (i + 2 > n) {
+        if (i === n) break;
+        throw new Error('Trailing byte before LZ4 offset');
+      }
+      const off = d[i] | (d[i + 1] << 8);
+      i += 2;
+      let ml = tok & 15;
+      if (ml === 15) {
+        let b;
+        do {
+          if (i >= n) throw new Error('Truncated LZ4 match length');
+          b = d[i++];
+          ml += b;
+        } while (b === 255);
+      }
+      ml += 4;
+      if (!off || off > out.length) throw new Error(`Invalid LZ4 match offset ${off}`);
+      for (let k = 0; k < ml; k++) out.push(out[out.length - off]);
+    }
+    return Uint8Array.from(out);
+  }
+
+  function encodeLz4HC(src, xorKey) {
+    const n = src.length;
+    const out = [];
+    const emit = (litStart, litEnd, off, ml) => {
+      const lit = litEnd - litStart;
+      const ln = lit >= 15 ? 15 : lit;
+      const mn = ml === 0 ? 0 : (ml - 4 >= 15 ? 15 : ml - 4);
+      out.push((ln << 4) | mn);
+      if (lit >= 15) {
+        let r = lit - 15;
+        while (r >= 255) { out.push(255); r -= 255; }
+        out.push(r);
+      }
+      for (let k = litStart; k < litEnd; k++) out.push(src[k]);
+      if (ml > 0) {
+        out.push(off & 0xFF, (off >> 8) & 0xFF);
+        if (ml - 4 >= 15) {
+          let r = ml - 4 - 15;
+          while (r >= 255) { out.push(255); r -= 255; }
+          out.push(r);
+        }
+      }
+    };
+    if (n < 13) {
+      emit(0, n, 0, 0);
+      const res = Uint8Array.from(out);
+      for (let k = 0; k < res.length; k++) res[k] ^= xorKey;
+      return res;
+    }
+    const head = new Map();
+    const mend = n - 5;
+    const findBest = (pos) => {
+      const key = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0;
+      const list = head.get(key);
+      let bestLen = 0, bestOff = 0;
+      if (list) {
+        const start = Math.max(0, list.length - 64);
+        for (let q = list.length - 1; q >= start; q--) {
+          const c = list[q];
+          const off = pos - c;
+          if (off > 0xFFFF) break;
+          if (bestLen >= 4 && src[c + bestLen] !== src[pos + bestLen]) continue;
+          let ml = 0;
+          while (pos + ml < mend && src[c + ml] === src[pos + ml]) ml++;
+          if (ml >= 4 && ml > bestLen) {
+            bestLen = ml;
+            bestOff = off;
+            if (pos + ml >= mend) break;
+          }
+        }
+      }
+      return [bestLen, bestOff];
+    };
+    const insert = (pos) => {
+      const key = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0;
+      let list = head.get(key);
+      if (!list) { list = []; head.set(key, list); }
+      list.push(pos);
+    };
+
+    let i = 0, anchor = 0;
+    const lim = n - 12;
+    while (i < lim) {
+      const [ml, off] = findBest(i);
+      insert(i);
+      if (ml < 4) { i++; continue; }
+      if (i + 1 < lim) {
+        const [ml2] = findBest(i + 1);
+        if (ml2 > ml + 1) { i++; continue; }
+      }
+      emit(anchor, i, off, ml);
+      const end = i + ml;
+      const limEnd = end < lim ? end : lim;
+      for (let k = i + 1; k < limEnd; k++) insert(k);
+      i = end;
+      anchor = i;
+    }
+    emit(anchor, n, 0, 0);
+    const res = Uint8Array.from(out);
+    for (let k = 0; k < res.length; k++) res[k] ^= xorKey;
+    return res;
+  }
+
+  function detectCharacterGroups(sec1, offs, nextMap) {
+    const GROUP_PARTS = [
+      [64, 64, 20], [64, 32, 20], [64, 32, 18],
+      [32, 32, 24], [32, 16, 14], [32, 16, 14],
+    ];
+    const nSpr = offs.length;
+    const charSids = new Set();
+    const eyeSids = new Set();
+    if (nSpr < 6) return { charSids, eyeSids };
+    for (let i = 0; i <= nSpr - 6; i++) {
+      let ok = true;
+      for (let k = 0; k < 6; k++) {
+        const o = offs[i + k];
+        const bEnd = nextMap.get(o);
+        const [w, h, nFr] = GROUP_PARTS[k];
+        if (!(bEnd - o >= 24 && sec1[o + 5] <= 3 && sec1[o + 8] === w && sec1[o + 9] === h && rd16(sec1, o + 6) === nFr)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        for (let k = 0; k < 6; k++) charSids.add(i + k);
+        eyeSids.add(i + 1);
+        eyeSids.add(i + 4);
+      }
+    }
+    return { charSids, eyeSids };
+  }
+
+  function dedupLz4Sprite(blob) {
+    if (blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
+    const fr = rd16(blob, 6);
+    const datOff = rd32(blob, 20);
+    const ftblSz = fr * 8;
+    if (datOff + ftblSz > blob.length || fr === 0) return blob;
+
+    const ftbl = new Uint8Array(ftblSz);
+    const chunks = [];
+    let payLen = 0;
+    const seen = new BytesMap();
+
+    for (let f = 0; f < fr; f++) {
+      const foffRaw = rd32(blob, datOff + f * 8);
+      if ((foffRaw & 0x80000000) !== 0) return blob;
+      const foff = foffRaw;
+      const flen = rd32(blob, datOff + f * 8 + 4);
+      if (datOff + foff + flen > blob.length) return blob;
+      const slice = blob.subarray(datOff + foff, datOff + foff + flen);
+      const hit = seen.get(slice);
+      if (hit) {
+        wr32(ftbl, f * 8, hit[0]);
+        wr32(ftbl, f * 8 + 4, hit[1]);
+      } else {
+        const rel = ftblSz + payLen;
+        const pad = (4 - (flen & 3)) & 3;
+        const aligned = flen + pad;
+        const padded = new Uint8Array(aligned);
+        padded.set(slice);
+        chunks.push(padded);
+        payLen += aligned;
+        seen.set(slice, [rel, flen]);
+        wr32(ftbl, f * 8, rel);
+        wr32(ftbl, f * 8 + 4, flen);
+      }
+    }
+
+    const rawTotal = datOff + ftblSz + payLen;
+    const szHdr = (rawTotal + 3) & ~3;
+    if (szHdr >= blob.length) return blob;
+    const out = new Uint8Array(szHdr);
+    out.set(blob.subarray(0, datOff), 0);
+    wr32(out, 0, szHdr);
+    out.set(ftbl, datOff);
+    let pos = datOff + ftblSz;
+    for (const c of chunks) { out.set(c, pos); pos += c.length; }
+    return out;
+  }
+
+  function optimizeSpriteToLz4(blob) {
+    if (blob.length < 24) return blob;
+    const b4 = blob[4];
+    if ((b4 & 0x08) !== 0 || (b4 & 0x20) === 0) return blob;
+    const b5 = blob[5];
+    const fr = rd16(blob, 6);
+    const w = blob[8], h = blob[9];
+    const datOff = rd32(blob, 20);
+    const bpp = 1 << b5;
+    const stride = Math.ceil((w * h * bpp) / 8);
+    const ftblSz = fr * 8;
+    if (datOff + ftblSz > blob.length || fr === 0 || stride === 0) return blob;
+
+    const ftbl = new Uint8Array(ftblSz);
+    const chunks = [];
+    let payLen = 0;
+    const seen = new BytesMap();
+
+    for (let f = 0; f < fr; f++) {
+      const foffRaw = rd32(blob, datOff + f * 8);
+      if ((foffRaw & 0x80000000) !== 0) return blob;
+      const foff = foffRaw;
+      const flen = rd32(blob, datOff + f * 8 + 4);
+      if (datOff + foff + flen > blob.length) return blob;
+      const origComp = blob.subarray(datOff + foff, datOff + foff + flen);
+      const raw = decodeRle8(origComp, stride, 0x53);
+      const enc = encodeLz4HC(raw, 0x53);
+      const hit = seen.get(enc);
+      if (hit) {
+        wr32(ftbl, f * 8, hit[0]);
+        wr32(ftbl, f * 8 + 4, hit[1]);
+      } else {
+        const rel = ftblSz + payLen;
+        const pad = (4 - (enc.length & 3)) & 3;
+        const aligned = enc.length + pad;
+        const padded = new Uint8Array(aligned);
+        padded.set(enc);
+        chunks.push(padded);
+        payLen += aligned;
+        seen.set(enc, [rel, enc.length]);
+        wr32(ftbl, f * 8, rel);
+        wr32(ftbl, f * 8 + 4, enc.length);
+      }
+    }
+
+    const rawTotal = datOff + ftblSz + payLen;
+    const szHdr = (rawTotal + 3) & ~3;
+    if (szHdr >= blob.length) return blob;
+    const out = new Uint8Array(szHdr);
+    out.set(blob.subarray(0, datOff), 0);
+    wr32(out, 0, szHdr);
+    out[4] = (b4 & ~0x20) | 0x08;
+    out.set(ftbl, datOff);
+    let pos = datOff + ftblSz;
+    for (const c of chunks) { out.set(c, pos); pos += c.length; }
+    return out;
+  }
+
+  function compactSec1(sec1, enableRleDedup, enableWave3Lz4Chars, fontKeepSets) {
     const firstOff = rd32(sec1, 0);
     const nSpr = firstOff / 4;
     const offs = new Uint32Array(nSpr);
@@ -646,11 +906,14 @@
       nextMap.set(sortedUniq[i], i + 1 < sortedUniq.length ? sortedUniq[i + 1] : sec1.length);
     }
 
+    const sec1HasLz4 = sortedUniq.some((o) => (nextMap.get(o) - o) >= 5 && (sec1[o + 4] & 0x08) !== 0);
+    const { charSids, eyeSids } = detectCharacterGroups(sec1, offs, nextMap);
+
     const newBlobs = [];
     const origOffToNewOff = new Map();
     const blobDedup = new BytesMap();
     let curOff = firstOff;
-    let dedupBytesSaved = 0, rleBytesSaved = 0, fontPrunedBytes = 0;
+    let dedupBytesSaved = 0, rleBytesSaved = 0, lz4BytesSaved = 0, fontPrunedBytes = 0;
 
     for (const origOff of sortedUniq) {
       const origEnd = nextMap.get(origOff);
@@ -666,11 +929,35 @@
           break;
         }
       }
-      if (enableRleDedup && !(working.length >= 5 && (working[4] & 0x08) !== 0)) {
-        const opt = optimizeStandardSprite(working);
-        if (opt.length < working.length) {
-          rleBytesSaved += working.length - opt.length;
-          working = opt;
+      const isEye = sids.some((sid) => eyeSids.has(sid));
+      const isChar = sids.some((sid) => charSids.has(sid));
+
+      if (enableRleDedup && !isEye) {
+        const isW3 = working.length >= 5 && (working[4] & 0x08) !== 0;
+        if (isW3) {
+          const opt = dedupLz4Sprite(working);
+          if (opt.length < working.length) {
+            lz4BytesSaved += working.length - opt.length;
+            working = opt;
+          }
+        } else if (working.length >= 5 && (working[4] & 0x20) !== 0) {
+          const rleOpt = optimizeStandardSprite(working);
+          const best = rleOpt.length < working.length ? rleOpt : working;
+          const rleGain = working.length - best.length;
+          if (sec1HasLz4 && (!isChar || enableWave3Lz4Chars)) {
+            const lz4Opt = optimizeSpriteToLz4(working);
+            if (lz4Opt.length < best.length) {
+              lz4BytesSaved += best.length - lz4Opt.length;
+              rleBytesSaved += rleGain;
+              working = lz4Opt;
+            } else {
+              rleBytesSaved += rleGain;
+              working = best;
+            }
+          } else {
+            rleBytesSaved += rleGain;
+            working = best;
+          }
         }
       }
       const aligned = (working.length + 3) & ~3;
@@ -699,7 +986,7 @@
     for (const b of newBlobs) { out.set(b, pos); pos += b.length; }
     return {
       sec1: out,
-      stats: { sprite_count: nSpr, dedup_bytes_saved: dedupBytesSaved, rle_bytes_saved: rleBytesSaved, font_pruned_bytes: fontPrunedBytes },
+      stats: { sprite_count: nSpr, dedup_bytes_saved: dedupBytesSaved, rle_bytes_saved: rleBytesSaved, lz4_bytes_saved: lz4BytesSaved, font_pruned_bytes: fontPrunedBytes },
     };
   }
 
@@ -1705,6 +1992,15 @@
 
     const languageSizes = sec2Arc.sections.map((s, i) => [ALL_LANG_CODES[i] || '?', s.raw_sz]);
     const hasActiveTbl12 = tbls[12] ? tbls[12].some((b) => b !== 0) : false;
+    let hasLz4Sprites = false;
+    for (let i = 0; i < offs.length; i++) {
+      const o = offs[i];
+      const nxt = i + 1 < offs.length ? offs[i + 1] : sec1.length;
+      if (nxt - o >= 5 && (sec1[o + 4] & 0x08) !== 0) {
+        hasLz4Sprites = true;
+        break;
+      }
+    }
 
     return {
       edition: mylab ? 'Tamagotchi MyLab (128x160 Companion)' : detectEdition(rom, spriteCount, wave),
@@ -1713,9 +2009,13 @@
       sha256: await sha256Hex(rom),
       xip_used_bytes: xipUsed,
       xip_slack_bytes: xipSlack,
+      arc2_offset: arcOff,
+      save_area_start: saveStart,
+      flash_budget_bytes: Math.max(0, saveStart - arcOff),
       arc2_total_bytes: arc.totalSize,
       arc2_checksum_ok: arc.checksumOk,
       sprite_count: spriteCount,
+      has_lz4_sprites: hasLz4Sprites,
       language_count: sec2Arc.sections.length,
       language_sizes: languageSizes,
       font_total_bytes: fontTotal,
@@ -1921,10 +2221,14 @@
     const { sec0: newSec0, saved: sec0Saved } = opts.compact_arc2
       ? stripDeadSec0Tables(origArc.sections[0].data)
       : { sec0: origArc.sections[0].data.slice(), saved: 0 };
+    const enableW3Lz4Chars = opts.wave3_lz4_all_sprites !== false;
     const { newSec2, fontKeepSets, stats: locStats } = buildPrunedLocale(newSec0, origArc.sections[2].data, opts.keep_languages, opts.prune_dead_glyphs);
     const { sec1: newSec1, stats: sec1Stats } = (opts.compact_arc2 || fontKeepSets.size > 0)
-      ? compactSec1(origArc.sections[1].data, opts.compact_arc2, fontKeepSets)
-      : { sec1: origArc.sections[1].data.slice(), stats: { sprite_count: rd32(origArc.sections[1].data, 0) / 4, dedup_bytes_saved: 0, rle_bytes_saved: 0, font_pruned_bytes: 0 } };
+      ? compactSec1(origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, fontKeepSets)
+      : { sec1: origArc.sections[1].data.slice(), stats: { sprite_count: rd32(origArc.sections[1].data, 0) / 4, dedup_bytes_saved: 0, rle_bytes_saved: 0, lz4_bytes_saved: 0, font_pruned_bytes: 0 } };
+    if (sec1Stats.lz4_bytes_saved > 0) {
+      hooksApplied.push(`Wave-3 native 0x08 LZ4 sprite compaction (+${Math.round(sec1Stats.lz4_bytes_saved / 1024)} KB; eye lengths preserved)`);
+    }
 
     const rebuiltSecs = [
       [origArc.sections[0].sec_id, newSec0],
@@ -1983,6 +2287,7 @@
         new_arc2_bytes: verifiedArc.totalSize,
         sec0_bytes_saved: sec0Saved,
         sec1_rle_bytes_saved: sec1Stats.rle_bytes_saved,
+        sec1_lz4_bytes_saved: sec1Stats.lz4_bytes_saved,
         sec1_dedup_bytes_saved: sec1Stats.dedup_bytes_saved,
         sec1_font_bytes_saved: sec1Stats.font_pruned_bytes,
         sec2_lang_bytes_saved: locStats.sec2_bytes_saved,
@@ -1997,6 +2302,373 @@
     };
   }
 
+  /* ---- Live Exact Per-ROM Space Analyzer (0-byte delta vs patchRom) ---- */
+  function createSpaceAnalyzer(origRom) {
+    validateSonixRom(origRom);
+    const mylab = isMyLabRom(origRom);
+    const arcOff = mylab ? MYLAB_MAIN_ARC2_OFFSET : ARC2_MAIN_OFFSET;
+    const saveStart = mylab ? MYLAB_SAVE_AREA_START : SAVE_AREA_START;
+    const flashBudget = Math.max(0, saveStart - arcOff);
+    const origArc = parseArc2(origRom, arcOff);
+    const origSec0 = origArc.sections[0].data;
+    const origSec1 = origArc.sections[1].data;
+    const origSec2 = origArc.sections[2].data;
+    const nsec = origArc.sections.length;
+    const extraAlignedSum = origArc.sections.slice(3).reduce((acc, s) => acc + ((s.raw_sz + 3) & ~3), 0);
+
+    const { sec0: strippedSec0, saved: strippedSec0Saved } = stripDeadSec0Tables(origSec0);
+    const fonts = parseFontTables(origSec0);
+
+    const firstOff = rd32(origSec1, 0);
+    const nSpr = firstOff / 4;
+    const offs = new Uint32Array(nSpr);
+    const offToSids = new Map();
+    for (let i = 0; i < nSpr; i++) {
+      const o = rd32(origSec1, i * 4);
+      offs[i] = o;
+      let list = offToSids.get(o);
+      if (!list) { list = []; offToSids.set(o, list); }
+      list.push(i);
+    }
+    const sortedUniq = [...offToSids.keys()].sort((a, b) => a - b);
+    const nextMap = new Map();
+    for (let i = 0; i < sortedUniq.length; i++) {
+      nextMap.set(sortedUniq[i], i + 1 < sortedUniq.length ? sortedUniq[i + 1] : origSec1.length);
+    }
+    const sec1HasLz4 = sortedUniq.some((o) => (nextMap.get(o) - o) >= 5 && (origSec1[o + 4] & 0x08) !== 0);
+    const { charSids, eyeSids } = detectCharacterGroups(origSec1, offs, nextMap);
+
+    const fontSidSet = new Set(fonts.map((f) => f.spr_id));
+    const fontOffList = [];
+    const fontOffSet = new Set();
+    let nonFontRawAlignedSum = 0;
+    for (const origOff of sortedUniq) {
+      const sids = offToSids.get(origOff);
+      if (sids.some((sid) => fontSidSet.has(sid))) {
+        fontOffSet.add(origOff);
+        fontOffList.push({ origOff, sids });
+      } else {
+        const rawLen = nextMap.get(origOff) - origOff;
+        nonFontRawAlignedSum += (rawLen + 3) & ~3;
+      }
+    }
+    const nonFontOffs = sortedUniq.filter((o) => !fontOffSet.has(o));
+
+    // Exact XIP slack size measurement (independent of ARC2 save boundary)
+    let xipUsed = xipUsedEnd(origRom);
+    let xipSlackTotal = (XIP_FILE_END - XIP_FILE_START) - xipUsed;
+    if (mylab) {
+      let end = 0x87000;
+      while (end > 0 && origRom[MYLAB_XIP_FILE_START + end - 1] === 0xFF) end--;
+      xipSlackTotal = 0x87000 - end;
+    }
+    let syms = null;
+    try { syms = resolveSymbols(origRom); } catch (_) {}
+
+    function getEcoPayloadLen() {
+      if (cachedPayload) return cachedPayload.length;
+      if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) return decodeB64(EMBEDDED_PAYLOAD_B64).length;
+      return 5740;
+    }
+    function calcExactXipSlackAdded() {
+      const payLen = getEcoPayloadLen();
+      if (!syms) return payLen + 112;
+      let curVa = syms.xip_slack_va;
+      const fillBursts = syms.fb_height >= 160 ? 0x500 : 0x400;
+      curVa += buildFillFb(fillBursts).length;
+      curVa += buildLayer0Trampoline(curVa, syms.xip_slack_va, syms.fb_layer0_ret).length;
+      if (syms.dma_clear_entry !== null && syms.fn_fb_get_ptr !== 0) {
+        curVa += buildDmaLcdClear(curVa, syms.fn_fb_zero_fill, syms.fn_fb_get_ptr, syms.fn_dma_start, syms.fn_dma_busy).length;
+      }
+      if (syms.pram_main_mode) curVa += 8;
+      curVa += 8;
+      while ((curVa & 3) !== 0) curVa++;
+      return (curVa - syms.xip_slack_va) + payLen;
+    }
+
+    let cancelled = false;
+    let warming = false;
+    let warmed = false;
+    let warmProgress = 0;
+
+    // Precomputed non-font modes once warmUp completes
+    let modeSafe = null;
+    let modeMax = null;
+
+    function buildModeFromPacked(packedArr, rleArr, lz4Arr) {
+      const blobDedup = new BytesMap();
+      let bytesAfterDedup = 0, rleSaved = 0, lz4Saved = 0, dedupSaved = 0;
+      for (let i = 0; i < packedArr.length; i++) {
+        const w = packedArr[i];
+        rleSaved += rleArr[i];
+        lz4Saved += lz4Arr[i];
+        if (blobDedup.get(w) !== undefined) {
+          dedupSaved += w.length;
+        } else {
+          blobDedup.set(w, 1);
+          bytesAfterDedup += w.length;
+        }
+      }
+      return { blobDedup, bytesAfterDedup, rleSaved, lz4Saved, dedupSaved };
+    }
+
+    async function warmUp(onProgress) {
+      if (warmed || warming) return;
+      warming = true;
+      try { await loadEcoPayload(); } catch (_) {}
+
+      const n = nonFontOffs.length;
+      const safeBlobs = new Array(n);
+      const safeRle = new Int32Array(n);
+      const safeLz4 = new Int32Array(n);
+      const maxBlobs = sec1HasLz4 ? new Array(n) : safeBlobs;
+      const maxRle = sec1HasLz4 ? new Int32Array(n) : safeRle;
+      const maxLz4 = sec1HasLz4 ? new Int32Array(n) : safeLz4;
+
+      const yieldFrame = () => new Promise((res) => setTimeout(res, 0));
+      let lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+      for (let idx = 0; idx < n; idx++) {
+        if (cancelled) { warming = false; return; }
+        const origOff = nonFontOffs[idx];
+        const origEnd = nextMap.get(origOff);
+        const sids = offToSids.get(origOff);
+        const rawLen = origEnd - origOff;
+        let working = origRom ? origSec1.subarray(origOff, origEnd) : origSec1;
+        const isEye = sids.some((sid) => eyeSids.has(sid));
+        const isChar = sids.some((sid) => charSids.has(sid));
+
+        if (!isEye && working.length >= 5) {
+          if ((working[4] & 0x08) !== 0) {
+            const opt = dedupLz4Sprite(working);
+            if (opt.length < working.length) {
+              safeLz4[idx] = working.length - opt.length;
+              working = opt;
+            }
+          } else if ((working[4] & 0x20) !== 0) {
+            const rleOpt = optimizeStandardSprite(working);
+            const best = rleOpt.length < working.length ? rleOpt : working;
+            const rleGain = working.length - best.length;
+            if (sec1HasLz4) {
+              const lz4Opt = optimizeSpriteToLz4(working);
+              if (lz4Opt.length < best.length) {
+                const lzGain = best.length - lz4Opt.length;
+                if (!isChar) {
+                  safeRle[idx] = rleGain;
+                  safeLz4[idx] = lzGain;
+                  working = lz4Opt;
+                } else {
+                  // Char sprite: safe mode keeps DP-RLE8, max mode switches to 0x08 LZ4
+                  let safeAligned = best;
+                  const sPad = (best.length + 3) & ~3;
+                  if (sPad !== best.length) { safeAligned = new Uint8Array(sPad); safeAligned.set(best); }
+                  safeBlobs[idx] = safeAligned;
+                  safeRle[idx] = rleGain;
+
+                  let maxAligned = lz4Opt;
+                  const mPad = (lz4Opt.length + 3) & ~3;
+                  if (mPad !== lz4Opt.length) { maxAligned = new Uint8Array(mPad); maxAligned.set(lz4Opt); }
+                  maxBlobs[idx] = maxAligned;
+                  maxRle[idx] = rleGain;
+                  maxLz4[idx] = lzGain;
+                }
+              } else {
+                safeRle[idx] = rleGain;
+                working = best;
+              }
+            } else {
+              safeRle[idx] = rleGain;
+              working = best;
+            }
+          }
+        }
+
+        if (!safeBlobs[idx]) {
+          const aligned = (working.length + 3) & ~3;
+          let padded = working;
+          if (aligned !== working.length) { padded = new Uint8Array(aligned); padded.set(working); }
+          safeBlobs[idx] = padded;
+        }
+        if (sec1HasLz4 && maxBlobs[idx] === undefined) {
+          maxBlobs[idx] = safeBlobs[idx];
+          maxRle[idx] = safeRle[idx];
+          maxLz4[idx] = safeLz4[idx];
+        }
+
+        if ((idx & 31) === 31 || idx + 1 === n) {
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          warmProgress = Math.round(((idx + 1) / n) * 100);
+          if (onProgress) onProgress(warmProgress);
+          if (now - lastYield >= 14 && idx + 1 < n) {
+            await yieldFrame();
+            lastYield = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          }
+        }
+      }
+
+      if (cancelled) { warming = false; return; }
+      modeSafe = buildModeFromPacked(safeBlobs, safeRle, safeLz4);
+      modeMax = sec1HasLz4 ? buildModeFromPacked(maxBlobs, maxRle, maxLz4) : modeSafe;
+      warmed = true;
+      warming = false;
+      warmProgress = 100;
+      if (onProgress) onProgress(100);
+    }
+
+    function computeFontContribution(fontKeepSets, enableCompact, enableCharLz4, dedupMap) {
+      let fontBytes = 0, fontPrunedSaved = 0, fontRleSaved = 0, fontLz4Saved = 0, fontDedupSaved = 0;
+      const fontSeen = new BytesMap();
+      for (const { origOff, sids } of fontOffList) {
+        let working = origSec1.subarray(origOff, nextMap.get(origOff));
+        for (const sid of sids) {
+          if (fontKeepSets.has(sid)) {
+            const pruned = pruneFontSpriteFrames(working, fontKeepSets.get(sid));
+            if (pruned.length < working.length) {
+              fontPrunedSaved += working.length - pruned.length;
+              working = pruned;
+            }
+            break;
+          }
+        }
+        if (enableCompact) {
+          const isEye = sids.some((sid) => eyeSids.has(sid));
+          const isChar = sids.some((sid) => charSids.has(sid));
+          if (!isEye && working.length >= 5) {
+            if ((working[4] & 0x08) !== 0) {
+              const opt = dedupLz4Sprite(working);
+              if (opt.length < working.length) {
+                fontLz4Saved += working.length - opt.length;
+                working = opt;
+              }
+            } else if ((working[4] & 0x20) !== 0) {
+              const rleOpt = optimizeStandardSprite(working);
+              const best = rleOpt.length < working.length ? rleOpt : working;
+              const rleGain = working.length - best.length;
+              if (sec1HasLz4 && (!isChar || enableCharLz4)) {
+                const lz4Opt = optimizeSpriteToLz4(working);
+                if (lz4Opt.length < best.length) {
+                  fontLz4Saved += best.length - lz4Opt.length;
+                  fontRleSaved += rleGain;
+                  working = lz4Opt;
+                } else {
+                  fontRleSaved += rleGain;
+                  working = best;
+                }
+              } else {
+                fontRleSaved += rleGain;
+                working = best;
+              }
+            }
+          }
+        }
+        const aligned = (working.length + 3) & ~3;
+        let padded = working;
+        if (aligned !== working.length) { padded = new Uint8Array(aligned); padded.set(working); }
+        if (enableCompact) {
+          if ((dedupMap && dedupMap.get(padded) !== undefined) || fontSeen.get(padded) !== undefined) {
+            fontDedupSaved += padded.length;
+            continue;
+          }
+          fontSeen.set(padded, 1);
+        }
+        fontBytes += padded.length;
+      }
+      return { fontBytes, fontPrunedSaved, fontRleSaved, fontLz4Saved, fontDedupSaved };
+    }
+
+    function compute(opts) {
+      const wantXip = opts.profile !== 'space_compactor' && (opts.power_core || opts.fine_ui_eco);
+      const xipAdded = wantXip ? calcExactXipSlackAdded() : 0;
+
+      const sec0 = opts.compact_arc2 ? strippedSec0 : origSec0;
+      const sec0Saved = opts.compact_arc2 ? strippedSec0Saved : 0;
+      const { newSec2, fontKeepSets, stats: locStats } = buildPrunedLocale(
+        sec0,
+        origSec2,
+        opts.keep_languages,
+        opts.prune_dead_glyphs
+      );
+      const enableW3CharLz4 = opts.wave3_lz4_all_sprites !== false;
+
+      let sec1Len = origSec1.length;
+      let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0;
+      let isExact = true;
+
+      if (!opts.compact_arc2 && fontKeepSets.size === 0) {
+        sec1Len = origSec1.length;
+      } else if (!opts.compact_arc2) {
+        const fc = computeFontContribution(fontKeepSets, false, false, null);
+        sec1Len = firstOff + nonFontRawAlignedSum + fc.fontBytes;
+        fontSaved = fc.fontPrunedSaved;
+      } else if (warmed && modeSafe && modeMax) {
+        const mode = enableW3CharLz4 ? modeMax : modeSafe;
+        const fc = computeFontContribution(fontKeepSets, true, enableW3CharLz4, mode.blobDedup);
+        sec1Len = firstOff + mode.bytesAfterDedup + fc.fontBytes;
+        rleSaved = mode.rleSaved + fc.fontRleSaved;
+        lz4Saved = mode.lz4Saved + fc.fontLz4Saved;
+        dedupSaved = mode.dedupSaved + fc.fontDedupSaved;
+        fontSaved = fc.fontPrunedSaved;
+      } else {
+        // Pre-warmup immediate estimate using exact locale + font pruning + wave compaction baseline
+        isExact = false;
+        const fc = computeFontContribution(fontKeepSets, false, false, null);
+        const estCompaction = mylab ? 365000 : (sec1HasLz4 ? (enableW3CharLz4 ? 1730000 : 715000) : (nSpr < 1900 ? 310000 : 570000));
+        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + nonFontRawAlignedSum + fc.fontBytes - estCompaction);
+        rleSaved = estCompaction;
+        fontSaved = fc.fontPrunedSaved;
+      }
+
+      const newArcBytes = 16 + nsec * 16 + ((sec0.length + 3) & ~3) + ((sec1Len + 3) & ~3) + ((newSec2.length + 3) & ~3) + extraAlignedSum;
+      const origArcBytes = origArc.totalSize;
+      const origFree = Math.max(0, saveStart - (arcOff + origArcBytes));
+      const newArcEnd = arcOff + newArcBytes;
+      const newFree = Math.max(0, saveStart - newArcEnd);
+      const arc2Reclaimed = origArcBytes - newArcBytes;
+
+      let charLz4ExtraSaved = 0;
+      if (sec1HasLz4 && opts.compact_arc2 && warmed && modeSafe && modeMax) {
+        const safeNonFont = modeSafe.bytesAfterDedup;
+        const maxNonFont = modeMax.bytesAfterDedup;
+        charLz4ExtraSaved = Math.max(0, safeNonFont - maxNonFont);
+      } else if (sec1HasLz4) {
+        charLz4ExtraSaved = 1001260;
+      }
+
+      return {
+        exact: isExact,
+        warming,
+        warmProgress,
+        has_lz4_sprites: sec1HasLz4,
+        mylab,
+        arc2_offset: arcOff,
+        save_area_start: saveStart,
+        flash_budget_bytes: flashBudget,
+        orig_arc2_bytes: origArcBytes,
+        new_arc2_bytes: newArcBytes,
+        orig_free_bytes: origFree,
+        free_flash_before_saves: newFree,
+        arc2_reclaimed_bytes: arc2Reclaimed,
+        sec0_bytes_saved: sec0Saved,
+        sec1_rle_bytes_saved: rleSaved,
+        sec1_lz4_bytes_saved: lz4Saved,
+        sec1_dedup_bytes_saved: dedupSaved,
+        sec1_font_bytes_saved: fontSaved,
+        sec2_lang_bytes_saved: locStats.sec2_bytes_saved,
+        char_lz4_extra_saved: charLz4ExtraSaved,
+        xip_slack_added_bytes: xipAdded,
+        xip_slack_total_bytes: xipSlackTotal,
+        total_space_saved_bytes: arc2Reclaimed - xipAdded,
+      };
+    }
+
+    return {
+      warmUp,
+      cancel() { cancelled = true; },
+      isWarmed() { return warmed; },
+      compute,
+    };
+  }
+
   root.ParadiseEcoEngine = {
     ALL_LANG_CODES,
     ROM_SIZE,
@@ -2004,6 +2676,7 @@
     inspectRom,
     patchRom,
     resolveSymbols,
+    createSpaceAnalyzer,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.ParadiseEcoEngine;
 })(typeof window !== 'undefined' ? window : globalThis);

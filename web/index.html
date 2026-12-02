@@ -15,7 +15,7 @@
       <div class="brand">
         <img class="brand-logo" src="./assets/logo.svg" width="46" height="46" alt="" aria-hidden="true">
         <div>
-          <h1>Paradise Eco <span class="ver-pill">v1.2.0</span></h1>
+          <h1>Paradise Eco <span class="ver-pill">v1.3.0</span></h1>
           <p>Power Optimizer, Multi-Language Compactor &amp; USB-UART Flasher</p>
         </div>
       </div>
@@ -91,10 +91,21 @@
                 <input id="opt-compact-arc2" type="checkbox" switch checked>
                 <div>
                   <div class="opt-title">Lossless ARC2 Sprite Compaction</div>
-                  <div class="opt-desc">Wave-3 safe DP-RLE8 packing + duplicate sprite dedup + dead zero-table strip</div>
+                  <div class="opt-desc">DP-RLE8 packing + duplicate sprite/LZ4-frame dedup + dead zero-table strip</div>
                 </div>
               </div>
               <span class="opt-val" id="val-arc2-est">+410 KB</span>
+            </label>
+
+            <label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
+              <div class="opt-left">
+                <input id="opt-wave3-lz4" type="checkbox" switch checked>
+                <div>
+                  <div class="opt-title">Wave-3 Max LZ4 Compression</div>
+                  <div class="opt-desc">Packs all Wave-3 sprites (incl. characters; eye length preserved) with native 0x08 LZ4 — uncheck for Wave 1/2 Playdate</div>
+                </div>
+              </div>
+              <span class="opt-val" id="val-lz4-est">+1.31 MB</span>
             </label>
 
             <label class="opt-pill" for="opt-prune-fonts">
@@ -145,7 +156,10 @@
           <div class="meter-block">
             <div class="meter-head">
               <span id="budget-title">16 MiB Flash Space (Before Saves)</span>
-              <span class="meter-highlight" id="free-highlight">Load a ROM to calculate</span>
+              <span class="meter-highlight">
+                <span id="free-highlight">Load a ROM to calculate</span>
+                <span class="meter-badge preview" id="space-mode-badge">Preview</span>
+              </span>
             </div>
             <div class="meter-track" role="img" aria-label="Flash memory allocation bar">
               <div class="seg-used" id="seg-used" style="width: 72%"></div>
@@ -153,9 +167,13 @@
               <div class="seg-free" id="seg-free" style="width: 17%"></div>
             </div>
             <div class="legend">
-              <span id="leg-used">■ Firmware</span>
+              <span id="leg-used">■ ARC2</span>
               <span class="leg-saved" id="leg-saved">■ Reclaimed</span>
-              <span class="leg-free" id="leg-free">■ Free for Paramix / Mods</span>
+              <span class="leg-free" id="leg-free">■ Free Before Saves</span>
+            </div>
+            <div class="xip-meta" id="xip-meta">
+              <span id="xip-used-info">XIP Code Slack: Load ROM to inspect</span>
+              <span id="xip-delta-info"></span>
             </div>
           </div>
 

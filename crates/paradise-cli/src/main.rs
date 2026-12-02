@@ -65,6 +65,9 @@ enum Command {
         /// Disable lossless ARC2 sprite/table compaction
         #[arg(long)]
         no_compact: bool,
+        /// Keep Wave-3 character sprites in RLE8 instead of converting them to native 0x08 LZ4
+        #[arg(long)]
+        no_wave3_char_lz4: bool,
         /// Disable dead font glyph pruning
         #[arg(long)]
         no_font_prune: bool,
@@ -144,8 +147,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 println!("Edition:            {} ({})", info.edition, info.wave_label);
                 println!("SHA-256:            {}", info.sha256);
                 println!("XIP Used / Slack:   {} / {} B", info.xip_used_bytes, info.xip_slack_bytes);
+                println!("ARC2 Bounds:        0x{:06x}..0x{:06x} (budget {})", info.arc2_offset, info.save_area_start, fmt_mib(info.flash_budget_bytes));
                 println!("ARC2 Size:          {} (checksum: {})", fmt_mib(info.arc2_total_bytes), if info.arc2_checksum_ok { "OK" } else { "INVALID" });
-                println!("Sprites:            {}", info.sprite_count);
+                println!("Sprites:            {} (native LZ4 0x08: {})", info.sprite_count, info.has_lz4_sprites);
                 println!("Languages ({}):      {}", info.language_count, info.language_sizes.iter().map(|(c, sz)| format!("{c}:{}KB", sz / 1024)).collect::<Vec<_>>().join(" "));
                 println!("Font Assets:        {} KB", info.font_total_bytes / 1024);
                 println!("Free Before Saves:  {}", fmt_mib(info.free_flash_before_saves));
@@ -159,6 +163,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             profile,
             keep_langs,
             no_compact,
+            no_wave3_char_lz4,
             no_font_prune,
             no_eco_ui,
             json,
@@ -170,6 +175,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 power_core: prof != PatchProfile::SpaceCompactor,
                 fine_ui_eco: prof == PatchProfile::SafeMaxV3 && !no_eco_ui,
                 compact_arc2: !no_compact,
+                wave3_lz4_all_sprites: !no_wave3_char_lz4,
                 prune_dead_glyphs: !no_font_prune,
                 keep_languages: parse_langs(&keep_langs),
             };
@@ -189,9 +195,10 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     report.total_space_saved_bytes as f64 / 1024.0
                 );
                 println!(
-                    "  Breakdown:        sec0={} B, RLE={} B, dedup={} B, fonts={} B, langs={} B",
+                    "  Breakdown:        sec0={} B, RLE={} B, LZ4={} B, dedup={} B, fonts={} B, langs={} B",
                     report.sec0_bytes_saved,
                     report.sec1_rle_bytes_saved,
+                    report.sec1_lz4_bytes_saved,
                     report.sec1_dedup_bytes_saved,
                     report.sec1_font_bytes_saved,
                     report.sec2_lang_bytes_saved
