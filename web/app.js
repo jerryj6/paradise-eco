@@ -159,28 +159,22 @@
   }
 
   function refreshImpactStats(opts) {
-    if (!opts.power_core) {
-      el.statPower.textContent = '0%';
-      el.statPowerDetail.textContent = 'Stock firmware path';
-      el.statPower.title = 'The Power Engine is disabled, so this build uses the stock power path.';
-      el.statDma.textContent = 'Stock';
-      el.statDmaDetail.textContent = 'Full-frame stock updates';
-      el.statDma.title = 'The Power Engine is disabled, so LCD traffic uses the stock full-frame path.';
-      return;
-    }
+    const scalesClock = opts.power_core && opts.profile === 'safe_max_v3';
+    // Sonix SNC7340 datasheet, table 6–4 (Core 0 CoreMark, typical supply current).
+    // https://www.sonix.com.tw/files/1/3B1D672B0FE3BBF4E060007F01005641#page=80
+    const clockSavings = Math.round((1 - 1.58 / 12) * 100);
+    el.statPower.textContent = scalesClock ? `~${clockSavings}%` : '0%';
+    el.statPowerDetail.textContent = scalesClock ? 'Dimmed MAX idle' : 'Stock clock';
+    el.statPower.title = scalesClock
+      ? 'Sonix typical MCU draw is 1.58 mA at 12 MHz IHRC versus 12 mA at 96 MHz PLL under CoreMark. This estimate covers the clock change.'
+      : 'This estimate covers clock scaling. The stock clock is retained in this build.';
 
-    if (opts.profile === 'safe_max_v3') {
-      el.statPower.textContent = '~82–87%';
-      el.statPowerDetail.textContent = 'Dim-idle MCU estimate';
-      el.statPower.title = 'Estimated MCU draw reduction in dimmed MAX idle (~1.6 mA vs ~9–12 mA).';
-    } else {
-      el.statPower.textContent = '~74–80%';
-      el.statPowerDetail.textContent = 'CPU-time estimate';
-      el.statPower.title = 'Estimated CPU active-time reduction from WFI clock gating (100% to 19.7–26.2%).';
-    }
-    el.statDma.textContent = '−76.7%';
-    el.statDmaDetail.textContent = '32-strip dirty updates';
-    el.statDma.title = 'Estimated SPI0 LCD DMA traffic reduction from dirty-strip partial updates.';
+    const oneStripSavings = 100 * (1 - 1 / 32);
+    el.statDma.textContent = opts.power_core ? `${oneStripSavings.toFixed(1)}%` : '0%';
+    el.statDmaDetail.textContent = opts.power_core ? 'One strip vs. full' : 'Full frames';
+    el.statDma.title = opts.power_core
+      ? 'One changed strip sends 1/32 of a full frame. Savings depend on how many rows the update covers.'
+      : 'The stock LCD path sends full frames.';
   }
 
   function refreshUI() {
@@ -316,7 +310,6 @@
     const token = ++state.analyzerToken;
     state.romBytes = null;
     state.inspection = null;
-    refreshImpactStats(buildPatchOptions());
     el.btnBuild.disabled = el.btnFlash.disabled = el.dialogRunFlash.disabled = true;
     try {
       if (state.spaceAnalyzer) {

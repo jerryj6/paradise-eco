@@ -850,23 +850,23 @@
       } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
 
       // The applet may still be at 921600 baud from an earlier session.
-      if (io.setBaud) {
-        try {
-          await io.setBaud(FAST_BAUD);
-          link.clear();
-          try {
-            await dev.hello(1500);
-            dev.info.baud_rate = FAST_BAUD;
-            return dev;
-          } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
-          await io.setBaud(BAUD);
-          link.clear();
-        } catch (e) {
-          if (!(e instanceof TimeoutError)) throw e;
-          try { await io.setBaud(BAUD); } catch (_) {}
-          link.clear();
-        }
+      let fastPortOpen = false;
+      try {
+        await io.setBaud(FAST_BAUD);
+        fastPortOpen = true;
+      } catch (_) {
+        // Adapters that reject the optional rate can still use the download screen.
       }
+      if (fastPortOpen) {
+        link.clear();
+        try {
+          await dev.hello(1500);
+          dev.info.baud_rate = FAST_BAUD;
+          return dev;
+        } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+      }
+      await io.setBaud(BAUD);
+      link.clear();
 
       // Probe download screen
       let ok = false;
