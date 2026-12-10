@@ -1,7 +1,7 @@
 <div align="center">
   <img src="web/assets/logo.svg" width="84" height="84" alt="Paradise Eco logo">
   <h1>Paradise Eco</h1>
-  <p><strong>Power optimizer, selective multi-language space compactor &amp; USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.</strong></p>
+  <p><strong>Power optimizer, Quality-of-Life mods, selective multi-language space compactor &amp; USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.</strong></p>
 
   <p>
     <img src="https://img.shields.io/github/v/release/jerryj6/paradise-eco?style=flat-square&color=E6009E&label=Release" alt="Release">
@@ -30,6 +30,25 @@ The default Space Compactor leaves the power code and stock font glyphs in place
 
 **Prune Fonts** is optional. It removes glyph frames based on static text in the retained languages. Keep stock glyphs for coverage of player names, visitors, and DLC.
 
+## Quality of Life (Paradise Wave 1, 2, 3)
+
+Every Paradise Quality-of-Life mod can be toggled on or off individually before flashing in Studio (or applied together with **Balanced Pack** / `--qol-balanced`). Menu-backed options are adjusted directly on the device inside Bandai's native **`SETTINGS -> ECO`** menu and persist across battery pulls and reboots.
+
+| Feature | CLI Flag | On-Device (`SETTINGS -> ECO`) | What It Does |
+|---|---|---|---|
+| **Wake Catch-Up Fix** | `--qol-wake-fix` | Automatic | Blocks Bandai's `EM_REQ_WAKE` retroactive `06:00` catch-up care-miss spike on wakeup. |
+| **Auto Tama Sitter** | `--qol-auto-sitter` | `SITTER` (`OFF` / `300G` / `FREE`) | Automatically calls Tama Sitter if morning care is missed before care errors stack up. |
+| **Same-Day Sitter Day-Pass** | `--qol-day-pass` | Automatic | Caps Tama Sitter fees at `300 GP` once per calendar day so cancelling and re-booking later costs `0G`. |
+| **Sleep-In Schedule** | `--qol-wake-shift` | `WAKE` (`STOCK` / `+1H..+4H`) | Shifts the pet's daytime wake/sleep schedule later without changing the real-time clock. |
+| **No Sitter Penalty** | `--qol-no-sitter-penalty` | Automatic | Removes the `-5` happiness penalty when Tama Sitter times out at `19:00`. |
+| **Care-Call Alert Volume** | `--qol-alert-volume` | `ALERT` (`OFF`, `10%..100%`) | 11-step care-call volume matching Fine Sound (`fine_vol_lut[11]`), independent of main `SOUND` volume. |
+| **Care &amp; Battery HUD** | `--qol-telemetry-hud` | `BATT`, `MISS`, `FUEL` | Read-only live battery (% and voltage), care-miss count, and bio-fuel level inside `SETTINGS -> ECO`. |
+| **Travel Freeze** | `--qol-travel-freeze` | `FREEZE` (`OFF` / `ON`) | Pauses all pet stat decay when needed without removing batteries. |
+
+<p align="center">
+  <img src="docs/screenshots/app-main.png" width="760" alt="Paradise Eco Studio Quality of Life pre-flash controls">
+</p>
+
 ## Flashing and Saves
 
 - Normal direct flashing compares the image's boot and loader regions with the connected device, then excludes those sectors from the write plan. Use your own device's dump as the input.
@@ -51,6 +70,8 @@ The default Space Compactor leaves the power code and stock font glyphs in place
 paradise-eco inspect stock.bin
 paradise-eco patch stock.bin -o compact.bin --keep-langs EN,ZH
 paradise-eco patch stock.bin -o eco.bin --profile safe-max-v3 --keep-langs JP,EN
+paradise-eco patch stock.bin -o qol.bin --profile safe-max-v3 --keep-langs EN --qol-balanced
+paradise-eco patch stock.bin -o custom.bin --profile safe-max-v3 --qol-auto-sitter --qol-day-pass --qol-wake-shift --qol-alert-volume
 paradise-eco patch stock.bin -o max.bin --max-compaction
 
 paradise-eco ports
