@@ -78,6 +78,33 @@ enum Command {
         /// Disable 16-step Brightness / 11-step Sound / ECO menu UI (power core only)
         #[arg(long)]
         no_eco_ui: bool,
+        /// Apply the balanced Quality-of-Life preset (wake catch-up fix, Auto-Sitter menu, Day Pass, Sleep-In menu, no penalty, Alert Volume menu, HUD, Travel Freeze)
+        #[arg(long)]
+        qol_balanced: bool,
+        /// Fix Bandai's EM_REQ_WAKE retroactive 06:00 catch-up drain bug
+        #[arg(long)]
+        qol_wake_fix: bool,
+        /// Enable Auto Tama Sitter menu in on-device ECO settings (OFF / 300G / FREE)
+        #[arg(long)]
+        qol_auto_sitter: bool,
+        /// Cap Sitter fees at 300 GP once per calendar day across same-day re-bookings
+        #[arg(long)]
+        qol_day_pass: bool,
+        /// Enable Sleep-In Schedule menu in on-device ECO settings (STOCK / +1H..+4H)
+        #[arg(long)]
+        qol_wake_shift: bool,
+        /// Remove the -5 happiness penalty when Sitter times out at 19:00
+        #[arg(long)]
+        qol_no_sitter_penalty: bool,
+        /// Enable independent Care-Call Alert Volume menu in on-device ECO settings (11 steps: OFF, 10%..100%, matching regular Sound)
+        #[arg(long)]
+        qol_alert_volume: bool,
+        /// Add live Battery % / Voltage, Care Miss & Bio-Fuel telemetry rows to the native ECO menu
+        #[arg(long)]
+        qol_telemetry_hud: bool,
+        /// Add an on-device Travel Freeze pause toggle to the native ECO menu
+        #[arg(long)]
+        qol_travel_freeze: bool,
         /// Emit machine-readable JSON report
         #[arg(long)]
         json: bool,
@@ -173,6 +200,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             max_compaction,
             prune_fonts,
             no_eco_ui,
+            qol_balanced,
+            qol_wake_fix,
+            qol_auto_sitter,
+            qol_day_pass,
+            qol_wake_shift,
+            qol_no_sitter_penalty,
+            qol_alert_volume,
+            qol_telemetry_hud,
+            qol_travel_freeze,
             json,
             ..
         } => {
@@ -186,6 +222,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 wave3_lz4_all_sprites: max_compaction,
                 prune_dead_glyphs: prune_fonts,
                 keep_languages: parse_langs(&keep_langs),
+                qol_wake_catchup_fix: qol_balanced || qol_wake_fix,
+                qol_auto_sitter: qol_balanced || qol_auto_sitter,
+                qol_sitter_day_pass: qol_balanced || qol_day_pass,
+                qol_wake_shift: qol_balanced || qol_wake_shift,
+                qol_no_sitter_penalty: qol_balanced || qol_no_sitter_penalty,
+                qol_alert_volume: qol_balanced || qol_alert_volume,
+                qol_telemetry_hud: qol_balanced || qol_telemetry_hud,
+                qol_travel_freeze: qol_balanced || qol_travel_freeze,
             };
             let (patched, report) = patch_rom(&data, &opts)?;
             fs::write(&output, &patched)?;

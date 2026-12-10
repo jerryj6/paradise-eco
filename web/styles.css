@@ -398,6 +398,22 @@ body {
   background: #F1F5FA;
 }
 
+.qol-mylab-note {
+  margin-bottom: 9px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 2px solid var(--rim);
+  background: #F4FAFF;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink-muted);
+}
+
+.bandai-card.qol-disabled #qol-pill-list {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
 .opt-title {
   display: block;
   font-size: 13.5px;
@@ -407,7 +423,9 @@ body {
 
 .opt-desc {
   display: block;
+  margin-top: 2px;
   font-size: 11.5px;
+  line-height: 1.38;
   color: var(--ink-muted);
   font-weight: 600;
 }

@@ -19,6 +19,32 @@
 #define FEAT_WAVE1_PRAM     (1u << 3) /* Wave 1 PRAM-main hooks (te_wait / dma_start / dma_busy / adc) */
 #define FEAT_MYLAB          (1u << 4) /* Tamagotchi MyLab (128x160 LCD, 60 Hz tick, 0..100 BL PWM, 5-item Settings) */
 
+/* ---- Pre-Flash QoL Feature Flags set in ECO_CFG.qol_flags ---- */
+#define QOL_F_WAKE_FIX      (1u << 0) /* Fix Bandai EM_REQ_WAKE retroactive-06:00 catch-up bug */
+#define QOL_F_AUTO_SITTER   (1u << 1) /* Auto-engage Sitter on wake (OFF/300G/FREE in ECO menu) */
+#define QOL_F_DAY_PASS      (1u << 2) /* Pay 300 GP at most once per day across re-bookings */
+#define QOL_F_WAKE_SHIFT    (1u << 3) /* Sleep-In biological shift (STOCK/+1H..+4H in ECO menu) */
+#define QOL_F_NO_PENALTY    (1u << 4) /* Remove -5 happiness penalty at Sitter 19:00 cutoff */
+#define QOL_F_ALERT_VOL     (1u << 5) /* Independent Care-Call Alert volume (OFF..100% in ECO menu) */
+#define QOL_F_TELEMETRY_HUD (1u << 6) /* Stock-styled BATT / MISS / FUEL rows in ECO menu */
+#define QOL_F_TRAVEL_FREEZE (1u << 7) /* Pause / Travel Freeze toggle in ECO menu */
+
+/* ---- Save Header Byte +1 (`save_base + 1`, `reg_save_cfg - 3`) Persistent QoL Bits ---- */
+/* Stock only uses bits [1:0]; bits [7:2] are unused across Wave 1, Wave 2, and Wave 3. */
+#define QOL_B_PAID_TODAY    (1u << 2)
+#define QOL_B_AUTO_TODAY    (1u << 3)
+#define QOL_B_TRAVEL_FREEZE (1u << 5)
+#define QOL_B_INIT_MAGIC    (1u << 6)
+#define QOL_B_DEFERRED_WAKE (1u << 7)
+
+/* ---- Save Header Byte +3 (`save_base + 3`, `reg_save_cfg - 1`) Persistent QoL Byte ---- */
+/* Verified 0 direct references in Wave 1, Wave 2, and Wave 3 XIP. */
+#define QOL_ALERT_VOL_SHIFT 0u       /* [3:0] 4-bit Alert Vol (0=OFF, 1=10%..10=100%, uses fine_vol_lut) */
+#define QOL_WAKE_HRS_SHIFT  4u       /* [6:4] 3-bit Sleep-In shift (0=STOCK, 1=+1H..4=+4H) */
+#define QOL_EXT_MAGIC       (1u << 7)
+
+#define V2_SITTER_SHIFT     27u      /* [28:27] 2-bit Auto-Sitter mode (0=OFF, 1=300G, 2=FREE) */
+
 /* ---- Fixed hardware MMIO addresses (SONiX SNC73410, identical across all waves) ---- */
 #define REG_CT2_TC          (*(volatile uint32_t *)0x40002008u)
 #define REG_CT2_MR1         (*(volatile uint32_t *)0x4000201Cu)
@@ -57,10 +83,17 @@
 #define V2_IDLE_SHIFT       23u      /* [24:23] 2-bit idle mode (0=MAX, 1=ECO, 2=STOCK) */
 #define V2_FPS_SHIFT        25u      /* [26:25] 2-bit active FPS (0=27, 1=20, 2=16) */
 
-#define STRIP_MAGIC_VAL     0x54414D41u /* 'TAMA' */
+#define STRIP_MAGIC_VAL     0x5441u     /* 'TA' */
 #define ECO_CFG_MAGIC       0x4F434550u /* 'PECO' */
 
 /* ---- ROM Function Pointer Typedefs ---- */
+typedef void *(*menu_create_fn)(void *spr_mgr, void *parent, uint8_t layout, uint16_t flags, int16_t count, const void *items, uint32_t bg_style);
+typedef void (*menu_set_cursor_fn)(void *menu, int16_t idx);
+typedef uint32_t (*menu_poll_fn)(void *menu, int16_t *out_sel);
+typedef uint32_t (*menu_is_ok_fn)(void *menu);
+typedef const uint16_t *(*str_lookup_fn)(uint32_t str_id);
+typedef void *(*malloc_fn)(uint32_t size, uint32_t flags);
+typedef void (*free_fn)(void *ptr);
 typedef uint32_t *(*timer_cfg_fn)(uint32_t idx);
 typedef void (*timer_apply_fn)(uint32_t idx);
 typedef void (*timer_stop_fn)(uint32_t idx, uint32_t ch);
@@ -80,6 +113,13 @@ typedef void (*set_next_scene_fn)(uint16_t sid);
 typedef uint16_t *(*menu_get_item_fn)(void *menu_obj);
 typedef void (*void_fn)(void);
 typedef uint32_t (*u32_void_fn)(void);
+typedef uint32_t (*u32_u32_fn)(uint32_t);
+typedef void (*rtc_read_fn)(void *rtc_buf);
+typedef uint32_t (*rtc_to_epoch_fn)(const void *rtc_buf);
+typedef void (*ev_done_fn)(uint32_t ev, uint32_t arg);
+typedef void (*care_tick_fn)(uint32_t ts_epoch, int32_t dt);
+typedef uint8_t *(*ptr_void_fn)(void);
+typedef void (*i32_fn)(int32_t);
 typedef void (*lcd_win_fn)(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
 typedef void (*lcd_rect_dma_fn)(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, const void *buf);
 
@@ -166,12 +206,51 @@ typedef struct __attribute__((packed, aligned(4))) {
     uint32_t reg_stock_cfg_byte;   /* 0x1FC: 0 (Paradise) or save_base+0x0C (MyLab BL/Vol stock byte) */
     uint32_t settings_menu_table_mylab[5 * 2]; /* 0x200 (40 B): 5x { str_id, scene_id } for MyLab */
     uint32_t fn_stock_bl_set;      /* 0x228: unmodified stock setter when Fine UI is off */
+
+    /* ---- QoL Extension (v8+, Paradise Wave 1/2/3 only; 0 on MyLab) ---- */
+    uint32_t qol_flags;            /* 0x22C: QOL_F_* pre-flash feature mask */
+    uint32_t qol_reserved;         /* 0x230: reserved (0) */
+    uint32_t reg_sitter_state;     /* 0x234: DAT_18000d08 */
+    uint32_t reg_care_miss;        /* 0x238: DAT_18000d16 */
+    uint32_t reg_bio_fuel;         /* 0x23C: DAT_18000d13 */
+    uint32_t reg_rtc_last;         /* 0x240: DAT_18000c00 (12 B) */
+    uint32_t reg_rtc_now;          /* 0x244: DAT_18001bec (12 B) */
+
+    uint32_t fn_batt_get;          /* 0x248: Q16.16 calibrated voltage */
+    uint32_t fn_get_gp;            /* 0x24C */
+    uint32_t fn_spend_gp;          /* 0x250 */
+    uint32_t fn_rtc_read;          /* 0x254 */
+    uint32_t fn_rtc_to_epoch;      /* 0x258 */
+    uint32_t fn_event_done;        /* 0x25C */
+    uint32_t fn_event_clear;       /* 0x260 */
+    uint32_t fn_event_req;         /* 0x264 */
+    uint32_t fn_get_chara_info;    /* 0x268 */
+    uint32_t fn_care_tick;         /* 0x26C */
+    uint32_t fn_daily_rollover;    /* 0x270 */
+    uint32_t fn_catchup_orig;      /* 0x274: 8B prologue trampoline for FUN_10012c90 */
+    uint32_t fn_add_happy;         /* 0x278: FUN_1000f23c */
+
+    char     str_qol_lbl[7][7];    /* 0x27C (49 B): SITTER, WAKE, ALERT, FREEZE, BATT, MISS, FUEL */
+    char     str_sitter_val[3][5]; /* 0x2AD (15 B): OFF, 300G, FREE */
+    char     str_wake_val[5][6];   /* 0x2BC (30 B): STOCK, +1H, +2H, +3H, +4H */
+    char     str_alert_val[11][5]; /* 0x2DA (55 B): OFF, 10%, 20%, ..., 100% */
+    char     str_onoff_val[2][4];  /* 0x311 (8 B): OFF, ON */
+    uint8_t  _pad1[3];             /* 0x319 (3 B): 4-byte align */
+
+    /* ---- Native Bandai OEM Menu Engine Pointers (v7+, Paradise Wave 1/2/3) ---- */
+    uint32_t fn_menu_create;       /* 0x31C */
+    uint32_t fn_menu_set_cursor;   /* 0x320 */
+    uint32_t fn_menu_poll;         /* 0x324 */
+    uint32_t fn_menu_is_ok;        /* 0x328 */
+    uint32_t fn_str_lookup;        /* 0x32C */
+    uint32_t fn_malloc;            /* 0x330 */
+    uint32_t fn_free;              /* 0x334 */
 } EcoConfig;
 
 __attribute__((section(".eco_cfg"), used))
 const EcoConfig ECO_CFG = {
     .magic = ECO_CFG_MAGIC,
-    .version = 5u,
+    .version = 9u,
     .feature_flags = FEAT_POWER_CORE | FEAT_FINE_UI_ECO,
     .bg_obj_id = 0x2BAu,
     .fine_bl_lut = { 4, 7, 10, 15, 20, 25, 30, 37, 45, 55, 68, 85, 110, 150, 220, 316 },
@@ -187,9 +266,9 @@ const EcoConfig ECO_CFG = {
         26, 0, 0x00, 0, 0, 0,
         49, 0, 0x00, 0, 0, 0,
     },
-    .str_dim_val   = { "3.0s", "4.5s", "6.0s", "10s", "15s", "OFF" },
-    .str_sleep_val = { "6.0s", "8.5s", "12s", "18s", "22.5s", "30s" },
-    .str_floor_val = { "LOW 3", "MID 5", "HI 8", "OFF" },
+    .str_dim_val   = { "3.0S", "4.5S", "6.0S", "10S", "15S", "OFF" },
+    .str_sleep_val = { "6.0S", "8.5S", "12S", "18S", "22.5S", "30S" },
+    .str_floor_val = { "LOW", "MID", "HI", "OFF" },
     .str_idle_val  = { "MAX", "ECO", "STOCK" },
     .str_fps_val   = { "27", "20", "16" },
     .str_pwr_lbl   = { "DIM", "SLEEP", "FLOOR", "IDLE", "FPS" },
@@ -204,6 +283,11 @@ const EcoConfig ECO_CFG = {
         74u, 0x21u,
         9u,  0x00u,
     },
+    .str_qol_lbl      = { "SITTER", "WAKE", "ALERT", "FREEZE", "BATT", "MISS", "FUEL" },
+    .str_sitter_val   = { "OFF", "300G", "FREE" },
+    .str_wake_val     = { "STOCK", "+1H", "+2H", "+3H", "+4H" },
+    .str_alert_val    = { "OFF", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%" },
+    .str_onoff_val    = { "OFF", "ON" },
 };
 
 /*
@@ -300,21 +384,22 @@ typedef uint32_t (*sram_clk_fn)(uint32_t to_ihrc, uint32_t sys0_base, uint32_t m
 
 /* ---- Reclaimed 256 B Scratch RAM Accessors ---- */
 typedef struct {
-    uint32_t strip_magic;      /* +0x00 */
-    uint8_t  win_y0;           /* +0x04 */
-    uint8_t  win_y1;           /* +0x05 */
-    uint8_t  adc_warmup;       /* +0x06 */
-    uint8_t  adc_state;        /* +0x07 */
-    uint8_t  adc_div;          /* +0x08 */
-    uint8_t  prev_idle;        /* +0x09 */
-    uint8_t  idmon_act;        /* +0x0A */
-    uint8_t  pwr_row;          /* +0x0B */
-    uint8_t  ihrc_act;         /* +0x0C: 1 while running on 12 MHz IHRC */
-    uint8_t  stub_loaded;      /* +0x0D: 1 once clk_stub copied to SRAM */
-    uint8_t  saved_syst_mhz;   /* +0x0E: SysTick MHz before IHRC (e.g. 96) */
-    uint8_t  adc_suspended;    /* +0x0F */
+    uint16_t strip_magic;      /* +0x00 */
+    uint8_t  win_y0;           /* +0x02 */
+    uint8_t  win_y1;           /* +0x03 */
+    uint8_t  adc_warmup;       /* +0x04 */
+    uint8_t  adc_state;        /* +0x05 */
+    uint8_t  adc_div;          /* +0x06 */
+    uint8_t  prev_idle;        /* +0x07 */
+    uint8_t  idmon_act;        /* +0x08 */
+    uint8_t  pwr_row;          /* +0x09 */
+    uint8_t  ihrc_act;         /* +0x0A: 1 while running on 12 MHz IHRC */
+    uint8_t  stub_loaded;      /* +0x0B: 1 once clk_stub copied to SRAM */
+    uint8_t  saved_syst_mhz;   /* +0x0C: SysTick MHz before IHRC (e.g. 96) */
+    uint8_t  adc_suspended;    /* +0x0D */
+    uint16_t saved_ct2_mr1;    /* +0x0E */
     uint32_t saved_ct2_mr3;    /* +0x10 */
-    uint32_t saved_ct2_mr1;    /* +0x14 */
+    uint32_t oem_str_buf;      /* +0x14: 384B heap buffer (12x16 u16 OEM glyph rows) */
     uint32_t strip_hash[32];   /* +0x18..0x97 (128 B) */
     uint32_t clk_stub[26];     /* +0x98..0xFF (104 B, executable Data SRAM) */
 } EcoScratch;
@@ -364,7 +449,7 @@ static uint32_t eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
             uint32_t mr1 = REG_CT2_MR1;
             if (mr3 >= 64u && mr3 <= 0x100000u) {
                 sc->saved_ct2_mr3 = mr3;
-                sc->saved_ct2_mr1 = mr1;
+                sc->saved_ct2_mr1 = (uint16_t)mr1;
                 uint32_t n_mr3 = mr3 >> 3;
                 uint32_t n_mr1 = mr1 >> 3;
                 REG_CT2_MR3 = n_mr3;
@@ -386,7 +471,7 @@ static uint32_t eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
         if (sc->saved_ct2_mr3 != 0u) {
             uint32_t o_mr3 = sc->saved_ct2_mr3;
             REG_CT2_MR3 = o_mr3;
-            REG_CT2_MR1 = sc->saved_ct2_mr1;
+            REG_CT2_MR1 = (uint32_t)sc->saved_ct2_mr1;
             if (REG_CT2_TC >= o_mr3) {
                 REG_CT2_TC = 0u;
             }
@@ -462,6 +547,8 @@ static void set_sprite_frame(uint32_t *spr_obj, uint32_t frame) {
 
 /* Forward declarations */
 void v2_idle_dim_hook(void);
+static void qol_ensure_init(const EcoConfig *c);
+static uint32_t qol_alert_vol_gain(const EcoConfig *c);
 
 /* ---- 1. 32-Strip Dirty-Bounding-Box Partial LCD Blit + Adaptive WFI ---- */
 
@@ -734,7 +821,13 @@ void v2_audio_systick_hook(void) {
     if (*snd_init == 0u || *snd_playing == 0u) {
         return;
     }
-    if (*reg32(c->reg_audio_gain) == 0u) {
+    volatile uint32_t *gain_p = reg32(c->reg_audio_gain);
+    uint32_t saved_gain = *gain_p;
+    uint32_t is_alert = ((c->feature_flags & FEAT_MYLAB) == 0u)
+        && ((c->qol_flags & QOL_F_ALERT_VOL) != 0u)
+        && (*reg16(c->reg_snd_tempo_div + 2u) == 3u);
+    uint32_t eff_gain = is_alert ? qol_alert_vol_gain(c) : saved_gain;
+    if (eff_gain == 0u) {
         ((timer_stop_fn)c->fn_timer_stop)(7u, 0u);
         *snd_playing = 0u;
         return;
@@ -744,7 +837,13 @@ void v2_audio_systick_hook(void) {
     uint32_t t = *tick_p;
     *tick_p = t + 1u;
     if ((int32_t)t >= (int32_t)(*reg16(c->reg_snd_tempo_div))) {
-        ((void_fn)c->fn_audio_step)();
+        if (is_alert) {
+            *gain_p = eff_gain;
+            ((void_fn)c->fn_audio_step)();
+            *gain_p = saved_gain;
+        } else {
+            ((void_fn)c->fn_audio_step)();
+        }
         *tick_p = 0u;
     }
 }
@@ -860,7 +959,11 @@ void v2_idle_dim_hook(void) {
     uint32_t imode   = (cfg >> V2_IDLE_SHIFT)  & 3u;
 
     uint32_t bypass_on = (*reg16(c->reg_idle_base + 8u) & bypass_mask) != 0u;
-    uint32_t snd_on    = (*reg8(c->reg_adc_ready_flag + 4u) != 0u) && (*reg32(c->reg_audio_gain) != 0u);
+    uint32_t is_alert_snd = ((c->feature_flags & FEAT_MYLAB) == 0u)
+        && ((c->qol_flags & QOL_F_ALERT_VOL) != 0u)
+        && (*reg16(c->reg_snd_tempo_div + 2u) == 3u);
+    uint32_t eff_gain  = is_alert_snd ? qol_alert_vol_gain(c) : (*reg32(c->reg_audio_gain));
+    uint32_t snd_on    = (*reg8(c->reg_adc_ready_flag + 4u) != 0u) && (eff_gain != 0u);
     uint32_t dpd_req   = (*reg8(c->reg_idle_base + 6u) & 0x40u) != 0u;
     uint32_t idle_cnt  = *reg16(c->reg_idle_base + 0x0Au);
     uint32_t dpd_lim   = *reg16(c->reg_idle_base + 0x0Eu);
@@ -1084,16 +1187,15 @@ uint32_t v2_brightness_draw_hook(void) {
 
     uint32_t lv = obj[0x30 / 4] & 0x0Fu;
     int32_t fill_w = (int32_t)((lv + 1u) * 4u);
+    fb_hline(c, 32, 95, 23, COL_BANDAI_NAVY);
+    fb_hline(c, 32, 95, 34, COL_BANDAI_NAVY);
+    fb_fill_rect(c, 31, 24, 1, 10, COL_BANDAI_NAVY);
+    fb_fill_rect(c, 96, 24, 1, 10, COL_BANDAI_NAVY);
     fb_fill_rect(c, 32, 24, 64, 10, COL_BAR_GRAY);
     fb_fill_rect(c, 32, 24, fill_w, 10, COL_BL_BEVEL);
     if (fill_w > 2) {
         fb_fill_rect(c, 33, 26, fill_w - 2, 7, COL_BL_FILL);
     }
-
-    char buf[8];
-    char *p = append_u_compact(buf, lv + 1u);
-    *p++ = '/'; *p++ = '1'; *p++ = '6'; *p = '\0';
-    fb_draw_stock_text(c, 64, 38, COL_BANDAI_NAVY, 1u, 0u, buf);
     return 0u;
 }
 
@@ -1176,20 +1278,500 @@ uint32_t v2_sound_draw_hook(void) {
 
     int32_t fill_w = (int32_t)((lv * 64u + 5u) / 10u);
     if (fill_w > 64) fill_w = 64;
+    fb_hline(c, 32, 95, 23, COL_BANDAI_NAVY);
+    fb_hline(c, 32, 95, 34, COL_BANDAI_NAVY);
+    fb_fill_rect(c, 31, 24, 1, 10, COL_BANDAI_NAVY);
+    fb_fill_rect(c, 96, 24, 1, 10, COL_BANDAI_NAVY);
     fb_fill_rect(c, 32, 24, 64, 10, COL_BAR_GRAY);
     fb_fill_rect(c, 32, 24, fill_w, 10, COL_VOL_BEVEL);
     if (fill_w > 2) {
         fb_fill_rect(c, 33, 26, fill_w - 2, 7, COL_VOL_FILL);
     }
-
-    char buf[8];
-    char *p = append_u_compact(buf, lv);
-    *p++ = '/'; *p++ = '1'; *p++ = '0'; *p = '\0';
-    fb_draw_stock_text(c, 64, 38, COL_BANDAI_NAVY, 1u, 0u, buf);
     return 0u;
 }
 
-/* ---- Native 4th "ECO" Item + 5-Row Scrollable Stock-Styled POWER SETTINGS UI ---- */
+/* ---- Quality-of-Life (QoL) Runtime & Catch-Up Hooks (Paradise Wave 1/2/3) ---- */
+
+static inline volatile uint8_t *qol_flags_byte(const EcoConfig *c) {
+    return reg8(c->reg_save_cfg - 3u);
+}
+
+static inline volatile uint8_t *qol_ext_byte(const EcoConfig *c) {
+    return reg8(c->reg_save_cfg - 1u);
+}
+
+static void qol_ensure_init(const EcoConfig *c) {
+    if ((c->feature_flags & FEAT_MYLAB) != 0u || c->qol_flags == 0u) {
+        return;
+    }
+    volatile uint8_t *qb = qol_flags_byte(c);
+    if ((*qb & QOL_B_INIT_MAGIC) == 0u) {
+        uint32_t cfg = *reg32(c->reg_save_cfg);
+        uint32_t def_sitter = (c->qol_flags & QOL_F_AUTO_SITTER) ? 1u : 0u;
+        cfg = (cfg & ~(3u << V2_SITTER_SHIFT)) | (def_sitter << V2_SITTER_SHIFT);
+        *reg32(c->reg_save_cfg) = cfg;
+        *qb = (uint8_t)((*qb & 0x03u) | QOL_B_INIT_MAGIC);
+    }
+    volatile uint8_t *qx = qol_ext_byte(c);
+    if ((*qx & QOL_EXT_MAGIC) == 0u) {
+        *qx = (uint8_t)(QOL_EXT_MAGIC | (10u << QOL_ALERT_VOL_SHIFT) | (0u << QOL_WAKE_HRS_SHIFT));
+    }
+}
+
+static uint32_t qol_wake_shift_hrs(const EcoConfig *c) {
+    if ((c->qol_flags & QOL_F_WAKE_SHIFT) == 0u || (c->feature_flags & FEAT_MYLAB) != 0u) {
+        return 0u;
+    }
+    qol_ensure_init(c);
+    uint32_t h = ((uint32_t)*qol_ext_byte(c) >> QOL_WAKE_HRS_SHIFT) & 7u;
+    return (h > 4u) ? 0u : h;
+}
+
+static uint32_t qol_alert_vol_idx(const EcoConfig *c) {
+    if ((c->qol_flags & QOL_F_ALERT_VOL) == 0u || (c->feature_flags & FEAT_MYLAB) != 0u) {
+        return 10u;
+    }
+    qol_ensure_init(c);
+    uint32_t lv = ((uint32_t)*qol_ext_byte(c) >> QOL_ALERT_VOL_SHIFT) & 0x0Fu;
+    return (lv > 10u) ? 10u : lv;
+}
+
+static uint32_t qol_alert_vol_gain(const EcoConfig *c) {
+    return (uint32_t)c->fine_vol_lut[qol_alert_vol_idx(c)];
+}
+
+static uint32_t qol_sitter_mode(const EcoConfig *c) {
+    if ((c->qol_flags & QOL_F_AUTO_SITTER) == 0u || (c->feature_flags & FEAT_MYLAB) != 0u) {
+        return 0u;
+    }
+    qol_ensure_init(c);
+    uint32_t m = (*reg32(c->reg_save_cfg) >> V2_SITTER_SHIFT) & 3u;
+    return (m > 2u) ? 1u : m;
+}
+
+static void qol_sync_rtc_last(const EcoConfig *c) {
+    ((rtc_read_fn)c->fn_rtc_read)((void *)(uintptr_t)c->reg_rtc_now);
+    const volatile uint32_t *rn = reg32(c->reg_rtc_now);
+    volatile uint32_t *rl = reg32(c->reg_rtc_last);
+    rl[0] = rn[0];
+    rl[1] = rn[1];
+    rl[2] = rn[2];
+}
+
+__attribute__((used))
+uint32_t v2_qol_time_bucket_hook(const uint16_t *rtc) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t h = (uint32_t)rtc[3];
+    uint32_t sh = qol_wake_shift_hrs(c);
+    h = (h + 24u - sh) % 24u;
+    if (h < 6u)  return 4u;
+    if (h < 10u) return 0u;
+    if (h < 16u) return 1u;
+    if (h < 19u) return 2u;
+    if (h < 22u) return 3u;
+    return 4u;
+}
+
+__attribute__((used))
+uint32_t v2_qol_sitter_now_epoch_hook(const void *rtc) {
+    const EcoConfig *c = eco_cfg();
+    uint32_t ep = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)(rtc);
+    uint32_t shift_s = qol_wake_shift_hrs(c) * 3600u;
+    return (ep >= shift_s) ? (ep - shift_s) : 0u;
+}
+
+__attribute__((used))
+uint32_t v2_qol_sitter_gp_check_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    qol_ensure_init(c);
+    if ((c->qol_flags & QOL_F_DAY_PASS) != 0u && (*qol_flags_byte(c) & QOL_B_PAID_TODAY) != 0u) {
+        return 300u;
+    }
+    return ((u32_void_fn)c->fn_get_gp)();
+}
+
+__attribute__((used))
+uint32_t v2_qol_sitter_spend_hook(uint32_t cost) {
+    const EcoConfig *c = eco_cfg();
+    qol_ensure_init(c);
+    if ((c->qol_flags & QOL_F_DAY_PASS) != 0u) {
+        volatile uint8_t *qb = qol_flags_byte(c);
+        if ((*qb & QOL_B_PAID_TODAY) != 0u) {
+            return 1u;
+        }
+        if ((int32_t)cost < 0) {
+            ((i32_fn)c->fn_spend_gp)((int32_t)cost);
+            *qb |= (uint8_t)QOL_B_PAID_TODAY;
+            return 1u;
+        }
+        uint32_t ok = ((u32_u32_fn)c->fn_spend_gp)(cost);
+        if (ok != 0u) {
+            *qb |= (uint8_t)QOL_B_PAID_TODAY;
+        }
+        return ok;
+    }
+    return ((u32_u32_fn)c->fn_spend_gp)(cost);
+}
+
+__attribute__((used))
+void v2_qol_alert_sfx_hook(uint32_t sfx_id, uint32_t vol) {
+    const EcoConfig *c = eco_cfg();
+    qol_ensure_init(c);
+    if ((c->qol_flags & QOL_F_ALERT_VOL) != 0u && qol_alert_vol_gain(c) == 0u) {
+        return;
+    }
+    ((sfx_play_fn)c->fn_sfx_play)(sfx_id, vol);
+}
+
+__attribute__((used))
+void v2_qol_defer_wake_done_hook(uint32_t ev, uint32_t arg) {
+    const EcoConfig *c = eco_cfg();
+    qol_ensure_init(c);
+    if (ev == 2u && (c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) != 0u) {
+        *qol_flags_byte(c) |= (uint8_t)QOL_B_DEFERRED_WAKE;
+        return;
+    }
+    ((ev_done_fn)c->fn_event_done)(ev, arg);
+}
+
+static void qol_try_auto_sitter(const EcoConfig *c) {
+    uint32_t smode = qol_sitter_mode(c);
+    volatile uint8_t *qb = qol_flags_byte(c);
+    if (smode == 0u || (*qb & QOL_B_AUTO_TODAY) != 0u) {
+        return;
+    }
+    uint8_t *ch = ((ptr_void_fn)c->fn_get_chara_info)();
+    uint32_t stage = ((uint32_t)ch[0x18] & 0x1Fu) >> 2u;
+    uint32_t sick = (uint32_t)ch[0x10];
+    volatile uint8_t *st = reg8(c->reg_sitter_state);
+    if (stage < 3u || sick != 0u || *st != 0u) {
+        return;
+    }
+    uint32_t paid = (*qb & QOL_B_PAID_TODAY) != 0u;
+    uint32_t ok = (smode == 2u) || paid;
+    if (!ok && ((u32_void_fn)c->fn_get_gp)() >= 300u) {
+        if ((c->feature_flags & FEAT_WAVE1_PRAM) != 0u) {
+            ((i32_fn)c->fn_spend_gp)(-300);
+            ok = 1u;
+            *qb |= (uint8_t)QOL_B_PAID_TODAY;
+        } else {
+            ok = ((u32_u32_fn)c->fn_spend_gp)(300u);
+            if (ok != 0u) {
+                *qb |= (uint8_t)QOL_B_PAID_TODAY;
+            }
+        }
+    }
+    if (ok != 0u) {
+        *st = 1u;
+        *qb |= (uint8_t)QOL_B_AUTO_TODAY;
+    }
+}
+
+__attribute__((used))
+void v2_qol_tick_hook(uint32_t ts_epoch, int32_t dt) {
+    const EcoConfig *c = eco_cfg();
+    qol_ensure_init(c);
+    uint32_t sh = qol_wake_shift_hrs(c);
+    uint32_t tick_h = ((ts_epoch % 86400u) / 3600u + 24u - sh) % 24u;
+    volatile uint8_t *qb = qol_flags_byte(c);
+
+    if ((*qb & QOL_B_DEFERRED_WAKE) != 0u && tick_h >= 10u && tick_h < 22u) {
+        ((ev_done_fn)c->fn_event_done)(2u, 0u);
+        *qb &= (uint8_t)~QOL_B_DEFERRED_WAKE;
+        if (tick_h < 19u) {
+            qol_try_auto_sitter(c);
+        }
+    }
+    if (tick_h >= 19u && tick_h < 22u && *reg8(c->reg_sitter_state) == 1u) {
+        *reg8(c->reg_sitter_state) = 0u;
+        if ((c->qol_flags & QOL_F_NO_PENALTY) == 0u) {
+            ((i32_fn)c->fn_add_happy)(-5);
+        }
+    }
+    ((care_tick_fn)c->fn_care_tick)(ts_epoch, dt);
+}
+
+__attribute__((used))
+void v2_qol_rollover_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    *qol_flags_byte(c) &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+    ((void_fn)c->fn_daily_rollover)();
+}
+
+__attribute__((used))
+void v2_qol_catchup_entry_hook(void) {
+    const EcoConfig *c = eco_cfg();
+    qol_ensure_init(c);
+    volatile uint8_t *qb = qol_flags_byte(c);
+    *qb &= (uint8_t)~QOL_B_DEFERRED_WAKE;
+
+    uint8_t save0 = *reg8(c->reg_save_cfg - 4u);
+    uint8_t rtc_flags = *reg8(c->reg_rtc_now - 4u);
+    if ((save0 & 1u) != 0u && (save0 & 0x80u) == 0u && (rtc_flags & 0x40u) == 0u) {
+        if ((c->qol_flags & QOL_F_TRAVEL_FREEZE) != 0u && (*qb & QOL_B_TRAVEL_FREEZE) != 0u) {
+            qol_sync_rtc_last(c);
+            return;
+        }
+
+        ((rtc_read_fn)c->fn_rtc_read)((void *)(uintptr_t)c->reg_rtc_now);
+        uint32_t ep_now = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_now);
+        uint32_t ep_last = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_last);
+        uint32_t sh = qol_wake_shift_hrs(c);
+        uint32_t sh_s = sh * 3600u;
+        uint32_t sep_now = (ep_now >= sh_s) ? (ep_now - sh_s) : 0u;
+        uint32_t sep_last = (ep_last >= sh_s) ? (ep_last - sh_s) : 0u;
+        uint32_t s_last_day = sep_last / 86400u;
+        uint32_t s_now_day = sep_now / 86400u;
+        uint32_t s_last_h = (sep_last % 86400u) / 3600u;
+        uint32_t s_now_h = (sep_now % 86400u) / 3600u;
+
+    if (ep_now < ep_last || (ep_now > ep_last && (s_now_day != s_last_day || (s_last_h < 10u && s_now_h >= 6u)))) {
+        if (s_now_day != s_last_day) {
+            *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+        }
+        if (ep_now > ep_last && (c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) != 0u && s_now_h >= 6u) {
+            ((void (*)(uint32_t))c->fn_event_clear)(2u);
+            ((void (*)(uint32_t))c->fn_event_req)(2u);
+            *qb |= (uint8_t)QOL_B_DEFERRED_WAKE;
+        }
+    }
+
+        ((void_fn)c->fn_catchup_orig)();
+
+        if ((*qb & QOL_B_DEFERRED_WAKE) != 0u) {
+            *qb &= (uint8_t)~QOL_B_DEFERRED_WAKE;
+            if (s_now_h >= 10u) {
+                ((ev_done_fn)c->fn_event_done)(2u, 0u);
+                if (s_now_h < 19u) {
+                    qol_try_auto_sitter(c);
+                }
+            }
+        }
+        return;
+    }
+
+    ((void_fn)c->fn_catchup_orig)();
+}
+
+static uint32_t qol_build_menu_rows(const EcoConfig *c, uint8_t *out) {
+    uint32_t n = 0u;
+    if ((c->feature_flags & FEAT_WAVE1_PRAM) != 0u) {
+        out[n++] = 2u; /* FLOOR */
+        out[n++] = 3u; /* IDLE */
+    } else {
+        for (uint8_t i = 0u; i < 5u; ++i) out[n++] = i;
+    }
+    if ((c->feature_flags & FEAT_MYLAB) == 0u) {
+        if (c->qol_flags & QOL_F_AUTO_SITTER)   out[n++] = 5u;  /* SITTER */
+        if (c->qol_flags & QOL_F_WAKE_SHIFT)    out[n++] = 6u;  /* WAKE */
+        if (c->qol_flags & QOL_F_ALERT_VOL)     out[n++] = 7u;  /* ALERT */
+        if (c->qol_flags & QOL_F_TRAVEL_FREEZE) out[n++] = 8u;  /* FREEZE */
+        if (c->qol_flags & QOL_F_TELEMETRY_HUD) {
+            out[n++] = 9u;  /* BATT */
+            out[n++] = 10u; /* MISS */
+            out[n++] = 11u; /* FUEL */
+        }
+    }
+    return n;
+}
+
+static void qol_fmt_batt(const EcoConfig *c, uint32_t show_volts, char *dst) {
+    uint32_t v = ((u32_void_fn)c->fn_batt_get)();
+    if (show_volts != 0u) {
+        uint32_t whole = v >> 16u;
+        uint32_t frac = ((v * 100u) >> 16u) % 100u;
+        if (whole > 9u) whole = 9u;
+        *dst++ = (char)('0' + whole);
+        *dst++ = '.';
+        *dst++ = (char)('0' + (frac / 10u));
+        *dst++ = (char)('0' + (frac % 10u));
+        *dst++ = 'V';
+        *dst = '\0';
+        return;
+    }
+    uint32_t num = (v <= 0x21999u) ? 0u : (v - 0x21999u);
+    uint32_t pct = (num * 100u) / (0x30000u - 0x21999u);
+    if (pct > 100u) pct = 100u;
+    if (pct >= 100u) {
+        *dst++ = '1'; *dst++ = '0'; *dst++ = '0';
+    } else {
+        dst = append_u_compact(dst, pct);
+    }
+    *dst++ = '%';
+    *dst = '\0';
+}
+
+static uint16_t oem_ascii_to_glyph(char ch) {
+    if (ch == ' ')                     return 0x0131u;
+    if (ch >= '0' && ch <= '9')        return (uint16_t)(0x0132u + (uint32_t)(ch - '0'));
+    if (ch == '+')                     return 0x013Cu;
+    if (ch == '-')                     return 0x013Du;
+    if (ch >= 'A' && ch <= 'Z')        return (uint16_t)(0x013Eu + (uint32_t)(ch - 'A'));
+    if (ch >= 'a' && ch <= 'z')        return (uint16_t)(0x0158u + (uint32_t)(ch - 'a'));
+    if (ch == '%')                     return 0x0176u;
+    if (ch == '.')                     return 0x017Du;
+    if (ch == '/')                     return 0x017Eu;
+    if (ch == ':')                     return 0x017Fu;
+    return 0x0131u;
+}
+
+static uint32_t qol_mutate_row(const EcoConfig *c, uint8_t rid) {
+    uint32_t cfg = v2_ensure_migrated();
+    volatile EcoScratch *sc = eco_scratch(c);
+    uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
+    if (rid == 0u) {
+        uint32_t v = ((cfg >> V2_DIM_SHIFT) & 7u) + 1u;
+        if (v >= 6u) v = 0u;
+        cfg = (cfg & ~(7u << V2_DIM_SHIFT)) | (v << V2_DIM_SHIFT);
+    } else if (rid == 1u) {
+        uint32_t v = ((cfg >> V2_SLEEP_SHIFT) & 7u) + 1u;
+        if (v >= 6u) v = 0u;
+        cfg = (cfg & ~(7u << V2_SLEEP_SHIFT)) | (v << V2_SLEEP_SHIFT);
+    } else if (rid == 2u) {
+        uint32_t v = ((cfg >> V2_FLOOR_SHIFT) & 3u) + 1u;
+        if (v >= 4u) v = 0u;
+        cfg = (cfg & ~(3u << V2_FLOOR_SHIFT)) | (v << V2_FLOOR_SHIFT);
+    } else if (rid == 3u) {
+        uint32_t v = ((cfg >> V2_IDLE_SHIFT) & 3u) + 1u;
+        if (wave1 && v == 1u) v = 2u;
+        if (v >= 3u) v = 0u;
+        cfg = (cfg & ~(3u << V2_IDLE_SHIFT)) | (v << V2_IDLE_SHIFT);
+    } else if (rid == 4u) {
+        uint32_t v = ((cfg >> V2_FPS_SHIFT) & 3u) + 1u;
+        if (v >= 3u) v = 0u;
+        cfg = (cfg & ~(3u << V2_FPS_SHIFT)) | (v << V2_FPS_SHIFT);
+    } else if (rid == 5u) {
+        qol_ensure_init(c);
+        uint32_t v = ((cfg >> V2_SITTER_SHIFT) & 3u) + 1u;
+        if (v >= 3u) v = 0u;
+        cfg = (cfg & ~(3u << V2_SITTER_SHIFT)) | (v << V2_SITTER_SHIFT);
+    } else if (rid == 6u) {
+        qol_ensure_init(c);
+        volatile uint8_t *qx = qol_ext_byte(c);
+        uint32_t v = (((uint32_t)*qx >> QOL_WAKE_HRS_SHIFT) & 7u) + 1u;
+        if (v >= 5u) v = 0u;
+        *qx = (uint8_t)((*qx & ~(7u << QOL_WAKE_HRS_SHIFT)) | (v << QOL_WAKE_HRS_SHIFT) | QOL_EXT_MAGIC);
+    } else if (rid == 7u) {
+        qol_ensure_init(c);
+        volatile uint8_t *qx = qol_ext_byte(c);
+        uint32_t v = (((uint32_t)*qx >> QOL_ALERT_VOL_SHIFT) & 0x0Fu) + 1u;
+        if (v > 10u) v = 0u;
+        *qx = (uint8_t)((*qx & ~(0x0Fu << QOL_ALERT_VOL_SHIFT)) | (v << QOL_ALERT_VOL_SHIFT) | QOL_EXT_MAGIC);
+        if (v == 0u) {
+            if (*reg8(c->reg_adc_ready_flag + 2u) != 0u && *reg16(c->reg_snd_tempo_div + 2u) == 3u) {
+                ((timer_stop_fn)c->fn_timer_stop)(7u, 0u);
+                *reg8(c->reg_adc_ready_flag + 4u) = 0u;
+            }
+        } else {
+            ((sfx_play_fn)c->fn_sfx_play)(3u, 100u);
+        }
+        *reg32(c->reg_save_cfg) = cfg | V2_MAGIC_BIT;
+        v2_apply_idle_timeouts();
+        return 2u;
+    } else if (rid == 8u) {
+        qol_ensure_init(c);
+        volatile uint8_t *qb = qol_flags_byte(c);
+        *qb ^= (uint8_t)QOL_B_TRAVEL_FREEZE;
+        if ((*qb & QOL_B_TRAVEL_FREEZE) == 0u && c->fn_rtc_read != 0u) {
+            qol_sync_rtc_last(c);
+        }
+    } else if (rid == 9u) {
+        sc->pwr_row ^= 0x80u;
+    } else {
+        return 0u;
+    }
+    *reg32(c->reg_save_cfg) = cfg | V2_MAGIC_BIT;
+    v2_apply_idle_timeouts();
+    return 1u;
+}
+
+__attribute__((used))
+const uint16_t *v2_oem_menu_str_hook(uint32_t str_id) {
+    const EcoConfig *c = eco_cfg();
+    if ((str_id & 0x8000u) == 0u) {
+        return ((str_lookup_fn)c->fn_str_lookup)(str_id);
+    }
+    volatile EcoScratch *sc = eco_scratch(c);
+    if (sc->oem_str_buf == 0u) {
+        return ((str_lookup_fn)c->fn_str_lookup)(49u);
+    }
+    uint32_t slot = (str_id >> 4) & 0x0Fu;
+    if (slot >= 12u) slot = 0u;
+    uint32_t rid = str_id & 0x0Fu;
+
+    uint32_t cfg = v2_ensure_migrated();
+    qol_ensure_init(c);
+    uint32_t dim_i   = (cfg >> V2_DIM_SHIFT)    & 7u; if (dim_i > 5u) dim_i = 1u;
+    uint32_t sleep_i = (cfg >> V2_SLEEP_SHIFT)  & 7u; if (sleep_i > 5u) sleep_i = 1u;
+    uint32_t floor_i = (cfg >> V2_FLOOR_SHIFT)  & 3u;
+    uint32_t imode   = (cfg >> V2_IDLE_SHIFT)   & 3u; if (imode > 2u) imode = 0u;
+    uint32_t fps_i   = (cfg >> V2_FPS_SHIFT)    & 3u; if (fps_i > 2u) fps_i = 0u;
+    uint32_t sit_i   = (cfg >> V2_SITTER_SHIFT) & 3u; if (sit_i > 2u) sit_i = 1u;
+    uint32_t wake_i  = qol_wake_shift_hrs(c);
+    uint32_t alert_i = qol_alert_vol_idx(c);
+    if ((c->feature_flags & FEAT_WAVE1_PRAM) != 0u && imode == 1u) {
+        imode = 2u;
+    }
+    uint8_t qf = *qol_flags_byte(c);
+    uint8_t batt_mode = sc->pwr_row & 0x80u;
+
+    const char *lbl = 0;
+    const char *val = 0;
+    char val_buf[8];
+    if (rid < 5u) {
+        lbl = c->str_pwr_lbl[rid];
+        const char *const pwr_vals[5] = {
+            c->str_dim_val[dim_i],
+            c->str_sleep_val[sleep_i],
+            c->str_floor_val[floor_i],
+            c->str_idle_val[imode],
+            c->str_fps_val[fps_i],
+        };
+        val = pwr_vals[rid];
+    } else if (rid <= 11u) {
+        lbl = c->str_qol_lbl[rid - 5u];
+        if (rid == 5u)      val = c->str_sitter_val[sit_i];
+        else if (rid == 6u) val = c->str_wake_val[wake_i];
+        else if (rid == 7u) val = c->str_alert_val[alert_i];
+        else if (rid == 8u) val = c->str_onoff_val[(qf & QOL_B_TRAVEL_FREEZE) ? 1u : 0u];
+        else if (rid == 9u) {
+            qol_fmt_batt(c, batt_mode, val_buf);
+            val = val_buf;
+        } else if (rid == 10u) {
+            char *mp = append_u_compact(val_buf, (uint32_t)(*reg8(c->reg_care_miss)));
+            *mp = '\0';
+            val = val_buf;
+        } else {
+            uint32_t fuel = (uint32_t)(*reg8(c->reg_bio_fuel));
+            if (fuel > 60u) fuel = 60u;
+            char *fp = append_u_compact(val_buf, fuel);
+            *fp++ = '/'; *fp++ = '6'; *fp++ = '0'; *fp = '\0';
+            val = val_buf;
+        }
+    }
+
+    uint16_t *dst = ((uint16_t *)(uintptr_t)sc->oem_str_buf) + (slot * 16u);
+    uint32_t k = 0u;
+    if (lbl != 0) {
+        while (lbl[k] != '\0' && k < 14u) {
+            dst[k] = oem_ascii_to_glyph(lbl[k]);
+            k++;
+        }
+    }
+    if (k < 15u) {
+        dst[k++] = 0x0131u; /* ' ' */
+    }
+    if (val != 0) {
+        uint32_t v = 0u;
+        while (val[v] != '\0' && k < 15u) {
+            dst[k++] = oem_ascii_to_glyph(val[v++]);
+        }
+    }
+    dst[k] = 0x0000u;
+    return dst;
+}
+
+/* ---- Native 4th "ECO" Item + Native Bandai OEM POWER SETTINGS UI ---- */
 
 __attribute__((used))
 uint32_t v2_settings_select_hook(void) {
@@ -1199,14 +1781,17 @@ uint32_t v2_settings_select_hook(void) {
     int16_t cur = *(volatile int16_t *)((uintptr_t)obj + (is_mylab ? 0x24u : 0x28u));
     int16_t eco_idx = is_mylab ? 4 : 3;
     if (cur == eco_idx) {
-        void *spr_mgr = (void *)(uintptr_t)obj[0x18 / 4];
-        ((spr_clear_fn)c->fn_spr_clear_all)(spr_mgr);
-        ((spr_spawn_fn)c->fn_spr_spawn)(spr_mgr, 0, c->bg_obj_id, 0u, 0);
-        eco_scratch(c)->pwr_row = 0u;
         v2_ensure_migrated();
+        qol_ensure_init(c);
+        eco_scratch(c)->pwr_row = 0u;
+        if (is_mylab || c->fn_menu_create == 0u) {
+            void *spr_mgr = (void *)(uintptr_t)obj[0x18 / 4];
+            ((spr_clear_fn)c->fn_spr_clear_all)(spr_mgr);
+            ((spr_spawn_fn)c->fn_spr_spawn)(spr_mgr, 0, c->bg_obj_id, 0u, 0);
+            ((sfx_play_fn)c->fn_sfx_play)(0u, 100u);
+        }
         ((state_set_fn)c->fn_state_set)(obj, 0xBB8u);
         ((substate_set_fn)c->fn_substate_set)(obj, 0);
-        ((sfx_play_fn)c->fn_sfx_play)(0u, 100u);
         return 1u;
     }
     if (is_mylab) {
@@ -1225,48 +1810,81 @@ uint32_t v2_settings_select_hook(void) {
 static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
     uint32_t cfg = v2_ensure_migrated();
     volatile EcoScratch *sc = eco_scratch(c);
+    uint8_t row_ids[12];
+    uint32_t rows = qol_build_menu_rows(c, row_ids);
+
+    if ((c->feature_flags & FEAT_MYLAB) == 0u && c->fn_menu_create != 0u) {
+        uint32_t sub = obj[2];
+        if (sub == 0u) {
+            void *spr_mgr = (void *)(uintptr_t)obj[0x18 / 4];
+            ((spr_clear_fn)c->fn_spr_clear_all)(spr_mgr);
+            if (sc->oem_str_buf == 0u) {
+                sc->oem_str_buf = (uint32_t)(uintptr_t)((malloc_fn)c->fn_malloc)(384u, 0u);
+            }
+            uint16_t items[12 * 6];
+            for (uint32_t i = 0u; i < 12u * 6u; ++i) {
+                items[i] = 0u;
+            }
+            for (uint32_t i = 0u; i < rows && i < 12u; ++i) {
+                items[i * 6u] = (uint16_t)(0x8000u | (i << 4) | (uint32_t)row_ids[i]);
+            }
+            void *menu = ((menu_create_fn)c->fn_menu_create)(spr_mgr, 0, 0u, 0u, (int16_t)rows, items, 6u);
+            obj[0x24 / 4] = (uint32_t)(uintptr_t)menu;
+            ((menu_set_cursor_fn)c->fn_menu_set_cursor)(menu, 0);
+            ((substate_set_fn)c->fn_substate_set)(obj, 1);
+            return;
+        }
+        if (sub == 1u) {
+            void *menu = (void *)(uintptr_t)obj[0x24 / 4];
+            int16_t sel = -1;
+            if (((menu_poll_fn)c->fn_menu_poll)(menu, &sel) == 0u) {
+                return;
+            }
+            if (((menu_is_ok_fn)c->fn_menu_is_ok)(menu) != 0u) {
+                if (sel >= 0 && (uint32_t)sel < rows) {
+                    qol_mutate_row(c, row_ids[(uint32_t)sel]);
+                }
+                uint8_t *mdata = (uint8_t *)(uintptr_t)(*(uint32_t *)((uintptr_t)menu + 0x11Cu));
+                if (mdata != 0) {
+                    mdata[0x18] &= (uint8_t)~6u;
+                }
+                ((menu_set_cursor_fn)c->fn_menu_set_cursor)(menu, sel);
+                return;
+            }
+            *reg32(c->reg_save_cfg) = v2_ensure_migrated() | V2_MAGIC_BIT;
+            v2_apply_idle_timeouts();
+            ((save_flash_fn)c->fn_save_flash)(1u);
+            ((spr_clear_fn)c->fn_spr_clear_all)((void *)(uintptr_t)obj[0x18 / 4]);
+            if (sc->oem_str_buf != 0u) {
+                ((free_fn)c->fn_free)((void *)(uintptr_t)sc->oem_str_buf);
+                sc->oem_str_buf = 0u;
+            }
+            *(volatile int16_t *)((uintptr_t)obj + 0x28u) = 3;
+            ((state_set_fn)c->fn_state_set)(obj, 0x3E8u);
+            ((substate_set_fn)c->fn_substate_set)(obj, 0);
+        }
+        return;
+    }
+
     btn_trig_fn btn_trig = (btn_trig_fn)c->fn_btn_trig;
     sfx_play_fn sfx_play = (sfx_play_fn)c->fn_sfx_play;
-    uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
-    uint8_t rows = wave1 ? 2u : 5u;
-    uint8_t row = sc->pwr_row;
-    if (row >= rows) row = 0u;
+    uint8_t batt_mode = sc->pwr_row & 0x80u;
+    uint8_t row = sc->pwr_row & 0x7Fu;
+    if (row >= (uint8_t)rows) row = 0u;
 
     if (btn_trig(1u) != 0u) {
         row = (uint8_t)(row + 1u);
-        if (row >= rows) row = 0u;
-        sc->pwr_row = row;
+        if (row >= (uint8_t)rows) row = 0u;
+        sc->pwr_row = (uint8_t)(row | batt_mode);
         sfx_play(0u, 100u);
         return;
     }
 
     if (btn_trig(2u) != 0u) {
-        if (wave1) row += 2u;
-        if (row == 0u) {
-            uint32_t v = ((cfg >> V2_DIM_SHIFT) & 7u) + 1u;
-            if (v >= 6u) v = 0u;
-            cfg = (cfg & ~(7u << V2_DIM_SHIFT)) | (v << V2_DIM_SHIFT);
-        } else if (row == 1u) {
-            uint32_t v = ((cfg >> V2_SLEEP_SHIFT) & 7u) + 1u;
-            if (v >= 6u) v = 0u;
-            cfg = (cfg & ~(7u << V2_SLEEP_SHIFT)) | (v << V2_SLEEP_SHIFT);
-        } else if (row == 2u) {
-            uint32_t v = ((cfg >> V2_FLOOR_SHIFT) & 3u) + 1u;
-            if (v >= 4u) v = 0u;
-            cfg = (cfg & ~(3u << V2_FLOOR_SHIFT)) | (v << V2_FLOOR_SHIFT);
-        } else if (row == 3u) {
-            uint32_t v = ((cfg >> V2_IDLE_SHIFT) & 3u) + 1u;
-            if (wave1 && v == 1u) v = 2u;
-            if (v >= 3u) v = 0u;
-            cfg = (cfg & ~(3u << V2_IDLE_SHIFT)) | (v << V2_IDLE_SHIFT);
-        } else {
-            uint32_t v = ((cfg >> V2_FPS_SHIFT) & 3u) + 1u;
-            if (v >= 3u) v = 0u;
-            cfg = (cfg & ~(3u << V2_FPS_SHIFT)) | (v << V2_FPS_SHIFT);
+        uint32_t mr = qol_mutate_row(c, row_ids[row]);
+        if (mr == 1u) {
+            sfx_play(0u, 100u);
         }
-        *reg32(c->reg_save_cfg) = cfg | V2_MAGIC_BIT;
-        v2_apply_idle_timeouts();
-        sfx_play(0u, 100u);
         return;
     }
 
@@ -1302,28 +1920,56 @@ static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
     ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
 
     uint32_t cfg = v2_ensure_migrated();
-    uint32_t dim_i   = (cfg >> V2_DIM_SHIFT)   & 7u;
-    uint32_t sleep_i = (cfg >> V2_SLEEP_SHIFT) & 7u;
-    uint32_t floor_i = (cfg >> V2_FLOOR_SHIFT) & 3u;
-    uint32_t imode   = (cfg >> V2_IDLE_SHIFT)  & 3u;
-    uint32_t fps_i   = (cfg >> V2_FPS_SHIFT)   & 3u;
+    qol_ensure_init(c);
+    uint32_t dim_i    = (cfg >> V2_DIM_SHIFT)    & 7u;
+    uint32_t sleep_i  = (cfg >> V2_SLEEP_SHIFT)  & 7u;
+    uint32_t floor_i  = (cfg >> V2_FLOOR_SHIFT)  & 3u;
+    uint32_t imode    = (cfg >> V2_IDLE_SHIFT)   & 3u;
+    uint32_t fps_i    = (cfg >> V2_FPS_SHIFT)    & 3u;
+    uint32_t sit_i    = (cfg >> V2_SITTER_SHIFT) & 3u;
+    uint32_t wake_i   = qol_wake_shift_hrs(c);
+    uint32_t alert_i  = qol_alert_vol_idx(c);
     if (dim_i > 5u)   dim_i = 1u;
     if (sleep_i > 5u) sleep_i = 1u;
     if (imode > 2u)   imode = 0u;
     if (fps_i > 2u)   fps_i = 0u;
+    if (sit_i > 2u)   sit_i = 1u;
 
     uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
-    uint8_t sel = eco_scratch(c)->pwr_row;
-    if (sel >= (wave1 ? 2u : 5u)) sel = 0u;
     if (wave1 && imode == 1u) imode = 2u;
+
+    uint8_t row_ids[12];
+    uint32_t n_rows = qol_build_menu_rows(c, row_ids);
+    uint8_t batt_mode = eco_scratch(c)->pwr_row & 0x80u;
+    uint32_t sel = eco_scratch(c)->pwr_row & 0x7Fu;
+    if (sel >= n_rows) sel = 0u;
+
     uint32_t show_all = (c->fb_height >= 160u);
-    uint32_t n_slots  = wave1 ? 2u : (show_all ? 5u : 4u);
-    uint32_t top      = wave1 ? 2u : (show_all ? 0u : ((sel >= 4u) ? 1u : 0u));
-    if (wave1) sel += 2u;
+    uint32_t max_vis  = show_all ? 5u : 4u;
+    uint32_t n_slots  = (n_rows < max_vis) ? n_rows : max_vis;
+    uint32_t top      = (n_rows > n_slots && sel >= n_slots) ? (sel - (n_slots - 1u)) : 0u;
     int32_t  y_base   = show_all ? 10 : 7;
     uint32_t y_step   = show_all ? 29u : 28u;
 
-    const char *vals[5] = {
+    uint8_t qf = *qol_flags_byte(c);
+    char batt_buf[8];
+    char miss_buf[4];
+    char fuel_buf[8];
+    if (c->qol_flags & QOL_F_TELEMETRY_HUD) {
+        qol_fmt_batt(c, batt_mode, batt_buf);
+        char *mp = append_u_compact(miss_buf, (uint32_t)(*reg8(c->reg_care_miss)));
+        *mp = '\0';
+        uint32_t fuel = (uint32_t)(*reg8(c->reg_bio_fuel));
+        if (fuel > 60u) fuel = 60u;
+        char *fp = append_u_compact(fuel_buf, fuel);
+        *fp++ = '/'; *fp++ = '6'; *fp++ = '0'; *fp = '\0';
+    } else {
+        batt_buf[0] = '\0';
+        miss_buf[0] = '\0';
+        fuel_buf[0] = '\0';
+    }
+
+    const char *pwr_vals[5] = {
         c->str_dim_val[dim_i],
         c->str_sleep_val[sleep_i],
         c->str_floor_val[floor_i],
@@ -1332,15 +1978,44 @@ static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
     };
 
     for (uint32_t slot = 0u; slot < n_slots; ++slot) {
-        uint32_t r = top + slot;
+        uint32_t idx = top + slot;
+        uint8_t rid = row_ids[idx];
         int32_t py = y_base + (int32_t)(slot * y_step);
-        uint32_t is_sel = (r == sel);
+        uint32_t is_sel = (idx == sel);
         fb_draw_stock_pill(c, py);
         if (is_sel) {
             fb_draw_stock_arrow(c, py);
         }
-        fb_draw_stock_text(c, 15, py + 7, COL_BANDAI_NAVY, 0u, 1u, c->str_pwr_lbl[r]);
-        fb_draw_stock_text(c, 120, py + 7, is_sel ? COL_VAL_ACCENT : COL_BANDAI_NAVY, 2u, 1u, vals[r]);
+        const char *lbl;
+        const char *val;
+        if (rid < 5u) {
+            lbl = c->str_pwr_lbl[rid];
+            val = pwr_vals[rid];
+        } else {
+            lbl = c->str_qol_lbl[rid - 5u];
+            if (rid == 5u)      val = c->str_sitter_val[sit_i];
+            else if (rid == 6u) val = c->str_wake_val[wake_i];
+            else if (rid == 7u) val = c->str_alert_val[alert_i];
+            else if (rid == 8u) val = c->str_onoff_val[(qf & QOL_B_TRAVEL_FREEZE) ? 1u : 0u];
+            else if (rid == 9u) val = batt_buf;
+            else if (rid == 10u) val = miss_buf;
+            else                val = fuel_buf;
+        }
+        fb_draw_stock_text(c, 15, py + 7, COL_BANDAI_NAVY, 0u, 1u, lbl);
+        fb_draw_stock_text(c, 120, py + 7, is_sel ? COL_VAL_ACCENT : COL_BANDAI_NAVY, 2u, 1u, val);
+    }
+
+    if (n_rows > n_slots && !show_all) {
+        if (top > 0u) {
+            fb_hline(c, 63, 64, 2, COL_ARROW_PINK);
+            fb_hline(c, 62, 65, 3, COL_ARROW_PINK);
+            fb_hline(c, 61, 66, 4, COL_ARROW_PINK);
+        }
+        if (top + n_slots < n_rows) {
+            fb_hline(c, 61, 66, 120, COL_ARROW_PINK);
+            fb_hline(c, 62, 65, 121, COL_ARROW_PINK);
+            fb_hline(c, 63, 64, 122, COL_ARROW_PINK);
+        }
     }
 }
 
@@ -1348,7 +2023,7 @@ __attribute__((used))
 uint32_t v2_settings_draw_hook(void) {
     const EcoConfig *c = eco_cfg();
     uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
-    if (obj != 0 && obj[0] == 0xBB8u) {
+    if (obj != 0 && obj[0] == 0xBB8u && ((c->feature_flags & FEAT_MYLAB) != 0u || c->fn_menu_create == 0u)) {
         v2_power_ui_draw(c, obj);
         return 0u;
     }

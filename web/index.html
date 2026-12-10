@@ -6,7 +6,7 @@
   <title>Paradise Eco — Tamagotchi Paradise Power Optimizer, Language Compactor &amp; UART Flasher</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.4.0-5">
+  <link rel="stylesheet" href="./styles.css?v=1.5.0-2">
 </head>
 <body>
   <div class="app-shell">
@@ -15,7 +15,7 @@
       <div class="brand">
         <img class="brand-logo" src="./assets/logo.svg" width="46" height="46" alt="" aria-hidden="true">
         <div>
-          <h1>Paradise Eco <span class="ver-pill">v1.4.0</span></h1>
+          <h1>Paradise Eco <span class="ver-pill">v1.5.0</span></h1>
           <p>Power Optimizer, Multi-Language Compactor &amp; USB-UART Flasher</p>
         </div>
       </div>
@@ -68,7 +68,7 @@
               <input id="opt-power-core" type="checkbox" switch>
               <span>
                 <span class="opt-title">Safe-Max-Save v3 Power Engine</span>
-                <span class="opt-desc">Clock gating, partial LCD updates, and a lower CPU clock in dimmed MAX idle with Safe-Max.</span>
+                <span class="opt-desc">Cuts battery draw with partial screen refreshes, CPU hardware sleep between frames, ADC power gating, and dropping the CPU from 96 MHz to 12 MHz while dimmed idle.</span>
               </span>
             </label>
 
@@ -76,7 +76,7 @@
               <input id="opt-fine-ui" type="checkbox" switch disabled>
               <span>
                 <span class="opt-title">Fine Controls &amp; Native ECO Menu</span>
-                <span class="opt-desc">16-step Brightness, 11-step Sound, 5-row ECO menu (DIM / SLEEP / FLOOR / IDLE / FPS)</span>
+                <span class="opt-desc">Upgrades Settings with 16-step Brightness (vs 4), 11-step Sound (OFF + 10%–100% vs 4), and a native Settings → ECO menu for dim timer, sleep timer, dim floor, idle mode, and FPS.</span>
               </span>
             </label>
 
@@ -84,7 +84,7 @@
               <input id="opt-compact-arc2" type="checkbox" switch checked>
               <span>
                 <span class="opt-title">Lossless ARC2 Sprite Compaction</span>
-                <span class="opt-desc">DP-RLE8 packing + duplicate sprite/LZ4-frame dedup + dead zero-table strip</span>
+                <span class="opt-desc">Losslessly shrinks game graphics and strips duplicate sprites and unused zero tables to reclaim flash space — 100% identical visuals on-device.</span>
               </span>
               <span class="opt-savings"><span class="opt-val" id="val-arc2-est">~+404 KB</span></span>
             </label>
@@ -93,7 +93,7 @@
               <input id="opt-wave3-lz4" type="checkbox" switch>
               <span>
                 <span class="opt-title">Max Character Compression</span>
-                <span class="opt-desc">Connection Fidelity preserves encoded character assets. Max can repack bodies and mouths. Playdate and breeding compatibility are unverified.</span>
+                <span class="opt-desc">Further repacks Wave 3 character bodies and mouths with LZ4 for extra flash space. Leave off to keep stock playdate and breeding compatibility.</span>
               </span>
               <span class="opt-savings">
                 <span class="opt-val" id="val-lz4-est">~+361 KB</span>
@@ -105,9 +105,90 @@
               <input id="opt-prune-fonts" type="checkbox" switch>
               <span>
                 <span class="opt-title">Prune Font Glyphs</span>
-                <span class="opt-desc">Blanks glyphs unused by static text. Names, visitors and downloaded content can need additional glyphs.</span>
+                <span class="opt-desc">Removes font characters unused by built-in text in your kept languages. May blank rare characters in custom names, visitors, or downloaded items.</span>
               </span>
               <span class="opt-savings"><span class="opt-val" id="val-font-est">Off</span></span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Step 3: Paradise Quality of Life -->
+        <section class="bandai-card" id="qol-card" aria-labelledby="step-qol-title">
+          <div class="card-title">
+            <h2 id="step-qol-title"><span class="arrow-tri" aria-hidden="true"></span> 3. Quality of Life (Paradise)</h2>
+            <div class="preset-row" role="group" aria-label="QoL presets">
+              <button type="button" class="mini-chip" id="btn-qol-balanced">Balanced Pack</button>
+              <button type="button" class="mini-chip active" id="btn-qol-off">All Off</button>
+            </div>
+          </div>
+
+          <div class="qol-mylab-note" id="qol-mylab-note" hidden>
+            Tamagotchi Paradise Wave 1–3 only (automatically disabled for MyLab).
+          </div>
+
+          <div class="pill-list" id="qol-pill-list">
+            <label class="opt-pill" for="opt-qol-wake-fix">
+              <input id="opt-qol-wake-fix" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Morning Catch-Up Bug Fix</span>
+                <span class="opt-desc">Fixes a stock bug where sleeping past 10:00 AM without manually waking your Tama retroactively drains Hunger &amp; Happiness for 6:00–10:00 AM as if it was awake.</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-auto-sitter">
+              <input id="opt-qol-auto-sitter" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Auto Tama Sitter Menu</span>
+                <span class="opt-desc">Adds SITTER (OFF / 300G / FREE) in Settings → ECO. Automatically books Tama Sitter at morning wake (stage ≥ 3 &amp; healthy) so sleeping in prevents care misses. Switch modes anytime on-device.</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-day-pass">
+              <input id="opt-qol-day-pass" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Sitter Day Pass</span>
+                <span class="opt-desc">Caps Tama Sitter at 300 GP total per calendar day. Wake your Tama early to play, then re-book Sitter later that same day for 0 GP.</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-wake-shift">
+              <input id="opt-qol-wake-shift" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Sleep-In Schedule Menu</span>
+                <span class="opt-desc">Adds WAKE (STOCK / +1H to +4H) in Settings → ECO. Shifts your Tama's wake, bedtime, and Sitter hours later to fit your sleep schedule without changing the real clock.</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-no-penalty">
+              <input id="opt-qol-no-penalty" type="checkbox" switch>
+              <span>
+                <span class="opt-title">No Sitter Timeout Penalty</span>
+                <span class="opt-desc">Removes the stock −5 Happiness penalty if you forget to dismiss Tama Sitter before the 7:00 PM cutoff.</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-alert-volume">
+              <input id="opt-qol-alert-volume" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Care-Call Alert Volume</span>
+                <span class="opt-desc">Adds ALERT (11 steps: OFF, 10%–100%, matching regular Sound) in Settings → ECO. Sets care-call beep volume independently — mute alerts while playing with sound, or keep quiet alerts audible when main sound is muted.</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-telemetry-hud">
+              <input id="opt-qol-telemetry-hud" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Battery &amp; Care Telemetry HUD</span>
+                <span class="opt-desc">Adds live readouts in Settings → ECO: BATT (tap B to switch % vs exact voltage), MISS (current care-miss counter), and FUEL (bio-fuel 0/60).</span>
+              </span>
+            </label>
+
+            <label class="opt-pill" for="opt-qol-travel-freeze">
+              <input id="opt-qol-travel-freeze" type="checkbox" switch>
+              <span>
+                <span class="opt-title">Travel Freeze (Pause Mode)</span>
+                <span class="opt-desc">Adds a FREEZE (OFF / ON) pause toggle in Settings → ECO that pauses Hunger/Happiness drain, aging, and offline catch-up while busy or traveling.</span>
+              </span>
             </label>
           </div>
         </section>
@@ -116,10 +197,10 @@
 
       <!-- Right Column: Language Selector + Flash Budget + Actions -->
       <div class="col">
-        <!-- Step 3: Selective 1-9 Language Picker -->
+        <!-- Step 4: Selective 1-9 Language Picker -->
         <section class="bandai-card" aria-labelledby="step3-title">
           <div class="card-title">
-            <h2 id="step3-title"><span class="arrow-tri" aria-hidden="true"></span> 3. Keep Languages (Any 1–9)</h2>
+            <h2 id="step3-title"><span class="arrow-tri" aria-hidden="true"></span> 4. Keep Languages (Any 1–9)</h2>
             <div class="preset-row" role="group" aria-label="Language toggle">
               <button type="button" class="mini-chip" id="btn-lang-toggle-all" aria-pressed="false">Select All</button>
             </div>
@@ -258,8 +339,8 @@
     </div>
   </dialog>
 
-  <script src="./engine-web.js?v=1.4.0-5"></script>
-  <script src="./flash-web.js?v=1.4.0-6"></script>
-  <script src="./app.js?v=1.4.0-6"></script>
+  <script src="./engine-web.js?v=1.5.0-2"></script>
+  <script src="./flash-web.js?v=1.5.0-1"></script>
+  <script src="./app.js?v=1.5.0-2"></script>
 </body>
 </html>

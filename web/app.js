@@ -25,6 +25,14 @@
     wave3Lz4All: false,
     pruneFonts: false,
     keepLangs: new Set(['EN']),
+    qolWakeFix: false,
+    qolAutoSitter: false,
+    qolDayPass: false,
+    qolWakeShift: false,
+    qolNoPenalty: false,
+    qolAlertVolume: false,
+    qolTelemetryHud: false,
+    qolTravelFreeze: false,
     spaceAnalyzer: null,
     analyzerToken: 0,
     uartBusy: false,
@@ -45,6 +53,18 @@
     optWave3Lz4: document.getElementById('opt-wave3-lz4'),
     rowWave3Lz4: document.getElementById('row-wave3-lz4'),
     optPruneFonts: document.getElementById('opt-prune-fonts'),
+    qolCard: document.getElementById('qol-card'),
+    qolMylabNote: document.getElementById('qol-mylab-note'),
+    btnQolBalanced: document.getElementById('btn-qol-balanced'),
+    btnQolOff: document.getElementById('btn-qol-off'),
+    optQolWakeFix: document.getElementById('opt-qol-wake-fix'),
+    optQolAutoSitter: document.getElementById('opt-qol-auto-sitter'),
+    optQolDayPass: document.getElementById('opt-qol-day-pass'),
+    optQolWakeShift: document.getElementById('opt-qol-wake-shift'),
+    optQolNoPenalty: document.getElementById('opt-qol-no-penalty'),
+    optQolAlertVolume: document.getElementById('opt-qol-alert-volume'),
+    optQolTelemetryHud: document.getElementById('opt-qol-telemetry-hud'),
+    optQolTravelFreeze: document.getElementById('opt-qol-travel-freeze'),
     valArc2Est: document.getElementById('val-arc2-est'),
     valLz4Est: document.getElementById('val-lz4-est'),
     valLz4Extra: document.getElementById('val-lz4-extra'),
@@ -119,7 +139,11 @@
       else if (hasJp) fontSaved = 560000;
       else fontSaved = 590000;
     }
-    const xipAdded = state.powerCore || state.fineUiEco ? 5836 : 0;
+    const anyQol = Boolean(
+      state.qolWakeFix || state.qolAutoSitter || state.qolDayPass || state.qolWakeShift ||
+      state.qolNoPenalty || state.qolAlertVolume || state.qolTelemetryHud || state.qolTravelFreeze
+    );
+    const xipAdded = state.powerCore || state.fineUiEco || anyQol ? 10280 : 0;
     const reclaimed = arc2Base + lz4Est + langTextSaved + fontSaved;
     const totalBudget = 0xD29000 - 0x111000;
     const origArc = 11755956;
@@ -189,12 +213,14 @@
     }
 
     refreshImpactStats(opts);
+    const isMylab = state.inspection?.wave === 'MyLab';
     el.optFineUi.disabled = !state.powerCore;
     el.optWave3Lz4.disabled = !state.compactArc2;
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
     document.querySelectorAll('[data-preset]').forEach((button) => {
       button.classList.toggle('active', button.dataset.preset === state.profile);
     });
+    syncQolControls(isMylab);
 
     let sp;
     let buildError = false;
@@ -293,6 +319,7 @@
   }
 
   function buildPatchOptions() {
+    const isMylab = state.inspection?.wave === 'MyLab';
     return {
       profile: state.profile,
       power_core: state.powerCore,
@@ -301,7 +328,68 @@
       wave3_lz4_all_sprites: state.wave3Lz4All,
       prune_dead_glyphs: state.pruneFonts,
       keep_languages: ALL_LANGS.filter((c) => state.keepLangs.has(c)),
+      qol_wake_catchup_fix: !isMylab && state.qolWakeFix,
+      qol_auto_sitter: !isMylab && state.qolAutoSitter,
+      qol_sitter_day_pass: !isMylab && state.qolDayPass,
+      qol_wake_shift: !isMylab && state.qolWakeShift,
+      qol_no_sitter_penalty: !isMylab && state.qolNoPenalty,
+      qol_alert_volume: !isMylab && state.qolAlertVolume,
+      qol_telemetry_hud: !isMylab && state.qolTelemetryHud,
+      qol_travel_freeze: !isMylab && state.qolTravelFreeze,
     };
+  }
+
+  function anyQolInState() {
+    return Boolean(
+      state.qolWakeFix || state.qolAutoSitter || state.qolDayPass || state.qolWakeShift ||
+      state.qolNoPenalty || state.qolAlertVolume || state.qolTelemetryHud || state.qolTravelFreeze
+    );
+  }
+
+  function syncQolControls(isMylab) {
+    el.qolCard.classList.toggle('qol-disabled', Boolean(isMylab));
+    el.qolMylabNote.hidden = !isMylab;
+    const anyQol = anyQolInState();
+    const isBalanced =
+      state.qolWakeFix &&
+      state.qolAutoSitter &&
+      state.qolDayPass &&
+      state.qolWakeShift &&
+      state.qolNoPenalty &&
+      state.qolAlertVolume &&
+      state.qolTelemetryHud &&
+      state.qolTravelFreeze;
+    el.btnQolBalanced.classList.toggle('active', !isMylab && isBalanced);
+    el.btnQolOff.classList.toggle('active', !isMylab && !anyQol);
+    el.btnQolBalanced.disabled = Boolean(isMylab);
+    el.btnQolOff.disabled = Boolean(isMylab);
+
+    el.optQolWakeFix.checked = state.qolWakeFix;
+    el.optQolAutoSitter.checked = state.qolAutoSitter;
+    el.optQolDayPass.checked = state.qolDayPass;
+    el.optQolWakeShift.checked = state.qolWakeShift;
+    el.optQolNoPenalty.checked = state.qolNoPenalty;
+    el.optQolAlertVolume.checked = state.qolAlertVolume;
+    el.optQolTelemetryHud.checked = state.qolTelemetryHud;
+    el.optQolTravelFreeze.checked = state.qolTravelFreeze;
+  }
+
+  function clearMenuBackedQol() {
+    state.qolAutoSitter = false;
+    state.qolWakeShift = false;
+    state.qolAlertVolume = false;
+    state.qolTelemetryHud = false;
+    state.qolTravelFreeze = false;
+  }
+
+  function ensureFineUiForQol() {
+    if (!state.fineUiEco) {
+      state.profile = 'safe_max_v3';
+      state.powerCore = true;
+      state.fineUiEco = true;
+      el.optPower.checked = true;
+      el.optFineUi.checked = true;
+    }
   }
 
   /* ---- ROM Loading & Inspection ---- */
@@ -606,8 +694,10 @@
           state.powerCore = true; state.fineUiEco = true; state.compactArc2 = true; state.pruneFonts = false;
         } else if (p === 'stock_visuals') {
           state.powerCore = true; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = false;
+          clearMenuBackedQol();
         } else {
           state.powerCore = false; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = false;
+          clearMenuBackedQol();
         }
         el.optPower.checked = state.powerCore;
         el.optFineUi.checked = state.fineUiEco;
@@ -624,6 +714,7 @@
       state.powerCore = el.optPower.checked;
       if (!state.powerCore) {
         state.fineUiEco = el.optFineUi.checked = false;
+        clearMenuBackedQol();
         state.profile = 'space_compactor';
       }
       else if (state.powerCore && state.fineUiEco) state.profile = 'safe_max_v3';
@@ -633,14 +724,78 @@
     });
     el.optFineUi.addEventListener('change', () => {
       state.fineUiEco = el.optFineUi.checked;
-      if (state.fineUiEco) state.profile = 'safe_max_v3';
-      else if (state.powerCore) state.profile = 'stock_visuals';
+      if (state.fineUiEco) {
+        state.profile = 'safe_max_v3';
+      } else {
+        clearMenuBackedQol();
+        if (state.powerCore) state.profile = 'stock_visuals';
+      }
       state.lastReport = null;
       refreshUI();
     });
     el.optCompact.addEventListener('change', () => { state.compactArc2 = el.optCompact.checked; state.lastReport = null; refreshUI(); });
     el.optWave3Lz4.addEventListener('change', () => { state.wave3Lz4All = el.optWave3Lz4.checked; state.lastReport = null; refreshUI(); });
     el.optPruneFonts.addEventListener('change', () => { state.pruneFonts = el.optPruneFonts.checked; state.lastReport = null; refreshUI(); });
+
+    // Quality of Life presets & individual toggles
+    el.btnQolBalanced.addEventListener('click', () => {
+      state.qolWakeFix = true;
+      state.qolAutoSitter = true;
+      state.qolDayPass = true;
+      state.qolWakeShift = true;
+      state.qolNoPenalty = true;
+      state.qolAlertVolume = true;
+      state.qolTelemetryHud = true;
+      state.qolTravelFreeze = true;
+      ensureFineUiForQol();
+      state.lastReport = null;
+      refreshUI();
+    });
+    el.btnQolOff.addEventListener('click', () => {
+      state.qolWakeFix = false;
+      state.qolAutoSitter = false;
+      state.qolDayPass = false;
+      state.qolWakeShift = false;
+      state.qolNoPenalty = false;
+      state.qolAlertVolume = false;
+      state.qolTelemetryHud = false;
+      state.qolTravelFreeze = false;
+      state.lastReport = null;
+      refreshUI();
+    });
+    el.optQolWakeFix.addEventListener('change', () => { state.qolWakeFix = el.optQolWakeFix.checked; state.lastReport = null; refreshUI(); });
+    el.optQolAutoSitter.addEventListener('change', () => {
+      state.qolAutoSitter = el.optQolAutoSitter.checked;
+      if (state.qolAutoSitter) ensureFineUiForQol();
+      state.lastReport = null;
+      refreshUI();
+    });
+    el.optQolDayPass.addEventListener('change', () => { state.qolDayPass = el.optQolDayPass.checked; state.lastReport = null; refreshUI(); });
+    el.optQolWakeShift.addEventListener('change', () => {
+      state.qolWakeShift = el.optQolWakeShift.checked;
+      if (state.qolWakeShift) ensureFineUiForQol();
+      state.lastReport = null;
+      refreshUI();
+    });
+    el.optQolNoPenalty.addEventListener('change', () => { state.qolNoPenalty = el.optQolNoPenalty.checked; state.lastReport = null; refreshUI(); });
+    el.optQolAlertVolume.addEventListener('change', () => {
+      state.qolAlertVolume = el.optQolAlertVolume.checked;
+      if (state.qolAlertVolume) ensureFineUiForQol();
+      state.lastReport = null;
+      refreshUI();
+    });
+    el.optQolTelemetryHud.addEventListener('change', () => {
+      state.qolTelemetryHud = el.optQolTelemetryHud.checked;
+      if (state.qolTelemetryHud) ensureFineUiForQol();
+      state.lastReport = null;
+      refreshUI();
+    });
+    el.optQolTravelFreeze.addEventListener('change', () => {
+      state.qolTravelFreeze = el.optQolTravelFreeze.checked;
+      if (state.qolTravelFreeze) ensureFineUiForQol();
+      state.lastReport = null;
+      refreshUI();
+    });
 
     // Language pills
     el.langGrid.querySelectorAll('.lang-chip').forEach((chip) => {

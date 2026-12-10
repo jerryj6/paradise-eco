@@ -44,30 +44,75 @@
   const OFF_FB_HEIGHT = 0x1FA;
   const OFF_REG_STOCK_CFG_BYTE = 0x1FC;
   const OFF_FN_STOCK_BL_SET = 0x228;
+  const OFF_QOL_FLAGS = 0x22C;
+  const OFF_QOL_RESERVED = 0x230;
+  const OFF_REG_SITTER_STATE = 0x234;
+  const OFF_REG_CARE_MISS = 0x238;
+  const OFF_REG_BIO_FUEL = 0x23C;
+  const OFF_REG_RTC_LAST = 0x240;
+  const OFF_REG_RTC_NOW = 0x244;
+  const OFF_FN_BATT_GET = 0x248;
+  const OFF_FN_GET_GP = 0x24C;
+  const OFF_FN_SPEND_GP = 0x250;
+  const OFF_FN_RTC_READ = 0x254;
+  const OFF_FN_RTC_TO_EPOCH = 0x258;
+  const OFF_FN_EVENT_DONE = 0x25C;
+  const OFF_FN_EVENT_CLEAR = 0x260;
+  const OFF_FN_EVENT_REQ = 0x264;
+  const OFF_FN_GET_CHARA_INFO = 0x268;
+  const OFF_FN_CARE_TICK = 0x26C;
+  const OFF_FN_DAILY_ROLLOVER = 0x270;
+  const OFF_FN_CATCHUP_ORIG = 0x274;
+  const OFF_FN_ADD_HAPPY = 0x278;
+  const OFF_FN_MENU_CREATE = 0x31C;
+  const OFF_FN_MENU_SET_CURSOR = 0x320;
+  const OFF_FN_MENU_POLL = 0x324;
+  const OFF_FN_MENU_IS_OK = 0x328;
+  const OFF_FN_STR_LOOKUP = 0x32C;
+  const OFF_FN_MALLOC = 0x330;
+  const OFF_FN_FREE = 0x334;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 792;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 872;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1422;
-  const OFF_V2_W1_DMA_START_DIRTY = 1440;
-  const OFF_V2_IDLE_DIM_HOOK = 1560;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 1916;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 2678;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 2766;
-  const OFF_V2_BL_SET = 2842;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 2912;
-  const OFF_V2_AUDIO_SET = 2930;
-  const OFF_V2_BOOT_APPLY_SOUND = 2986;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3108;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3258;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3300;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3532;
-  const OFF_V2_SOUND_INIT_HOOK = 4120;
-  const OFF_V2_SOUND_UPDATE_HOOK = 4184;
-  const OFF_V2_SOUND_DRAW_HOOK = 4460;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 4726;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 4888;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 5264;
+  const OFF_V2_DMA_START_GUARD = 1060;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1140;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1686;
+  const OFF_V2_W1_DMA_START_DIRTY = 1704;
+  const OFF_V2_IDLE_DIM_HOOK = 1824;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2222;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 2986;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 3074;
+  const OFF_V2_BL_SET = 3228;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 3298;
+  const OFF_V2_AUDIO_SET = 3316;
+  const OFF_V2_BOOT_APPLY_SOUND = 3372;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3492;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3642;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3684;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3916;
+  const OFF_V2_SOUND_INIT_HOOK = 4380;
+  const OFF_V2_SOUND_UPDATE_HOOK = 4444;
+  const OFF_V2_SOUND_DRAW_HOOK = 4720;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5070;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5198;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5238;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5356;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 5452;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5504;
+  const OFF_V2_QOL_TICK_HOOK = 5562;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 5946;
+  const OFF_V2_OEM_MENU_STR_HOOK = 6332;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 7382;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 7572;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 8092;
+
+  const QOL_F_WAKE_FIX = 1 << 0;
+  const QOL_F_AUTO_SITTER = 1 << 1;
+  const QOL_F_DAY_PASS = 1 << 2;
+  const QOL_F_WAKE_SHIFT = 1 << 3;
+  const QOL_F_NO_PENALTY = 1 << 4;
+  const QOL_F_ALERT_VOL = 1 << 5;
+  const QOL_F_TELEMETRY_HUD = 1 << 6;
+  const QOL_F_TRAVEL_FREEZE = 1 << 7;
 
   const FEAT_POWER_CORE = 1;
   const FEAT_STOCK_VISUALS = 2;
@@ -98,7 +143,7 @@
       cachedPayload = decodeB64(EMBEDDED_PAYLOAD_B64);
       return cachedPayload;
     }
-    for (const url of ['./assets/eco_payload.bin', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    for (const url of ['./assets/eco_payload.bin?v=7', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
         const res = await fetch(url);
         if (res.ok) {
@@ -1154,6 +1199,153 @@
     return out;
   }
 
+  function findMovwMovtRefs(xip, target) {
+    const lo = target & 0xFFFF, hi = (target >>> 16) & 0xFFFF;
+    const out = [];
+    for (let off = 0; off + 8 <= xip.length; off += 2) {
+      const h1 = rd16(xip, off), h2 = rd16(xip, off + 2);
+      if ((h1 & 0xFBF0) !== 0xF240 || (h2 & 0x8000) !== 0) continue;
+      const immLo = ((h1 & 0xF) << 12) | (((h1 >> 10) & 1) << 11) | (((h2 >> 12) & 7) << 8) | (h2 & 0xFF);
+      if (immLo !== lo) continue;
+      const rd = (h2 >> 8) & 0xF;
+      for (const d of [4, 6, 8]) {
+        if (off + d + 4 > xip.length) break;
+        const t1 = rd16(xip, off + d), t2 = rd16(xip, off + d + 2);
+        if ((t1 & 0xFBF0) === 0xF2C0 && (t2 & 0x8000) === 0 && ((t2 >> 8) & 0xF) === rd) {
+          const immHi = ((t1 & 0xF) << 12) | (((t1 >> 10) & 1) << 11) | (((t2 >> 12) & 7) << 8) | (t2 & 0xFF);
+          if (immHi === hi) { out.push((XIP_VA_BASE + off) >>> 0); break; }
+        }
+      }
+    }
+    return out;
+  }
+
+  function findSramLdrbTarget(xip, startVa, len) {
+    const base = (startVa - XIP_VA_BASE) >>> 0;
+    for (let rel = 0; rel + 12 <= len && base + rel + 12 <= xip.length; rel += 2) {
+      const va = (startVa + rel) >>> 0;
+      const sram = decodeMovwMovt(xip, va);
+      if (sram !== null && sram >= 0x18000000 && sram < 0x18030000) {
+        const rd = (rd16(xip, base + rel + 2) >> 8) & 0xF;
+        for (const d of [8, 10, 12, 14]) {
+          if (base + rel + d + 4 > xip.length) break;
+          const lw1 = rd16(xip, base + rel + d), lw2 = rd16(xip, base + rel + d + 2);
+          if ((lw1 & 0xFFF0) === (0xF890 | rd)) {
+            return (sram + (lw2 & 0xFFF)) >>> 0;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function resolveQolSymbols(xip, saveBase, fnSfxPlay) {
+    const strBytes = (s) => Array.from(s, (ch) => ch.charCodeAt(0)).concat([0]);
+    const batStrVa = findExact(xip, strBytes('Battery %3d.%02dV\r\n'))[0];
+    if (!batStrVa) throw new Error('Signature not found: fn_batt_get');
+    const batRef = findMovwMovtRefs(xip, batStrVa)[0];
+    const fn_batt_get = findBlsInRange(xip, batRef - 0x40, 0x40).slice(-1)[0][1];
+
+    const fnRawSfx = (findBlsInRange(xip, fnSfxPlay, 0x34)[0] || [0, fnSfxPlay])[1];
+    const alert_sfx_sites = [];
+    for (const hitVa of findExact(xip, [0x03, 0x20, 0x64, 0x21])) {
+      const tgt = decodeT32Bl(xip, hitVa + 4);
+      if (tgt === fnSfxPlay || tgt === fnRawSfx) alert_sfx_sites.push((hitVa + 4) >>> 0);
+    }
+    if (alert_sfx_sites.length !== 2) throw new Error(`Expected 2 SFX(3,100) sites, got ${alert_sfx_sites.length}`);
+
+    const wakeStrVa = findExact(xip, strBytes('EM_REQ_WAKE'))[0];
+    const wakeRefs = findMovwMovtRefs(xip, wakeStrVa);
+    if (wakeRefs.length < 7) throw new Error('Signature not found: EM_REQ_WAKE refs');
+    const w3 = wakeRefs[3], w4 = wakeRefs[4], w5 = wakeRefs[5];
+
+    let fn_catchup = 0;
+    for (let d = 2; d <= 0x220; d += 2) {
+      const cand = (w3 - d) >>> 0;
+      const o = cand - XIP_VA_BASE;
+      const prev = o >= 2 ? rd16(xip, o - 2) : 0;
+      if (rd16(xip, o) === 0xB580 && rd16(xip, o + 2) === 0xB08E &&
+          (prev === 0x4770 || prev === 0xBD80 || prev === 0 || (prev & 0xFF00) === 0xBD00)) {
+        fn_catchup = cand; break;
+      }
+    }
+    if (!fn_catchup) throw new Error('Signature not found: fn_catchup');
+
+    const reg_rtc_now = (findMovwMovtSram(xip, fn_catchup + 0x5C, 0x10)[0] + 8) >>> 0;
+    const reg_rtc_last = (saveBase + 0x18) >>> 0;
+    const cuHeadBls = findBlsInRange(xip, fn_catchup + 0x60, 0x28);
+    const fn_rtc_read = cuHeadBls[0][1];
+    const fn_rtc_to_epoch = cuHeadBls[1][1];
+
+    const fn_event_req = decodeT32Bl(xip, w3 + 0x0E);
+    const defer_wake_done_bl = (w4 + 0x10) >>> 0;
+    const fn_event_done = decodeT32Bl(xip, defer_wake_done_bl);
+
+    const w5Bls = findBlsInRange(xip, w5, 0x78);
+    const fn_get_bucket = w5Bls[5][1];
+    const fn_get_sitter = w5Bls[6][1];
+    const sitter_penalty_bl = w5Bls[7][0];
+    const fn_add_happy = w5Bls[7][1];
+
+    const fn_tod = findBlsInRange(xip, fn_get_bucket, 0x14)[0][1];
+    const reg_sitter_state = findSramLdrbTarget(xip, fn_get_sitter, 0x10);
+    const fn_get_gp = (fn_get_sitter + 0x10) >>> 0;
+
+    const w5Off = w5 - XIP_VA_BASE;
+    const loopCmpVa = findExact(xip.subarray(w5Off, w5Off + 0x260), [0xB0, 0xF5, 0xB4, 0x6F], w5)[0];
+    const tailBls = findBlsInRange(xip, loopCmpVa, 0x90);
+    const tick_bl_1 = tailBls[1][0], tick_bl_2 = tailBls[2][0], fn_care_tick = tailBls[1][1];
+    const rollover_bl = tailBls[3][0], fn_daily_rollover = tailBls[3][1];
+    const fn_event_clear = findBlsInRange(xip, wakeRefs[6], 0x20)[1][1];
+
+    const sitter_gp_chk_bl = findCallersOf(xip, fn_get_gp).find((va) => {
+      const o = va - XIP_VA_BASE;
+      return o + 10 <= xip.length && xip[o + 4] === 0x80 && xip[o + 5] === 0x08 && xip[o + 6] === 0x4A && xip[o + 7] === 0x28;
+    });
+    if (!sitter_gp_chk_bl) throw new Error('Signature not found: sitter_gp_chk_bl');
+
+    const sitter_now_epoch_bl_1 = (sitter_gp_chk_bl - 0x100) >>> 0;
+    const sitter_now_epoch_bl_2 = (sitter_gp_chk_bl + 0x268) >>> 0;
+    if (decodeT32Bl(xip, sitter_now_epoch_bl_1) !== fn_rtc_to_epoch || decodeT32Bl(xip, sitter_now_epoch_bl_2) !== fn_rtc_to_epoch) {
+      throw new Error('Signature mismatch: sitter_now_epoch_bl');
+    }
+    const fn_get_chara_info = decodeT32Bl(xip, sitter_gp_chk_bl - 0xCE);
+
+    const sgOff = sitter_gp_chk_bl - XIP_VA_BASE;
+    const sitterWin = xip.subarray(sgOff + 0x380, sgOff + 0x3B0);
+    const swBase = (sitter_gp_chk_bl + 0x380) >>> 0;
+    const mov300Pos = findExact(sitterWin, [0x4F, 0xF4, 0x96, 0x70], swBase);
+    const movNeg300 = findExact(sitterWin, [0x4F, 0xF6, 0xD4, 0x60, 0xCF, 0xF6, 0xFF, 0x70], swBase);
+    const sitter_spend_bl = mov300Pos.length ? (mov300Pos[0] + 4) >>> 0 : (movNeg300[0] + 8) >>> 0;
+    const fn_spend_gp = decodeT32Bl(xip, sitter_spend_bl);
+
+    const omRef = findMovwMovtRefs(xip, findExact(xip, Array.from('OSEWAMISS CHECK', (ch) => ch.charCodeAt(0)))[0])[0];
+    const reg_care_miss = findSramLdrbTarget(xip, omRef - 0x40, 0x60);
+
+    let reg_bio_fuel = 0;
+    for (const [bva, tgt] of findBlsInRange(xip, fn_care_tick, 0x700)) {
+      const bo = bva - XIP_VA_BASE;
+      if (bo >= 2 && rd16(xip, bo - 2) === 0x2001 && tgt > XIP_VA_BASE && (tgt - XIP_VA_BASE) + 0x50 <= xip.length) {
+        const to = tgt - XIP_VA_BASE;
+        if (findExact(xip.subarray(to, to + 0x50), [0x3C, 0x28]).length || findExact(xip.subarray(to, to + 0x50), [0x3C, 0x20]).length) {
+          const bf = findSramLdrbTarget(xip, tgt, 0x20);
+          if (bf) { reg_bio_fuel = bf; break; }
+        }
+      }
+    }
+    if (!reg_bio_fuel) throw new Error('Signature not found: reg_bio_fuel');
+
+    return {
+      reg_sitter_state, reg_care_miss, reg_bio_fuel, reg_rtc_last, reg_rtc_now,
+      fn_batt_get, fn_get_gp, fn_spend_gp, fn_rtc_read, fn_rtc_to_epoch,
+      fn_event_done, fn_event_clear, fn_event_req, fn_get_chara_info,
+      fn_care_tick, fn_daily_rollover, fn_add_happy, fn_catchup, fn_tod,
+      defer_wake_done_bl, sitter_penalty_bl, tick_bl_1, tick_bl_2, rollover_bl,
+      sitter_gp_chk_bl, sitter_now_epoch_bl_1, sitter_now_epoch_bl_2,
+      sitter_spend_bl, alert_sfx_sites,
+    };
+  }
+
   function findCallersOf(xip, targetVa) {
     const out = [];
     for (let off = 0; off + 4 <= xip.length; off += 2) {
@@ -1316,6 +1508,24 @@
     const fn_substate_set = (fn_state_set + 0x30) >>> 0;
     const set_item_sel_end = (set_item_sel_va + 0x26) >>> 0;
     const set_item_sel_branch = (set_item_sel_va + 0x58) >>> 0;
+
+    const setBls = findBlsInRange(xip, set_menu_tbl_va, 0xC6);
+    if (setBls.length < 6) throw new Error('Expected >=6 BLs in SETTINGS state 1000');
+    const fn_menu_create = setBls[0][1];
+    const fn_menu_set_cursor = setBls[1][1];
+    const fn_menu_poll = setBls[4][1];
+    const fn_menu_is_ok = setBls[5][1];
+    const fn_render_page = findBlsInRange(xip, fn_menu_set_cursor, 0x90)[2][1];
+    const rpBls = findBlsInRange(xip, fn_render_page, 0x120);
+    if (rpBls.length < 5) throw new Error('Expected >=5 BLs in fn_render_page');
+    const render_page_str_bl = rpBls[3][0];
+    const fn_str_lookup = rpBls[3][1];
+    const fn_set_text_ptr = rpBls[4][1];
+    const mcImpl = findBlsInRange(xip, fn_menu_create, 0x50)[0][1];
+    const fn_malloc = findBlsInRange(xip, mcImpl, 0x80)[2][1];
+    const txtFmtBls = findBlsInRange(xip, fn_set_text_ptr - 0x78, 0x78);
+    const fn_free = txtFmtBls[0][1];
+    if (txtFmtBls[2][1] !== fn_malloc) throw new Error('fn_malloc cross-check failed in txt_fmt');
 
     const psidBytes = Array.from('PSID_SETTING_SETSOUNDLEVEL\0', (c) => c.charCodeAt(0));
     const psidSndStr = findExact(xip, psidBytes)[0];
@@ -1494,6 +1704,7 @@
       }
     }
 
+    const qol = resolveQolSymbols(xip, saveBase, fn_sfx_play);
     const wave = pram_main_mode ? 'Wave1' : (stock_bl_max_duty >= 310 ? 'Wave3' : 'Wave2');
     return {
       wave, is_mylab: false, xip_file_start: XIP_FILE_START,
@@ -1506,7 +1717,8 @@
       fn_lcd_set_window, fn_timer_cfg_ptr, fn_timer_apply, fn_timer_stop, fn_btn_trig, fn_sfx_play, fn_state_set,
       fn_substate_set, fn_scene_draw, fn_spr_clear_all, fn_spr_spawn, fn_dma_busy, fn_dma_busy_inner, fn_dma_start,
       fn_te_wait, fn_audio_step, fn_save_flash, fn_spi_ready, fn_spi_reconf, fn_spi_tx, fn_gpio_set,
-      fn_set_next_scene, fn_menu_get_item, fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end,
+      fn_set_next_scene, fn_menu_get_item, fn_menu_create, fn_menu_set_cursor, fn_menu_poll,
+      fn_menu_is_ok, fn_str_lookup, fn_malloc, fn_free, render_page_str_bl, fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end,
       main_adc_call, dma_clear_entry, te_wait_loop1_nop, fb_clear_rgb, fb_layer0, fb_layer0_ret, fb_layer1,
       uart0_bx_lr_sites, uart0_printf_sites, boot_printf_va, dial_systick_va, audio_systick_va, idle_epilogue_va,
       idle_timeouts_va, fn_bl_set, fn_bl_on_ubfx, boot_contrast_site, boot_contrast_sound_combined: false,
@@ -1516,6 +1728,7 @@
       set_item_sel_patch: [set_item_sel_va, set_item_sel_end, set_item_sel_branch],
       set_switch_tail_patch: [set_switch_tail_va, (set_switch_tail_va + 12) >>> 0, set_switch_exit],
       set_ui_draw,
+      qol,
     };
   }
 
@@ -1853,6 +2066,8 @@
       fn_timer_stop, fn_btn_trig, fn_sfx_play, fn_state_set, fn_substate_set, fn_scene_draw, fn_spr_clear_all,
       fn_spr_spawn, fn_dma_busy, fn_dma_busy_inner, fn_dma_start, fn_te_wait, fn_audio_step, fn_save_flash,
       fn_spi_ready, fn_spi_reconf, fn_spi_tx, fn_gpio_set, fn_set_next_scene, fn_menu_get_item: 0,
+      fn_menu_create: 0, fn_menu_set_cursor: 0, fn_menu_poll: 0, fn_menu_is_ok: 0, fn_str_lookup: 0,
+      fn_malloc: 0, fn_free: 0, render_page_str_bl: 0,
       fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end, main_adc_call, dma_clear_entry,
       te_wait_loop1_nop, fb_clear_rgb, fb_layer0, fb_layer0_ret, fb_layer1, uart0_bx_lr_sites,
       uart0_printf_sites, boot_printf_va, dial_systick_va: 0, audio_systick_va, idle_epilogue_va,
@@ -1864,6 +2079,7 @@
       set_item_sel_patch: [set_item_sel_va, set_item_sel_end, set_item_sel_skip],
       set_switch_tail_patch: [set_switch_tail_va, (set_switch_tail_va + 14) >>> 0, set_switch_exit],
       set_ui_draw,
+      qol: null,
     };
   }
 
@@ -1940,7 +2156,52 @@
     return c;
   }
 
-  function populateEcoConfig(payload, syms, opts, w1AdcTrampVa) {
+  function anyQolEnabled(opts) {
+    return Boolean(
+      opts.qol_wake_catchup_fix ||
+      opts.qol_auto_sitter ||
+      opts.qol_sitter_day_pass ||
+      opts.qol_wake_shift ||
+      opts.qol_no_sitter_penalty ||
+      opts.qol_alert_volume ||
+      opts.qol_telemetry_hud ||
+      opts.qol_travel_freeze
+    );
+  }
+
+  function needsEcoMenuQol(opts) {
+    return Boolean(
+      opts.qol_auto_sitter ||
+      opts.qol_wake_shift ||
+      opts.qol_alert_volume ||
+      opts.qol_telemetry_hud ||
+      opts.qol_travel_freeze
+    );
+  }
+
+  function needsCatchupHook(opts) {
+    return Boolean(
+      opts.qol_wake_catchup_fix ||
+      opts.qol_auto_sitter ||
+      opts.qol_sitter_day_pass ||
+      opts.qol_travel_freeze
+    );
+  }
+
+  function qolFlagsMask(opts) {
+    let f = 0;
+    if (opts.qol_wake_catchup_fix) f |= QOL_F_WAKE_FIX;
+    if (opts.qol_auto_sitter) f |= QOL_F_AUTO_SITTER;
+    if (opts.qol_sitter_day_pass) f |= QOL_F_DAY_PASS;
+    if (opts.qol_wake_shift) f |= QOL_F_WAKE_SHIFT;
+    if (opts.qol_no_sitter_penalty) f |= QOL_F_NO_PENALTY;
+    if (opts.qol_alert_volume) f |= QOL_F_ALERT_VOL;
+    if (opts.qol_telemetry_hud) f |= QOL_F_TELEMETRY_HUD;
+    if (opts.qol_travel_freeze) f |= QOL_F_TRAVEL_FREEZE;
+    return f >>> 0;
+  }
+
+  function populateEcoConfig(payload, syms, opts, w1AdcTrampVa, catchupTrampVa) {
     let feat = 0;
     if (opts.power_core) feat |= FEAT_POWER_CORE;
     if (opts.profile === 'stock_visuals') feat |= FEAT_STOCK_VISUALS;
@@ -2016,6 +2277,40 @@
       }
       const ecoRow = [49, 0, 0, 0, 0, 0];
       for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (3 * 6 + c) * 2, ecoRow[c]);
+    }
+
+    if (!syms.is_mylab && anyQolEnabled(opts)) {
+      const q = syms.qol;
+      if (!q) throw new Error('Paradise QoL symbols unavailable.');
+      wr32(payload, OFF_QOL_FLAGS, qolFlagsMask(opts));
+      wr32(payload, OFF_QOL_RESERVED, 0);
+      wr32(payload, OFF_REG_SITTER_STATE, q.reg_sitter_state);
+      wr32(payload, OFF_REG_CARE_MISS, q.reg_care_miss);
+      wr32(payload, OFF_REG_BIO_FUEL, q.reg_bio_fuel);
+      wr32(payload, OFF_REG_RTC_LAST, q.reg_rtc_last);
+      wr32(payload, OFF_REG_RTC_NOW, q.reg_rtc_now);
+      wr32(payload, OFF_FN_BATT_GET, thumb(q.fn_batt_get));
+      wr32(payload, OFF_FN_GET_GP, thumb(q.fn_get_gp));
+      wr32(payload, OFF_FN_SPEND_GP, thumb(q.fn_spend_gp));
+      wr32(payload, OFF_FN_RTC_READ, thumb(q.fn_rtc_read));
+      wr32(payload, OFF_FN_RTC_TO_EPOCH, thumb(q.fn_rtc_to_epoch));
+      wr32(payload, OFF_FN_EVENT_DONE, thumb(q.fn_event_done));
+      wr32(payload, OFF_FN_EVENT_CLEAR, thumb(q.fn_event_clear));
+      wr32(payload, OFF_FN_EVENT_REQ, thumb(q.fn_event_req));
+      wr32(payload, OFF_FN_GET_CHARA_INFO, thumb(q.fn_get_chara_info));
+      wr32(payload, OFF_FN_CARE_TICK, thumb(q.fn_care_tick));
+      wr32(payload, OFF_FN_DAILY_ROLLOVER, thumb(q.fn_daily_rollover));
+      wr32(payload, OFF_FN_CATCHUP_ORIG, thumb(catchupTrampVa || 0));
+      wr32(payload, OFF_FN_ADD_HAPPY, thumb(q.fn_add_happy));
+    }
+    if (!syms.is_mylab && opts.fine_ui_eco) {
+      wr32(payload, OFF_FN_MENU_CREATE, thumb(syms.fn_menu_create));
+      wr32(payload, OFF_FN_MENU_SET_CURSOR, thumb(syms.fn_menu_set_cursor));
+      wr32(payload, OFF_FN_MENU_POLL, thumb(syms.fn_menu_poll));
+      wr32(payload, OFF_FN_MENU_IS_OK, thumb(syms.fn_menu_is_ok));
+      wr32(payload, OFF_FN_STR_LOOKUP, thumb(syms.fn_str_lookup));
+      wr32(payload, OFF_FN_MALLOC, thumb(syms.fn_malloc));
+      wr32(payload, OFF_FN_FREE, thumb(syms.fn_free));
     }
   }
 
@@ -2114,7 +2409,13 @@
     if (opts.fine_ui_eco && (!opts.power_core || opts.profile !== 'safe_max_v3')) {
       throw new Error('Fine UI requires the Safe-Max Power Engine.');
     }
-    const wantXip = opts.profile !== 'space_compactor' && opts.power_core;
+    if (needsEcoMenuQol(opts) && !opts.fine_ui_eco) {
+      throw new Error('On-device QoL menus (Auto Sitter / Sleep-In Schedule / Alert Volume / Telemetry HUD / Travel Freeze) require Fine Controls & Native ECO Menu.');
+    }
+    if (mylab && anyQolEnabled(opts)) {
+      throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');
+    }
+    const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) || (!mylab && anyQolEnabled(opts));
     let syms = null;
     if (wantXip) syms = resolveSymbols(origRom);
     else { try { syms = resolveSymbols(origRom); } catch (_) {} }
@@ -2161,10 +2462,20 @@
       const idleTrampIdx = slack.length;
       slack.push(0, 0, 0, 0, 0, 0, 0, 0); curVa += 8;
 
+      let catchupTrampVa = null;
+      if (!syms.is_mylab && needsCatchupHook(opts)) {
+        const q = syms.qol;
+        catchupTrampVa = curVa;
+        const off = va2f(q.fn_catchup);
+        slack.push(origRom[off], origRom[off + 1], origRom[off + 2], origRom[off + 3]);
+        slack.push(...t32BW(catchupTrampVa + 4, q.fn_catchup + 4));
+        curVa += 8;
+      }
+
       while ((curVa & 3) !== 0) { slack.push(0xFF); curVa++; }
       const payloadVa = curVa;
       const payload = payloadBaseBin.slice();
-      populateEcoConfig(payload, syms, opts, w1AdcTrampVa);
+      populateEcoConfig(payload, syms, opts, w1AdcTrampVa, catchupTrampVa);
       for (let i = 0; i < payload.length; i++) slack.push(payload[i]);
 
       const idleTramp = [...t32Bl(idleDimTrampVa, payloadVa + OFF_V2_IDLE_DIM_HOOK), 0x06, 0xB0, 0x80, 0xBD];
@@ -2289,8 +2600,50 @@
         const [sts, ste, stb] = syms.set_switch_tail_patch;
         writePatchPadNops(opt, xipBase, sts, ste, [...t32Bl(sts, payloadVa + OFF_V2_SETTINGS_SWITCH_TAIL), ...t16B(sts + 4, stb)]);
         opt.set(t32BW(syms.set_ui_draw, payloadVa + OFF_V2_SETTINGS_DRAW_HOOK), va2f(syms.set_ui_draw));
+        if (!syms.is_mylab && syms.render_page_str_bl !== 0) {
+          opt.set(t32Bl(syms.render_page_str_bl, payloadVa + OFF_V2_OEM_MENU_STR_HOOK), va2f(syms.render_page_str_bl));
+        }
 
         hooksApplied.push('16-step Brightness, 11-step Sound & 5-row native ECO UI');
+      }
+
+      if (!syms.is_mylab && anyQolEnabled(opts)) {
+        const q = syms.qol;
+        if (opts.qol_wake_shift) {
+          opt.set(t32BW(q.fn_tod, payloadVa + OFF_V2_QOL_TIME_BUCKET_HOOK), va2f(q.fn_tod));
+          opt.set(t32Bl(q.sitter_now_epoch_bl_1, payloadVa + OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK), va2f(q.sitter_now_epoch_bl_1));
+          opt.set(t32Bl(q.sitter_now_epoch_bl_2, payloadVa + OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK), va2f(q.sitter_now_epoch_bl_2));
+          hooksApplied.push('Sleep-In Schedule menu in ECO settings (STOCK / +1H..+4H)');
+        }
+        if (opts.qol_sitter_day_pass) {
+          opt.set(t32Bl(q.sitter_gp_chk_bl, payloadVa + OFF_V2_QOL_SITTER_GP_CHECK_HOOK), va2f(q.sitter_gp_chk_bl));
+          opt.set(t32Bl(q.sitter_spend_bl, payloadVa + OFF_V2_QOL_SITTER_SPEND_HOOK), va2f(q.sitter_spend_bl));
+          hooksApplied.push('Sitter Day Pass (300 GP/day cap across re-bookings)');
+        }
+        if (needsCatchupHook(opts)) {
+          opt.set(t32BW(q.fn_catchup, payloadVa + OFF_V2_QOL_CATCHUP_ENTRY_HOOK), va2f(q.fn_catchup));
+        }
+        if (opts.qol_wake_catchup_fix || opts.qol_auto_sitter || opts.qol_wake_shift) {
+          if (opts.qol_wake_catchup_fix || opts.qol_auto_sitter) {
+            opt.set(t32Bl(q.defer_wake_done_bl, payloadVa + OFF_V2_QOL_DEFER_WAKE_DONE_HOOK), va2f(q.defer_wake_done_bl));
+          }
+          opt.set(t32Bl(q.tick_bl_1, payloadVa + OFF_V2_QOL_TICK_HOOK), va2f(q.tick_bl_1));
+          opt.set(t32Bl(q.tick_bl_2, payloadVa + OFF_V2_QOL_TICK_HOOK), va2f(q.tick_bl_2));
+          if (opts.qol_wake_catchup_fix) hooksApplied.push('Fix Bandai EM_REQ_WAKE retroactive 06:00 catch-up bug');
+          if (opts.qol_auto_sitter) hooksApplied.push('Auto-Sitter menu in ECO settings (OFF / 300G / FREE)');
+        }
+        if (opts.qol_no_sitter_penalty) {
+          opt.set([...t16Nop(), ...t16Nop()], va2f(q.sitter_penalty_bl));
+          hooksApplied.push('No 7 PM Sitter -5 happiness penalty');
+        }
+        if (opts.qol_alert_volume) {
+          for (const sva of q.alert_sfx_sites) {
+            opt.set(t32Bl(sva, payloadVa + OFF_V2_QOL_ALERT_SFX_HOOK), va2f(sva));
+          }
+          hooksApplied.push('Care-Call Alert Volume menu in ECO settings (11 steps: OFF, 10%..100%, matching regular Sound)');
+        }
+        if (opts.qol_telemetry_hud) hooksApplied.push('Stock-styled Battery %, Voltage, Care Miss & Fuel in ECO menu');
+        if (opts.qol_travel_freeze) hooksApplied.push('Travel Freeze pause toggle in ECO menu');
       }
     }
 
@@ -2441,11 +2794,11 @@
     function getEcoPayloadLen() {
       if (cachedPayload) return cachedPayload.length;
       if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) return decodeB64(EMBEDDED_PAYLOAD_B64).length;
-      return 6020;
+      return 9816;
     }
-    function calcExactXipSlackAdded() {
+    function calcExactXipSlackAdded(opts) {
       const payLen = getEcoPayloadLen();
-      if (!syms) return payLen + 112;
+      if (!syms) return payLen + 120;
       let curVa = syms.xip_slack_va;
       const fillBursts = syms.fb_height >= 160 ? 0x500 : 0x400;
       curVa += buildFillFb(fillBursts).length;
@@ -2455,6 +2808,7 @@
       }
       if (syms.pram_main_mode) curVa += 8;
       curVa += 8;
+      if (!syms.is_mylab && opts && needsCatchupHook(opts)) curVa += 8;
       while ((curVa & 3) !== 0) curVa++;
       return (curVa - syms.xip_slack_va) + payLen;
     }
@@ -2624,10 +2978,17 @@
 
     function compute(opts) {
       if (opts.fine_ui_eco && (!opts.power_core || opts.profile !== 'safe_max_v3')) {
-      throw new Error('Fine UI requires the Safe-Max Power Engine.');
-    }
-    const wantXip = opts.profile !== 'space_compactor' && opts.power_core;
-      const xipAdded = wantXip ? calcExactXipSlackAdded() : 0;
+        throw new Error('Fine UI requires the Safe-Max Power Engine.');
+      }
+      qolDefaultsWord(opts);
+      if ((opts.qol_telemetry_hud || opts.qol_travel_freeze) && !opts.fine_ui_eco) {
+        throw new Error('ECO menu QoL options (Telemetry HUD / Travel Freeze) require Fine Controls & Native ECO Menu.');
+      }
+      if (mylab && anyQolEnabled(opts)) {
+        throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');
+      }
+      const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) || (!mylab && anyQolEnabled(opts));
+      const xipAdded = wantXip ? calcExactXipSlackAdded(opts) : 0;
 
       const sec0 = opts.compact_arc2 ? strippedSec0 : origSec0;
       const sec0Saved = opts.compact_arc2 ? strippedSec0Saved : 0;

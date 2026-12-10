@@ -2,6 +2,16 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.5.0]
+
+- Add a modular Paradise Quality-of-Life suite (`eco_payload.c` v9) with individual pre-flash toggles in Web Studio and the CLI (`--qol-*`), backed by dynamic Wave 1/2/3 symbol resolution across Rust and JS:
+  - **Wake Catch-Up Fix**: prevents the one-shot morning care-miss spike triggered on wakeup.
+  - **Auto Tama Sitter (`SETTINGS -> ECO`)**: adds on-device `SITTER (OFF / 300G / FREE)` control, optional **Same-Day Sitter Day-Pass** (`0G` re-booking on the same day after the first paid booking), and optional **No Sitter Happiness Penalty** toggle.
+  - **Sleep-In Wake Shift (`SETTINGS -> ECO`)**: adds on-device `WAKE (STOCK / +1H..+4H)` shifting daytime wake/sleep schedule without altering the RTC clock.
+  - **Care-Call Alert Volume (`SETTINGS -> ECO`)**: adds on-device `ALERT (OFF / 10%..100%)` matching regular Fine Sound's 11-step `fine_vol_lut[11]` curve independently of main `SOUND` volume.
+  - **Travel Freeze & Care/Battery HUD (`SETTINGS -> ECO`)**: adds on-device `FREEZE (OFF / ON)` plus read-only `BATT`, `MISS`, and `FUEL` telemetry inside Bandai's native `SETTINGS -> ECO` menu.
+- Rewrite plain-English explanations across Sections 2 and 3 of Web Studio and refresh `--qol-*` CLI documentation.
+
 ## [1.4.0]
 
 - Derive the save boundary from the live device and input image. Reject unknown or mismatched layouts in normal mode and compare protected boot and loader bytes before writing. The CLI provides explicit recovery mode.

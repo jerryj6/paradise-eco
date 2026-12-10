@@ -4,6 +4,40 @@ use crate::rom::{
     XIP_FILE_START, XIP_VA_BASE,
 };
 
+/// Paradise-only Quality-of-Life (QoL) symbols & hook sites (None on MyLab).
+#[derive(Debug, Clone)]
+pub struct QolSymbols {
+    pub reg_sitter_state: u32,
+    pub reg_care_miss: u32,
+    pub reg_bio_fuel: u32,
+    pub reg_rtc_last: u32,
+    pub reg_rtc_now: u32,
+    pub fn_batt_get: u32,
+    pub fn_get_gp: u32,
+    pub fn_spend_gp: u32,
+    pub fn_rtc_read: u32,
+    pub fn_rtc_to_epoch: u32,
+    pub fn_event_done: u32,
+    pub fn_event_clear: u32,
+    pub fn_event_req: u32,
+    pub fn_get_chara_info: u32,
+    pub fn_care_tick: u32,
+    pub fn_daily_rollover: u32,
+    pub fn_add_happy: u32,
+    pub fn_catchup: u32,
+    pub fn_tod: u32,
+    pub defer_wake_done_bl: u32,
+    pub sitter_penalty_bl: u32,
+    pub tick_bl_1: u32,
+    pub tick_bl_2: u32,
+    pub rollover_bl: u32,
+    pub sitter_gp_chk_bl: u32,
+    pub sitter_now_epoch_bl_1: u32,
+    pub sitter_now_epoch_bl_2: u32,
+    pub sitter_spend_bl: u32,
+    pub alert_sfx_sites: [u32; 2],
+}
+
 /// Dynamically resolved ROM layout, hook targets, helper functions, and SRAM globals
 /// discovered purely via ARMv7-M Thumb-2 structural signatures (works across Wave 1, 2, 3, and MyLab).
 #[derive(Debug, Clone)]
@@ -67,6 +101,14 @@ pub struct ResolvedRomSymbols {
     pub fn_gpio_set: u32,
     pub fn_set_next_scene: u32,
     pub fn_menu_get_item: u32,
+    pub fn_menu_create: u32,
+    pub fn_menu_set_cursor: u32,
+    pub fn_menu_poll: u32,
+    pub fn_menu_is_ok: u32,
+    pub fn_str_lookup: u32,
+    pub fn_malloc: u32,
+    pub fn_free: u32,
+    pub render_page_str_bl: u32,
     pub fn_fb_zero_fill: u32,
     pub fn_fb_get_ptr: u32,
 
@@ -110,6 +152,7 @@ pub struct ResolvedRomSymbols {
     pub set_item_sel_patch: (u32, u32, u32), // (start, end, branch_target)
     pub set_switch_tail_patch: (u32, u32, u32),
     pub set_ui_draw: u32,
+    pub qol: Option<QolSymbols>,
 }
 
 pub fn decode_t32_branch(xip: &[u8], va: u32) -> Option<u32> {
@@ -214,6 +257,287 @@ fn find_bls_in_range(xip: &[u8], start_va: u32, len: usize) -> Vec<(u32, u32)> {
         rel += 2;
     }
     out
+}
+
+fn find_movw_movt_refs(xip: &[u8], target: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    let lo = target & 0xFFFF;
+    let hi = (target >> 16) & 0xFFFF;
+    let mut off = 0usize;
+    while off + 8 <= xip.len() {
+        let h1 = rd_u16(xip, off);
+        let h2 = rd_u16(xip, off + 2);
+        if (h1 & 0xFBF0) == 0xF240 && (h2 & 0x8000) == 0 {
+            let imm_lo = (((h1 & 0xF) as u32) << 12)
+                | ((((h1 >> 10) & 1) as u32) << 11)
+                | ((((h2 >> 12) & 7) as u32) << 8)
+                | ((h2 & 0xFF) as u32);
+            if imm_lo == lo {
+                let rd = (h2 >> 8) & 0xF;
+                for d in [4usize, 6, 8] {
+                    if off + d + 4 > xip.len() {
+                        break;
+                    }
+                    let t1 = rd_u16(xip, off + d);
+                    let t2 = rd_u16(xip, off + d + 2);
+                    if (t1 & 0xFBF0) == 0xF2C0 && (t2 & 0x8000) == 0 && ((t2 >> 8) & 0xF) == rd {
+                        let imm_hi = (((t1 & 0xF) as u32) << 12)
+                            | ((((t1 >> 10) & 1) as u32) << 11)
+                            | ((((t2 >> 12) & 7) as u32) << 8)
+                            | ((t2 & 0xFF) as u32);
+                        if imm_hi == hi {
+                            out.push(XIP_VA_BASE + off as u32);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        off += 2;
+    }
+    out
+}
+
+fn find_sram_ldrb_target(xip: &[u8], start_va: u32, len: usize) -> Option<u32> {
+    let base = start_va.checked_sub(XIP_VA_BASE)? as usize;
+    let mut rel = 0usize;
+    while rel + 12 <= len && base + rel + 12 <= xip.len() {
+        let va = start_va + rel as u32;
+        if let Some(sram) = decode_movw_movt(xip, va) {
+            if (0x1800_0000..0x1803_0000).contains(&sram) {
+                let rd = (rd_u16(xip, base + rel + 2) >> 8) & 0xF;
+                for d in [8usize, 10, 12, 14] {
+                    if base + rel + d + 4 > xip.len() {
+                        break;
+                    }
+                    let lw1 = rd_u16(xip, base + rel + d);
+                    let lw2 = rd_u16(xip, base + rel + d + 2);
+                    if (lw1 & 0xFFF0) == (0xF890 | rd) {
+                        return Some(sram + (lw2 & 0xFFF) as u32);
+                    }
+                }
+            }
+        }
+        rel += 2;
+    }
+    None
+}
+
+fn resolve_qol_symbols(xip: &[u8], save_base: u32, fn_sfx_play: u32) -> Result<QolSymbols> {
+    let bat_str_va = *find_exact(xip, b"Battery %3d.%02dV\r\n\0")
+        .first()
+        .ok_or_else(|| err_sig("fn_batt_get", "Battery string not found"))?;
+    let bat_ref = *find_movw_movt_refs(xip, bat_str_va)
+        .first()
+        .ok_or_else(|| err_sig("fn_batt_get", "Battery string reference not found"))?;
+    let fn_batt_get = find_bls_in_range(xip, bat_ref - 0x40, 0x40)
+        .last()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_batt_get", "Battery voltage getter BL not found"))?;
+
+    let fn_raw_sfx = find_bls_in_range(xip, fn_sfx_play, 0x34)
+        .first()
+        .map(|&(_, t)| t)
+        .unwrap_or(fn_sfx_play);
+    let mut alert_sfx_hits = Vec::new();
+    for hit_va in find_exact(xip, &[0x03, 0x20, 0x64, 0x21]) {
+        let tgt = decode_t32_bl(xip, hit_va + 4);
+        if tgt == Some(fn_sfx_play) || tgt == Some(fn_raw_sfx) {
+            alert_sfx_hits.push(hit_va + 4);
+        }
+    }
+    if alert_sfx_hits.len() != 2 {
+        return Err(err_sig(
+            "alert_sfx_sites",
+            format!("Expected 2 SFX(3,100) attention sites, got {}", alert_sfx_hits.len()),
+        ));
+    }
+    let alert_sfx_sites = [alert_sfx_hits[0], alert_sfx_hits[1]];
+
+    let wake_str_va = *find_exact(xip, b"EM_REQ_WAKE\0")
+        .first()
+        .ok_or_else(|| err_sig("fn_catchup", "EM_REQ_WAKE string not found"))?;
+    let wake_refs = find_movw_movt_refs(xip, wake_str_va);
+    if wake_refs.len() < 7 {
+        return Err(err_sig("fn_catchup", "Expected >=7 EM_REQ_WAKE references"));
+    }
+    let w3 = wake_refs[3];
+    let w4 = wake_refs[4];
+    let w5 = wake_refs[5];
+
+    let fn_catchup = (2..=0x220u32)
+        .step_by(2)
+        .find_map(|d| {
+            let cand = w3 - d;
+            let o = (cand - XIP_VA_BASE) as usize;
+            let prev = o.checked_sub(2).map(|p| rd_u16(xip, p)).unwrap_or(0);
+            if rd_u16(xip, o) == 0xB580
+                && rd_u16(xip, o + 2) == 0xB08E
+                && (prev == 0x4770 || prev == 0xBD80 || prev == 0x0000 || (prev & 0xFF00) == 0xBD00)
+            {
+                Some(cand)
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| err_sig("fn_catchup", "RTC catch-up prologue not found"))?;
+
+    let reg_rtc_now_base = *find_movw_movt_sram(xip, fn_catchup + 0x5C, 0x10)
+        .first()
+        .ok_or_else(|| err_sig("reg_rtc_now", "RTC now base not found in fn_catchup"))?;
+    let reg_rtc_now = reg_rtc_now_base + 8;
+    let reg_rtc_last = save_base + 0x18;
+    let cu_head_bls = find_bls_in_range(xip, fn_catchup + 0x60, 0x28);
+    if cu_head_bls.len() < 3 {
+        return Err(err_sig("fn_rtc_read", "Expected >=3 BLs in fn_catchup RTC block"));
+    }
+    let fn_rtc_read = cu_head_bls[0].1;
+    let fn_rtc_to_epoch = cu_head_bls[1].1;
+
+    let fn_event_req = decode_t32_bl(xip, w3 + 0x0E)
+        .ok_or_else(|| err_sig("fn_event_req", "EM_REQ_WAKE req BL not found"))?;
+    let defer_wake_done_bl = w4 + 0x10;
+    let fn_event_done = decode_t32_bl(xip, defer_wake_done_bl)
+        .ok_or_else(|| err_sig("fn_event_done", "EM_REQ_WAKE done BL not found"))?;
+
+    let w5_bls = find_bls_in_range(xip, w5, 0x78);
+    if w5_bls.len() < 8 {
+        return Err(err_sig("fn_get_sitter", "Expected >=8 BLs after wake_refs[5]"));
+    }
+    let fn_get_bucket = w5_bls[5].1;
+    let fn_get_sitter = w5_bls[6].1;
+    let sitter_penalty_bl = w5_bls[7].0;
+    let fn_add_happy = w5_bls[7].1;
+
+    let fn_tod = find_bls_in_range(xip, fn_get_bucket, 0x14)
+        .first()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_tod", "Time-of-day classifier BL not found"))?;
+    let reg_sitter_state = find_sram_ldrb_target(xip, fn_get_sitter, 0x10)
+        .ok_or_else(|| err_sig("reg_sitter_state", "DAT_18000d08 not decoded in fn_get_sitter"))?;
+    let fn_get_gp = fn_get_sitter + 0x10;
+
+    let loop_cmp_va = find_exact(
+        &xip[(w5 - XIP_VA_BASE) as usize..(w5 - XIP_VA_BASE) as usize + 0x260],
+        &[0xB0, 0xF5, 0xB4, 0x6F], // cmp.w r0, #0x5a0
+    )
+    .first()
+    .map(|&rel| w5 + (rel - XIP_VA_BASE))
+    .ok_or_else(|| err_sig("fn_care_tick", "Catch-up 0x5a0 loop cmp not found"))?;
+    let tail_bls = find_bls_in_range(xip, loop_cmp_va, 0x90);
+    if tail_bls.len() < 4 || tail_bls[1].1 != tail_bls[2].1 {
+        return Err(err_sig("fn_care_tick", "Expected matching care_tick BLs in catch-up tail"));
+    }
+    let tick_bl_1 = tail_bls[1].0;
+    let tick_bl_2 = tail_bls[2].0;
+    let fn_care_tick = tail_bls[1].1;
+    let rollover_bl = tail_bls[3].0;
+    let fn_daily_rollover = tail_bls[3].1;
+    let fn_event_clear = find_bls_in_range(xip, wake_refs[6], 0x20)
+        .get(1)
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_event_clear", "EM_REQ_WAKE clear BL in rollover not found"))?;
+
+    let sitter_gp_chk_bl = find_callers_of(xip, fn_get_gp)
+        .into_iter()
+        .find(|&va| {
+            let o = (va - XIP_VA_BASE) as usize;
+            o + 10 <= xip.len() && xip[o + 4..o + 8] == [0x80, 0x08, 0x4A, 0x28] // lsrs r0,r0,#2; cmp r0,#0x4a
+        })
+        .ok_or_else(|| err_sig("sitter_gp_chk_bl", "Sitter 300 GP check not found"))?;
+
+    let sitter_now_epoch_bl_1 = sitter_gp_chk_bl - 0x100;
+    let sitter_now_epoch_bl_2 = sitter_gp_chk_bl + 0x268;
+    if decode_t32_bl(xip, sitter_now_epoch_bl_1) != Some(fn_rtc_to_epoch)
+        || decode_t32_bl(xip, sitter_now_epoch_bl_2) != Some(fn_rtc_to_epoch)
+    {
+        return Err(err_sig("sitter_now_epoch_bl", "Sitter rtc_to_epoch BL offsets mismatch"));
+    }
+    let fn_get_chara_info = decode_t32_bl(xip, sitter_gp_chk_bl - 0xCE)
+        .ok_or_else(|| err_sig("fn_get_chara_info", "Sitter chara_info BL not found"))?;
+
+    let sitter_win_start = sitter_gp_chk_bl + 0x380;
+    let sitter_win = &xip[(sitter_win_start - XIP_VA_BASE) as usize
+        ..(sitter_gp_chk_bl - XIP_VA_BASE) as usize + 0x3B0];
+    let sitter_spend_bl = if let Some(&rel) = find_exact(sitter_win, &[0x4F, 0xF4, 0x96, 0x70]).first() {
+        sitter_win_start + (rel - XIP_VA_BASE) + 4
+    } else if let Some(&rel) = find_exact(
+        sitter_win,
+        &[0x4F, 0xF6, 0xD4, 0x60, 0xCF, 0xF6, 0xFF, 0x70],
+    )
+    .first()
+    {
+        sitter_win_start + (rel - XIP_VA_BASE) + 8
+    } else {
+        return Err(err_sig("sitter_spend_bl", "Sitter 300 GP mov.w not found"));
+    };
+    let fn_spend_gp = decode_t32_bl(xip, sitter_spend_bl)
+        .ok_or_else(|| err_sig("fn_spend_gp", "Sitter spend_gp BL invalid"))?;
+
+    let om_va = *find_exact(xip, b"OSEWAMISS CHECK")
+        .first()
+        .ok_or_else(|| err_sig("reg_care_miss", "OSEWAMISS CHECK not found"))?;
+    let om_ref = *find_movw_movt_refs(xip, om_va)
+        .first()
+        .ok_or_else(|| err_sig("reg_care_miss", "OSEWAMISS CHECK ref not found"))?;
+    let reg_care_miss = find_sram_ldrb_target(xip, om_ref - 0x40, 0x60)
+        .ok_or_else(|| err_sig("reg_care_miss", "DAT_18000d16 not found near OSEWAMISS CHECK"))?;
+
+    let mut reg_bio_fuel = 0u32;
+    let ct_bls = find_bls_in_range(xip, fn_care_tick, 0x700);
+    for (bva, tgt) in ct_bls {
+        let bo = (bva - XIP_VA_BASE) as usize;
+        if bo >= 2
+            && rd_u16(xip, bo - 2) == 0x2001 // movs r0, #1
+            && tgt > XIP_VA_BASE
+            && (tgt - XIP_VA_BASE) as usize + 0x50 <= xip.len()
+        {
+            let to = (tgt - XIP_VA_BASE) as usize;
+            if !find_exact(&xip[to..to + 0x50], &[0x3C, 0x28]).is_empty()
+                || !find_exact(&xip[to..to + 0x50], &[0x3C, 0x20]).is_empty()
+            {
+                if let Some(bf) = find_sram_ldrb_target(xip, tgt, 0x20) {
+                    reg_bio_fuel = bf;
+                    break;
+                }
+            }
+        }
+    }
+    if reg_bio_fuel == 0 {
+        return Err(err_sig("reg_bio_fuel", "Bio-Fuel SRAM byte not found in fn_care_tick"));
+    }
+
+    Ok(QolSymbols {
+        reg_sitter_state,
+        reg_care_miss,
+        reg_bio_fuel,
+        reg_rtc_last,
+        reg_rtc_now,
+        fn_batt_get,
+        fn_get_gp,
+        fn_spend_gp,
+        fn_rtc_read,
+        fn_rtc_to_epoch,
+        fn_event_done,
+        fn_event_clear,
+        fn_event_req,
+        fn_get_chara_info,
+        fn_care_tick,
+        fn_daily_rollover,
+        fn_add_happy,
+        fn_catchup,
+        fn_tod,
+        defer_wake_done_bl,
+        sitter_penalty_bl,
+        tick_bl_1,
+        tick_bl_2,
+        rollover_bl,
+        sitter_gp_chk_bl,
+        sitter_now_epoch_bl_1,
+        sitter_now_epoch_bl_2,
+        sitter_spend_bl,
+        alert_sfx_sites,
+    })
 }
 
 fn find_exact(xip: &[u8], pat: &[u8]) -> Vec<u32> {
@@ -587,6 +911,46 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
     let set_item_sel_end = set_item_sel_va + 0x26;
     let set_item_sel_branch = set_item_sel_va + 0x58;
 
+    // Resolve Bandai OEM Menu Widget Engine + Dynamic String Table Hook (`state == 1000`)
+    let set_bls = find_bls_in_range(xip, set_menu_tbl_va, 0xC6);
+    if set_bls.len() < 6 {
+        return Err(err_sig("oem_menu", "Expected >=6 BLs in SETTINGS state 1000"));
+    }
+    let fn_menu_create = set_bls[0].1;
+    let fn_menu_set_cursor = set_bls[1].1;
+    let fn_menu_poll = set_bls[4].1;
+    let fn_menu_is_ok = set_bls[5].1;
+
+    let cursor_bls = find_bls_in_range(xip, fn_menu_set_cursor, 0x90);
+    let fn_render_page = cursor_bls
+        .get(2)
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_render_page", "fn_render_page BL not found in fn_menu_set_cursor"))?;
+    let rp_bls = find_bls_in_range(xip, fn_render_page, 0x120);
+    if rp_bls.len() < 5 {
+        return Err(err_sig("fn_render_page_bls", "Expected >=5 BLs in fn_render_page"));
+    }
+    let render_page_str_bl = rp_bls[3].0;
+    let fn_str_lookup = rp_bls[3].1;
+    let fn_set_text_ptr = rp_bls[4].1;
+
+    let mc_impl = find_bls_in_range(xip, fn_menu_create, 0x50)
+        .first()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("menu_create_impl", "menu_create_impl BL not found"))?;
+    let fn_malloc = find_bls_in_range(xip, mc_impl, 0x80)
+        .get(2)
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_malloc", "fn_malloc BL not found in menu_create_impl"))?;
+    let txt_fmt_bls = find_bls_in_range(xip, fn_set_text_ptr - 0x78, 0x78);
+    let fn_free = txt_fmt_bls
+        .first()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_free", "fn_free BL not found in txt_fmt"))?;
+    if txt_fmt_bls.get(2).map(|&(_, t)| t) != Some(fn_malloc) {
+        return Err(err_sig("fn_free", "fn_malloc cross-check failed in txt_fmt"));
+    }
+
     // Locate scene table entries for SOUND (`snd_scene_id`), BRIGHTNESS (`bl_scene_id`), and SETTINGS!
     let psid_snd_str = find_exact(xip, b"PSID_SETTING_SETSOUNDLEVEL\x00")
         .into_iter()
@@ -888,7 +1252,10 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         }
     }
 
-    // 13. Determine Wave cleanly
+    // 13. Paradise QoL dynamic symbols (universal across Wave 1, 2, and 3)
+    let qol = Some(resolve_qol_symbols(xip, save_base, fn_sfx_play)?);
+
+    // 14. Determine Wave cleanly
     let wave = if pram_main_mode {
         Wave::Wave1
     } else if stock_bl_max_duty >= 310 {
@@ -953,6 +1320,14 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         fn_gpio_set,
         fn_set_next_scene,
         fn_menu_get_item,
+        fn_menu_create,
+        fn_menu_set_cursor,
+        fn_menu_poll,
+        fn_menu_is_ok,
+        fn_str_lookup,
+        fn_malloc,
+        fn_free,
+        render_page_str_bl,
         fn_fb_zero_fill,
         fn_fb_get_ptr,
         main_sync_start,
@@ -994,6 +1369,7 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         set_item_sel_patch: (set_item_sel_va, set_item_sel_end, set_item_sel_branch),
         set_switch_tail_patch: (set_switch_tail_va, set_switch_tail_va + 12, set_switch_exit),
         set_ui_draw,
+        qol,
     })
 }
 
@@ -1604,6 +1980,14 @@ fn resolve_mylab_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         fn_gpio_set,
         fn_set_next_scene,
         fn_menu_get_item: 0,
+        fn_menu_create: 0,
+        fn_menu_set_cursor: 0,
+        fn_menu_poll: 0,
+        fn_menu_is_ok: 0,
+        fn_str_lookup: 0,
+        fn_malloc: 0,
+        fn_free: 0,
+        render_page_str_bl: 0,
         fn_fb_zero_fill,
         fn_fb_get_ptr,
         main_sync_start: Some(main_sync_start),
@@ -1645,6 +2029,7 @@ fn resolve_mylab_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         set_item_sel_patch: (set_item_sel_va, set_item_sel_end, set_item_sel_skip),
         set_switch_tail_patch: (set_switch_tail_va, set_switch_tail_va + 14, set_switch_exit),
         set_ui_draw,
+        qol: None,
     })
 }
 
@@ -1739,6 +2124,14 @@ mod tests {
         assert_eq!(s.set_item_sel_patch, (0x10047A6A, 0x10047A90, 0x10047AC2));
         assert_eq!(s.set_switch_tail_patch, (0x10047888, 0x10047894, 0x10047BDA));
         assert_eq!(s.set_ui_draw, 0x10021330);
+        assert_eq!(s.fn_menu_create, 0x1002DBD4);
+        assert_eq!(s.fn_menu_set_cursor, 0x1002DCFC);
+        assert_eq!(s.fn_menu_poll, 0x1002DC64);
+        assert_eq!(s.fn_menu_is_ok, 0x1002DC50);
+        assert_eq!(s.fn_str_lookup, 0x10064EB8);
+        assert_eq!(s.render_page_str_bl, 0x1002DE84);
+        assert_eq!(s.fn_malloc, 0x1001A0CC);
+        assert_eq!(s.fn_free, 0x10019FDC);
     }
 
     #[test]
@@ -1767,6 +2160,23 @@ mod tests {
                 let off = crate::rom::va_to_file(s.fn_adc_update);
                 assert_eq!(rd_u16(&rom, off), 0xB580, "W1 fn_adc_update push {{r7,lr}}");
                 assert_eq!(rd_u16(&rom, off + 2) & 0xFF80, 0xB080, "W1 fn_adc_update sub sp,#N");
+                assert_eq!(s.fn_menu_create, 0x10027170);
+                assert_eq!(s.fn_menu_set_cursor, 0x10027298);
+                assert_eq!(s.fn_menu_poll, 0x10027200);
+                assert_eq!(s.fn_menu_is_ok, 0x100271EC);
+                assert_eq!(s.fn_str_lookup, 0x1005929C);
+                assert_eq!(s.render_page_str_bl, 0x10027420);
+                assert_eq!(s.fn_malloc, 0x10016358);
+                assert_eq!(s.fn_free, 0x10016268);
+            } else {
+                assert_eq!(s.fn_menu_create, 0x1002D5C4);
+                assert_eq!(s.fn_menu_set_cursor, 0x1002D6EC);
+                assert_eq!(s.fn_menu_poll, 0x1002D654);
+                assert_eq!(s.fn_menu_is_ok, 0x1002D640);
+                assert_eq!(s.fn_str_lookup, 0x10065E80);
+                assert_eq!(s.render_page_str_bl, 0x1002D874);
+                assert_eq!(s.fn_malloc, 0x10018F28);
+                assert_eq!(s.fn_free, 0x10018E38);
             }
         }
     }

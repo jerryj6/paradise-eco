@@ -23,29 +23,74 @@ const OFF_FB_HEIGHT: usize = 0x1FA;
 const OFF_REG_STOCK_CFG_BYTE: usize = 0x1FC;
 const OFF_SETTINGS_MENU_TABLE_MYLAB: u32 = 0x200;
 const OFF_FN_STOCK_BL_SET: usize = 0x228;
+const OFF_QOL_FLAGS: usize = 0x22C;
+const OFF_QOL_RESERVED: usize = 0x230;
+const OFF_REG_SITTER_STATE: usize = 0x234;
+const OFF_REG_CARE_MISS: usize = 0x238;
+const OFF_REG_BIO_FUEL: usize = 0x23C;
+const OFF_REG_RTC_LAST: usize = 0x240;
+const OFF_REG_RTC_NOW: usize = 0x244;
+const OFF_FN_BATT_GET: usize = 0x248;
+const OFF_FN_GET_GP: usize = 0x24C;
+const OFF_FN_SPEND_GP: usize = 0x250;
+const OFF_FN_RTC_READ: usize = 0x254;
+const OFF_FN_RTC_TO_EPOCH: usize = 0x258;
+const OFF_FN_EVENT_DONE: usize = 0x25C;
+const OFF_FN_EVENT_CLEAR: usize = 0x260;
+const OFF_FN_EVENT_REQ: usize = 0x264;
+const OFF_FN_GET_CHARA_INFO: usize = 0x268;
+const OFF_FN_CARE_TICK: usize = 0x26C;
+const OFF_FN_DAILY_ROLLOVER: usize = 0x270;
+const OFF_FN_CATCHUP_ORIG: usize = 0x274;
+const OFF_FN_ADD_HAPPY: usize = 0x278;
+const OFF_FN_MENU_CREATE: usize = 0x31C;
+const OFF_FN_MENU_SET_CURSOR: usize = 0x320;
+const OFF_FN_MENU_POLL: usize = 0x324;
+const OFF_FN_MENU_IS_OK: usize = 0x328;
+const OFF_FN_STR_LOOKUP: usize = 0x32C;
+const OFF_FN_MALLOC: usize = 0x330;
+const OFF_FN_FREE: usize = 0x334;
 
-const OFF_V2_DMA_START_GUARD: u32 = 792;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 872;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1422;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1440;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1560;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 1916;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2678;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2766;
-const OFF_V2_BL_SET: u32 = 2842;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2912;
-const OFF_V2_AUDIO_SET: u32 = 2930;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 2986;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3108;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3258;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3300;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3532;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 4120;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4184;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 4460;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 4726;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 4888;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 5264;
+const OFF_V2_DMA_START_GUARD: u32 = 1060;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1140;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1686;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1704;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 1824;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2222;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2986;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3074;
+const OFF_V2_BL_SET: u32 = 3228;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3298;
+const OFF_V2_AUDIO_SET: u32 = 3316;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 3372;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3492;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3642;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3684;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3916;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 4380;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4444;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4720;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5070;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5198;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5238;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5356;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5452;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5504;
+const OFF_V2_QOL_TICK_HOOK: u32 = 5562;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 5946;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 6332;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 7382;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 7572;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 8092;
+
+const QOL_F_WAKE_FIX: u32 = 1 << 0;
+const QOL_F_AUTO_SITTER: u32 = 1 << 1;
+const QOL_F_DAY_PASS: u32 = 1 << 2;
+const QOL_F_WAKE_SHIFT: u32 = 1 << 3;
+const QOL_F_NO_PENALTY: u32 = 1 << 4;
+const QOL_F_ALERT_VOL: u32 = 1 << 5;
+const QOL_F_TELEMETRY_HUD: u32 = 1 << 6;
+const QOL_F_TRAVEL_FREEZE: u32 = 1 << 7;
 
 const FEAT_POWER_CORE: u32 = 1 << 0;
 const FEAT_STOCK_VISUALS: u32 = 1 << 1;
@@ -73,6 +118,63 @@ pub struct PatchOptions {
     pub wave3_lz4_all_sprites: bool,
     pub prune_dead_glyphs: bool,
     pub keep_languages: Vec<String>,
+    #[serde(default)]
+    pub qol_wake_catchup_fix: bool,
+    #[serde(default)]
+    pub qol_auto_sitter: bool,
+    #[serde(default)]
+    pub qol_sitter_day_pass: bool,
+    #[serde(default)]
+    pub qol_wake_shift: bool,
+    #[serde(default)]
+    pub qol_no_sitter_penalty: bool,
+    #[serde(default)]
+    pub qol_alert_volume: bool,
+    #[serde(default)]
+    pub qol_telemetry_hud: bool,
+    #[serde(default)]
+    pub qol_travel_freeze: bool,
+}
+
+impl PatchOptions {
+    pub fn any_qol_enabled(&self) -> bool {
+        self.qol_wake_catchup_fix
+            || self.qol_auto_sitter
+            || self.qol_sitter_day_pass
+            || self.qol_wake_shift
+            || self.qol_no_sitter_penalty
+            || self.qol_alert_volume
+            || self.qol_telemetry_hud
+            || self.qol_travel_freeze
+    }
+
+    pub fn needs_eco_menu_qol(&self) -> bool {
+        self.qol_auto_sitter
+            || self.qol_wake_shift
+            || self.qol_alert_volume
+            || self.qol_telemetry_hud
+            || self.qol_travel_freeze
+    }
+
+    pub fn needs_catchup_hook(&self) -> bool {
+        self.qol_wake_catchup_fix
+            || self.qol_auto_sitter
+            || self.qol_sitter_day_pass
+            || self.qol_travel_freeze
+    }
+
+    fn qol_flags_mask(&self) -> u32 {
+        let mut f = 0u32;
+        if self.qol_wake_catchup_fix { f |= QOL_F_WAKE_FIX; }
+        if self.qol_auto_sitter { f |= QOL_F_AUTO_SITTER; }
+        if self.qol_sitter_day_pass { f |= QOL_F_DAY_PASS; }
+        if self.qol_wake_shift { f |= QOL_F_WAKE_SHIFT; }
+        if self.qol_no_sitter_penalty { f |= QOL_F_NO_PENALTY; }
+        if self.qol_alert_volume { f |= QOL_F_ALERT_VOL; }
+        if self.qol_telemetry_hud { f |= QOL_F_TELEMETRY_HUD; }
+        if self.qol_travel_freeze { f |= QOL_F_TRAVEL_FREEZE; }
+        f
+    }
 }
 
 impl Default for PatchOptions {
@@ -85,6 +187,14 @@ impl Default for PatchOptions {
             wave3_lz4_all_sprites: false,
             prune_dead_glyphs: false,
             keep_languages: ALL_LANG_CODES.iter().map(|s| s.to_string()).collect(),
+            qol_wake_catchup_fix: false,
+            qol_auto_sitter: false,
+            qol_sitter_day_pass: false,
+            qol_wake_shift: false,
+            qol_no_sitter_penalty: false,
+            qol_alert_volume: false,
+            qol_telemetry_hud: false,
+            qol_travel_freeze: false,
         }
     }
 }
@@ -267,7 +377,8 @@ fn populate_eco_config(
     syms: &ResolvedRomSymbols,
     opts: &PatchOptions,
     w1_adc_tramp_va: Option<u32>,
-) {
+    catchup_tramp_va: Option<u32>,
+) -> Result<()> {
     let mut feat = 0u32;
     if opts.power_core {
         feat |= FEAT_POWER_CORE;
@@ -388,6 +499,45 @@ fn populate_eco_config(
             );
         }
     }
+
+    if !syms.is_mylab && opts.any_qol_enabled() {
+        let q = syms.qol.as_ref().ok_or_else(|| {
+            EcoError::SignatureNotFound {
+                symbol: "qol",
+                reason: "Paradise QoL symbols unavailable".into(),
+            }
+        })?;
+        wr_u32(payload, OFF_QOL_FLAGS, opts.qol_flags_mask());
+        wr_u32(payload, OFF_QOL_RESERVED, 0);
+        wr_u32(payload, OFF_REG_SITTER_STATE, q.reg_sitter_state);
+        wr_u32(payload, OFF_REG_CARE_MISS, q.reg_care_miss);
+        wr_u32(payload, OFF_REG_BIO_FUEL, q.reg_bio_fuel);
+        wr_u32(payload, OFF_REG_RTC_LAST, q.reg_rtc_last);
+        wr_u32(payload, OFF_REG_RTC_NOW, q.reg_rtc_now);
+        wr_u32(payload, OFF_FN_BATT_GET, thumb(q.fn_batt_get));
+        wr_u32(payload, OFF_FN_GET_GP, thumb(q.fn_get_gp));
+        wr_u32(payload, OFF_FN_SPEND_GP, thumb(q.fn_spend_gp));
+        wr_u32(payload, OFF_FN_RTC_READ, thumb(q.fn_rtc_read));
+        wr_u32(payload, OFF_FN_RTC_TO_EPOCH, thumb(q.fn_rtc_to_epoch));
+        wr_u32(payload, OFF_FN_EVENT_DONE, thumb(q.fn_event_done));
+        wr_u32(payload, OFF_FN_EVENT_CLEAR, thumb(q.fn_event_clear));
+        wr_u32(payload, OFF_FN_EVENT_REQ, thumb(q.fn_event_req));
+        wr_u32(payload, OFF_FN_GET_CHARA_INFO, thumb(q.fn_get_chara_info));
+        wr_u32(payload, OFF_FN_CARE_TICK, thumb(q.fn_care_tick));
+        wr_u32(payload, OFF_FN_DAILY_ROLLOVER, thumb(q.fn_daily_rollover));
+        wr_u32(payload, OFF_FN_CATCHUP_ORIG, thumb(catchup_tramp_va.unwrap_or(0)));
+        wr_u32(payload, OFF_FN_ADD_HAPPY, thumb(q.fn_add_happy));
+    }
+    if !syms.is_mylab && opts.fine_ui_eco {
+        wr_u32(payload, OFF_FN_MENU_CREATE, thumb(syms.fn_menu_create));
+        wr_u32(payload, OFF_FN_MENU_SET_CURSOR, thumb(syms.fn_menu_set_cursor));
+        wr_u32(payload, OFF_FN_MENU_POLL, thumb(syms.fn_menu_poll));
+        wr_u32(payload, OFF_FN_MENU_IS_OK, thumb(syms.fn_menu_is_ok));
+        wr_u32(payload, OFF_FN_STR_LOOKUP, thumb(syms.fn_str_lookup));
+        wr_u32(payload, OFF_FN_MALLOC, thumb(syms.fn_malloc));
+        wr_u32(payload, OFF_FN_FREE, thumb(syms.fn_free));
+    }
+    Ok(())
 }
 
 fn write_patch_pad_nops(
@@ -558,7 +708,18 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     if opts.fine_ui_eco && (!opts.power_core || opts.profile != PatchProfile::SafeMaxV3) {
         return Err(EcoError::BrickSafetyViolation("Fine UI requires the Safe-Max Power Engine.".into()));
     }
-    let want_xip = opts.profile != PatchProfile::SpaceCompactor && opts.power_core;
+    if opts.needs_eco_menu_qol() && !opts.fine_ui_eco {
+        return Err(EcoError::BrickSafetyViolation(
+            "On-device QoL menus (Auto Sitter / Sleep-In Schedule / Alert Volume / Telemetry HUD / Travel Freeze) require Fine Controls & Native ECO Menu.".into(),
+        ));
+    }
+    if mylab && opts.any_qol_enabled() {
+        return Err(EcoError::BrickSafetyViolation(
+            "Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.".into(),
+        ));
+    }
+    let want_xip = (opts.profile != PatchProfile::SpaceCompactor && opts.power_core)
+        || (!mylab && opts.any_qol_enabled());
 
     let syms_opt = if want_xip {
         Some(resolve_symbols(orig_rom)?)
@@ -634,6 +795,18 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         slack.extend_from_slice(&[0u8; 8]);
         cur_va += 8;
 
+        let catchup_tramp_va = if !syms.is_mylab && opts.needs_catchup_hook() {
+            let q = syms.qol.as_ref().expect("Paradise QoL symbols");
+            let v = cur_va;
+            let off = va2f(q.fn_catchup);
+            slack.extend_from_slice(&orig_rom[off..off + 4]);
+            slack.extend_from_slice(&t32_b_w(v + 4, q.fn_catchup + 4));
+            cur_va += 8;
+            Some(v)
+        } else {
+            None
+        };
+
         // 4-byte align `eco_payload.bin`
         while (cur_va & 3) != 0 {
             slack.push(0xFF);
@@ -642,7 +815,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         let payload_va = cur_va;
 
         let mut payload = ECO_PAYLOAD_BIN.to_vec();
-        populate_eco_config(&mut payload, syms, opts, w1_adc_tramp_va);
+        populate_eco_config(&mut payload, syms, opts, w1_adc_tramp_va, catchup_tramp_va)?;
         slack.extend_from_slice(&payload);
 
         // Fill idle_dim_trampoline now that `payload_va` is known
@@ -917,9 +1090,98 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     syms.set_ui_draw,
                     payload_va + OFF_V2_SETTINGS_DRAW_HOOK,
                 ));
+
+                if !syms.is_mylab && syms.render_page_str_bl != 0 {
+                    let rpoff = va2f(syms.render_page_str_bl);
+                    opt[rpoff..rpoff + 4].copy_from_slice(&t32_bl(
+                        syms.render_page_str_bl,
+                        payload_va + OFF_V2_OEM_MENU_STR_HOOK,
+                    ));
+                }
             }
 
             hooks_applied.push("16-step Brightness, 11-step Sound & 5-row native ECO UI".into());
+        }
+
+        // ---- Apply Paradise Quality-of-Life (QoL) Hooks ----
+        if !syms.is_mylab && opts.any_qol_enabled() {
+            let q = syms.qol.as_ref().expect("Paradise QoL symbols");
+            if opts.qol_wake_shift {
+                let toff = va2f(q.fn_tod);
+                opt[toff..toff + 4].copy_from_slice(&t32_b_w(
+                    q.fn_tod,
+                    payload_va + OFF_V2_QOL_TIME_BUCKET_HOOK,
+                ));
+                for ep_bl in [q.sitter_now_epoch_bl_1, q.sitter_now_epoch_bl_2] {
+                    let eoff = va2f(ep_bl);
+                    opt[eoff..eoff + 4].copy_from_slice(&t32_bl(
+                        ep_bl,
+                        payload_va + OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK,
+                    ));
+                }
+                hooks_applied.push("Sleep-In Schedule menu in ECO settings (STOCK / +1H..+4H)".into());
+            }
+            if opts.qol_sitter_day_pass {
+                let goff = va2f(q.sitter_gp_chk_bl);
+                opt[goff..goff + 4].copy_from_slice(&t32_bl(
+                    q.sitter_gp_chk_bl,
+                    payload_va + OFF_V2_QOL_SITTER_GP_CHECK_HOOK,
+                ));
+                let soff = va2f(q.sitter_spend_bl);
+                opt[soff..soff + 4].copy_from_slice(&t32_bl(
+                    q.sitter_spend_bl,
+                    payload_va + OFF_V2_QOL_SITTER_SPEND_HOOK,
+                ));
+                hooks_applied.push("Sitter Day Pass (300 GP/day cap across re-bookings)".into());
+            }
+            if opts.needs_catchup_hook() {
+                let coff = va2f(q.fn_catchup);
+                opt[coff..coff + 4].copy_from_slice(&t32_b_w(
+                    q.fn_catchup,
+                    payload_va + OFF_V2_QOL_CATCHUP_ENTRY_HOOK,
+                ));
+            }
+            if opts.qol_wake_catchup_fix || opts.qol_auto_sitter || opts.qol_wake_shift {
+                if opts.qol_wake_catchup_fix || opts.qol_auto_sitter {
+                    let doff = va2f(q.defer_wake_done_bl);
+                    opt[doff..doff + 4].copy_from_slice(&t32_bl(
+                        q.defer_wake_done_bl,
+                        payload_va + OFF_V2_QOL_DEFER_WAKE_DONE_HOOK,
+                    ));
+                }
+                for tbl in [q.tick_bl_1, q.tick_bl_2] {
+                    let toff = va2f(tbl);
+                    opt[toff..toff + 4].copy_from_slice(&t32_bl(tbl, payload_va + OFF_V2_QOL_TICK_HOOK));
+                }
+                if opts.qol_wake_catchup_fix {
+                    hooks_applied.push("Fix Bandai EM_REQ_WAKE retroactive 06:00 catch-up bug".into());
+                }
+                if opts.qol_auto_sitter {
+                    hooks_applied.push("Auto-Sitter menu in ECO settings (OFF / 300G / FREE)".into());
+                }
+            }
+            if opts.qol_no_sitter_penalty {
+                let poff = va2f(q.sitter_penalty_bl);
+                opt[poff..poff + 2].copy_from_slice(&t16_nop());
+                opt[poff + 2..poff + 4].copy_from_slice(&t16_nop());
+                hooks_applied.push("No 7 PM Sitter -5 happiness penalty".into());
+            }
+            if opts.qol_alert_volume {
+                for &sva in &q.alert_sfx_sites {
+                    let soff = va2f(sva);
+                    opt[soff..soff + 4].copy_from_slice(&t32_bl(
+                        sva,
+                        payload_va + OFF_V2_QOL_ALERT_SFX_HOOK,
+                    ));
+                }
+                hooks_applied.push("Care-Call Alert Volume menu in ECO settings (11 steps: OFF, 10%..100%, matching regular Sound)".into());
+            }
+            if opts.qol_telemetry_hud {
+                hooks_applied.push("Stock-styled Battery %, Voltage, Care Miss & Fuel in ECO menu".into());
+            }
+            if opts.qol_travel_freeze {
+                hooks_applied.push("Travel Freeze pause toggle in ECO menu".into());
+            }
         }
     }
 
