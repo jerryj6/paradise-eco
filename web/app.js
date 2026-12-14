@@ -183,15 +183,12 @@
   }
 
   function refreshImpactStats(opts) {
-    const scalesClock = opts.power_core && opts.profile === 'safe_max_v3';
-    // Sonix SNC7340 datasheet, table 6–4 (Core 0 CoreMark, typical supply current).
-    // https://www.sonix.com.tw/files/1/3B1D672B0FE3BBF4E060007F01005641#page=80
-    const clockSavings = Math.round((1 - 1.58 / 12) * 100);
-    el.statPower.textContent = scalesClock ? `~${clockSavings}%` : '0%';
-    el.statPowerDetail.textContent = scalesClock ? 'Dimmed MAX idle' : 'Stock clock';
-    el.statPower.title = scalesClock
-      ? 'Sonix typical MCU draw is 1.58 mA at 12 MHz IHRC versus 12 mA at 96 MHz PLL under CoreMark. This estimate covers the clock change.'
-      : 'This estimate covers clock scaling. The stock clock is retained in this build.';
+    // v1.5.1 retains stock 96 MHz PLL clock (12 MHz IHRC disabled until hardware-verified).
+    el.statPower.textContent = opts.power_core ? 'WFI + ADC' : '0%';
+    el.statPowerDetail.textContent = opts.power_core ? '96 MHz stock clock' : 'Stock clock';
+    el.statPower.title = opts.power_core
+      ? 'Adaptive WFI sleep, 93.3% SAR ADC hardware gating, and ST7735S IDMON on stock 96 MHz clock.'
+      : 'Stock power behavior retained in this build.';
 
     const oneStripSavings = 100 * (1 - 1 / 32);
     el.statDma.textContent = opts.power_core ? `${oneStripSavings.toFixed(1)}%` : '0%';

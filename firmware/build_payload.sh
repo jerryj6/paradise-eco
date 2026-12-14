@@ -120,21 +120,26 @@ b1, s1, _ = extract_elf(Path(sys.argv[2]))
 assert b0 == b1, f"PAYLOAD NOT POSITION-INDEPENDENT! len0={len(b0)} len1={len(b1)} diffs={sum(x!=y for x,y in zip(b0,b1))}"
 assert s0 == s1, "Symbol offset mismatch between link bases!"
 
-# Verify eco_sram_clk_switch fits in 104-byte SRAM buffer AND is 100% self-contained (0 PC loads / ext branches)
-assert 0 < stub_sz0 <= 104, f"eco_sram_clk_switch too large ({stub_sz0} B > 104 B)!"
-stub_off = s0["eco_sram_clk_switch"]
-stub_bytes = b0[stub_off : stub_off + stub_sz0]
+# Verify ZERO ldm/stm instructions exist anywhere in payload code (Bandai FB is 2-byte aligned!)
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
 md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-for insn in md.disasm(stub_bytes, 0):
-    if insn.mnemonic.startswith("ldr") and "pc" in insn.op_str:
-        raise AssertionError(f"Literal-pool load in eco_sram_clk_switch at +0x{insn.address:x}: {insn.mnemonic} {insn.op_str}")
-    if insn.mnemonic.startswith("b") and insn.mnemonic not in ("bx", "bic", "bics", "bfi", "bfc"):
-        # Parse branch target and confirm it stays inside [0, stub_sz0)
-        tok = insn.op_str.strip().lstrip("#")
-        if tok.startswith("0x"):
-            tgt = int(tok, 16)
-            assert 0 <= tgt < stub_sz0, f"Out-of-stub branch in eco_sram_clk_switch: {insn.mnemonic} {insn.op_str}"
+code_start = s0.get("eco_cfg", 0x338)
+for insn in md.disasm(b0[code_start:], code_start):
+    if insn.mnemonic.startswith("ldm") or insn.mnemonic.startswith("stm"):
+        raise AssertionError(f"Unsafe LDM/STM in eco_payload.bin at +0x{insn.address:x}: {insn.mnemonic} {insn.op_str}")
+
+stub_off = s0.get("eco_sram_clk_switch", 0)
+if stub_sz0 > 0:
+    assert stub_sz0 <= 104, f"eco_sram_clk_switch too large ({stub_sz0} B > 104 B)!"
+    stub_bytes = b0[stub_off : stub_off + stub_sz0]
+    for insn in md.disasm(stub_bytes, 0):
+        if insn.mnemonic.startswith("ldr") and "pc" in insn.op_str:
+            raise AssertionError(f"Literal-pool load in eco_sram_clk_switch at +0x{insn.address:x}: {insn.mnemonic} {insn.op_str}")
+        if insn.mnemonic.startswith("b") and insn.mnemonic not in ("bx", "bic", "bics", "bfi", "bfc"):
+            tok = insn.op_str.strip().lstrip("#")
+            if tok.startswith("0x"):
+                tgt = int(tok, 16)
+                assert 0 <= tgt < stub_sz0, f"Out-of-stub branch in eco_sram_clk_switch: {insn.mnemonic} {insn.op_str}"
 
 # Pad to 4-byte boundary
 if len(b0) % 4:

@@ -51,37 +51,37 @@ const OFF_FN_STR_LOOKUP: usize = 0x32C;
 const OFF_FN_MALLOC: usize = 0x330;
 const OFF_FN_FREE: usize = 0x334;
 
-const OFF_V2_DMA_START_GUARD: u32 = 1060;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1140;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1686;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1704;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1824;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2222;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2986;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3074;
-const OFF_V2_BL_SET: u32 = 3228;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3298;
-const OFF_V2_AUDIO_SET: u32 = 3316;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 3372;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3492;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3642;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3684;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3916;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 4380;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4444;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 4720;
-const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5070;
-const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5198;
-const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5238;
-const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5356;
-const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5452;
-const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5504;
-const OFF_V2_QOL_TICK_HOOK: u32 = 5562;
-const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 5946;
-const OFF_V2_OEM_MENU_STR_HOOK: u32 = 6332;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 7382;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 7572;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 8092;
+const OFF_V2_DMA_START_GUARD: u32 = 948;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1028;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1574;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1592;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 1712;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2082;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2348;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2436;
+const OFF_V2_BL_SET: u32 = 2562;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2624;
+const OFF_V2_AUDIO_SET: u32 = 2642;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 2698;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2820;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 2970;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3012;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3244;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 3708;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3772;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4048;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 4398;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 4526;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 4566;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 4684;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 4780;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 4832;
+const OFF_V2_QOL_TICK_HOOK: u32 = 4890;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 5274;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 5660;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 6710;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 6900;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 7420;
 
 const QOL_F_WAKE_FIX: u32 = 1 << 0;
 const QOL_F_AUTO_SITTER: u32 = 1 << 1;
@@ -306,42 +306,6 @@ fn t32_movt(rd: u8, imm16: u16) -> [u8; 4] {
 }
 
 /* ---- Minimal Thumb-2 Helper Emitters ---- */
-
-/// 8-word (32 B/iter) `stmia.w` framebuffer fill helper (`r0 = pixel32, r1 = fb_ptr`).
-/// `bursts = 0x400` for 32 KB (128x128 Paradise) or `0x500` for 40 KB (128x160 MyLab).
-fn build_fill_fb_helper(bursts: u16) -> Vec<u8> {
-    let mut c = Vec::new();
-    c.extend_from_slice(&[0x2D, 0xE9, 0xF0, 0x47]); // push.w {r4-r10, lr}
-    c.extend_from_slice(&[0x02, 0x46]); // mov r2, r0
-    c.extend_from_slice(&[0x03, 0x46]); // mov r3, r0
-    c.extend_from_slice(&[0x04, 0x46]); // mov r4, r0
-    c.extend_from_slice(&[0x05, 0x46]); // mov r5, r0
-    c.extend_from_slice(&[0x06, 0x46]); // mov r6, r0
-    c.extend_from_slice(&[0x07, 0x46]); // mov r7, r0
-    c.extend_from_slice(&[0x80, 0x46]); // mov r8, r0
-    c.extend_from_slice(&[0x81, 0x46]); // mov r9, r0
-    c.extend_from_slice(&t32_movw(10, bursts)); // movw r10, #bursts
-    // loop:
-    c.extend_from_slice(&[0xA1, 0xE8, 0xFC, 0x03]); // stmia.w r1!, {r2-r9}
-    c.extend_from_slice(&[0xBA, 0xF1, 0x01, 0x0A]); // subs.w r10, r10, #1
-    c.extend_from_slice(&[0xFA, 0xD1]); // bne loop (-8 bytes)
-    c.extend_from_slice(&[0xBD, 0xE8, 0xF0, 0x87]); // pop.w {r4-r10, pc}
-    c
-}
-
-fn build_layer0_trampoline(tramp_va: u32, fill_va: u32, ret_va: u32) -> Vec<u8> {
-    // On entry: r0 = layer_cfg (live!), ip = reg_fb_ptr (live!), r2 = pixel32, r3 = fb_ptr.
-    // push {r0, lr}; mov r0, r2; mov r1, r3; bl fill_fb; pop {r0, lr}; b.w ret_va
-    let mut c = Vec::new();
-    c.extend_from_slice(&[0x01, 0xB5]); // push {r0, lr}
-    c.extend_from_slice(&[0x10, 0x46]); // mov r0, r2
-    c.extend_from_slice(&[0x19, 0x46]); // mov r1, r3
-    c.extend_from_slice(&t32_bl(tramp_va + c.len() as u32, fill_va));
-    c.extend_from_slice(&[0x5D, 0xF8, 0x04, 0x0B]); // ldr r0, [sp], #4
-    c.extend_from_slice(&[0x5D, 0xF8, 0x04, 0xEB]); // ldr lr, [sp], #4
-    c.extend_from_slice(&t32_b_w(tramp_va + c.len() as u32, ret_va));
-    c
-}
 
 fn build_dma_lcd_clear_helper(
     va: u32,
@@ -748,18 +712,8 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
         let mut slack = Vec::with_capacity(6144);
 
-        // 1. Minimal ASM helpers
-        let fill_va = cur_va;
-        let fill_bursts: u16 = if syms.fb_height >= 160 { 0x500 } else { 0x400 };
-        let fill_code = build_fill_fb_helper(fill_bursts);
-        slack.extend_from_slice(&fill_code);
-        cur_va += fill_code.len() as u32;
-
-        let tramp_l0_va = cur_va;
-        let tramp_l0_code = build_layer0_trampoline(tramp_l0_va, fill_va, syms.fb_layer0_ret);
-        slack.extend_from_slice(&tramp_l0_code);
-        cur_va += tramp_l0_code.len() as u32;
-
+        // 1. Minimal ASM helpers (Bandai's framebuffer is 2-byte aligned on Wave 2/3, so we
+        //    strictly keep Bandai's native single-register `str` clear loops and never emit `stmia.w`!)
         let dma_clr_va = if syms.dma_clear_entry.is_some() && syms.fn_fb_get_ptr != 0 {
             let v = cur_va;
             let code = build_dma_lcd_clear_helper(
@@ -858,7 +812,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     let off = va2f(adc_c);
                     opt[off..off + 4]
                         .copy_from_slice(&t32_bl(adc_c, payload_va + OFF_V2_ADC_POWER_GATE_HOOK));
-                    hooks_applied.push("True SAR ADC HW + AHBCLKEN bit 12 gating (93.3% OFF)".into());
+                    hooks_applied.push("True SAR ADC HW power-gating (93.3% OFF)".into());
                 }
             } else {
                 // Wave 1 PRAM-main mode: hook XIP entry points called by PRAM every frame!
@@ -879,7 +833,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 let adc_off = va2f(syms.fn_adc_update);
                 opt[adc_off..adc_off + 4]
                     .copy_from_slice(&t32_b_w(syms.fn_adc_update, payload_va + OFF_V2_ADC_POWER_GATE_HOOK));
-                hooks_applied.push("Wave 1 XIP-entry DMA WFI + 32-strip + ADC/AHBCLKEN + 12 MHz IHRC idle".into());
+                hooks_applied.push("Wave 1 XIP-entry DMA WFI + 32-strip + SAR ADC HW gate".into());
             }
 
             // TE Loop-1 WFI (nop -> wfi; Loop-2 stays polling for tear-free rising edge)
@@ -895,12 +849,6 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 opt[off..off + 4].copy_from_slice(&t32_b_w(entry, clr_va));
                 hooks_applied.push("1-DMA boot/wake LCD clear".into());
             }
-
-            // 32-byte stmia.w FB Clear Acceleration
-            write_patch_pad_nops(&mut opt, xip_base, syms.fb_clear_rgb, syms.fb_clear_rgb + 0x10, &t32_b_w(syms.fb_clear_rgb, fill_va))?;
-            write_patch_pad_nops(&mut opt, xip_base, syms.fb_layer0, syms.fb_layer0 + 0x10, &t32_b_w(syms.fb_layer0, tramp_l0_va))?;
-            write_patch_pad_nops(&mut opt, xip_base, syms.fb_layer1, syms.fb_layer1 + 0x12, &t32_b_w(syms.fb_layer1, fill_va))?;
-            hooks_applied.push("32-byte stmia.w framebuffer clear burst".into());
 
             // Debug UART0 Shutdown (reclaims 256 B scratch RAM; UART1 top-prong 100% untouched!)
             for &(va, _) in &syms.uart0_bx_lr_sites {
@@ -946,7 +894,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             if let Some(epi_va) = syms.idle_epilogue_va.filter(|_| opts.profile != PatchProfile::StockVisuals) {
                 let off = va2f(epi_va);
                 opt[off..off + 4].copy_from_slice(&t32_b_w(epi_va, idle_dim_tramp_va));
-                hooks_applied.push("Dynamic auto-dim + ST7735S IDMON 0x39 + SRAM 12 MHz IHRC idle".into());
+                hooks_applied.push("Dynamic auto-dim + ST7735S IDMON 0x39".into());
             }
             if let Some(to_va) = syms.idle_timeouts_va.filter(|_| opts.profile != PatchProfile::StockVisuals) {
                 write_patch_pad_nops(

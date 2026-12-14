@@ -73,37 +73,37 @@
   const OFF_FN_FREE = 0x334;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 1060;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1140;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1686;
-  const OFF_V2_W1_DMA_START_DIRTY = 1704;
-  const OFF_V2_IDLE_DIM_HOOK = 1824;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2222;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 2986;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 3074;
-  const OFF_V2_BL_SET = 3228;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 3298;
-  const OFF_V2_AUDIO_SET = 3316;
-  const OFF_V2_BOOT_APPLY_SOUND = 3372;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3492;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3642;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3684;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3916;
-  const OFF_V2_SOUND_INIT_HOOK = 4380;
-  const OFF_V2_SOUND_UPDATE_HOOK = 4444;
-  const OFF_V2_SOUND_DRAW_HOOK = 4720;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5070;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5198;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5238;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5356;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 5452;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5504;
-  const OFF_V2_QOL_TICK_HOOK = 5562;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 5946;
-  const OFF_V2_OEM_MENU_STR_HOOK = 6332;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 7382;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 7572;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 8092;
+  const OFF_V2_DMA_START_GUARD = 948;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1028;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1574;
+  const OFF_V2_W1_DMA_START_DIRTY = 1592;
+  const OFF_V2_IDLE_DIM_HOOK = 1712;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2082;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 2348;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 2436;
+  const OFF_V2_BL_SET = 2562;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 2624;
+  const OFF_V2_AUDIO_SET = 2642;
+  const OFF_V2_BOOT_APPLY_SOUND = 2698;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2820;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 2970;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3012;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3244;
+  const OFF_V2_SOUND_INIT_HOOK = 3708;
+  const OFF_V2_SOUND_UPDATE_HOOK = 3772;
+  const OFF_V2_SOUND_DRAW_HOOK = 4048;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 4398;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 4526;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 4566;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 4684;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 4780;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 4832;
+  const OFF_V2_QOL_TICK_HOOK = 4890;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 5274;
+  const OFF_V2_OEM_MENU_STR_HOOK = 5660;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 6710;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 6900;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 7420;
 
   const QOL_F_WAKE_FIX = 1 << 0;
   const QOL_F_AUTO_SITTER = 1 << 1;
@@ -1681,7 +1681,6 @@
     for (const c of findCallersOf(xip, fn_bl_set)) {
       const co = c - XIP_VA_BASE;
       if (rd16(xip, co - 2) === 0x2003) setup_bl_mov3_sites.push((c - 2) >>> 0);
-      else if (co >= 0x10 && rd16(xip, co - 4) === 0x2003) setup_bl_mov3_sites.push((c - 4) >>> 0);
       if (c >= XIP_VA_BASE + 0x14 && findMovwMovtSram(xip, c - 0x12, 0x12).includes(saveBase)) {
         for (let back = 8; back <= 0x14; back += 2) {
           if (decodeMovwMovt(xip, c - back) === saveBase) {
@@ -2125,24 +2124,6 @@
     for (let p = off + code.length; p < off + span; p += 2) { opt[p] = 0x00; opt[p + 1] = 0xBF; }
   }
 
-  function buildFillFb(bursts) {
-    return [
-      0x2D, 0xE9, 0xF0, 0x47,
-      0x02, 0x46, 0x03, 0x46, 0x04, 0x46, 0x05, 0x46, 0x06, 0x46, 0x07, 0x46, 0x80, 0x46, 0x81, 0x46,
-      ...t32Movw(10, bursts),
-      0xA1, 0xE8, 0xFC, 0x03, 0xBA, 0xF1, 0x01, 0x0A, 0xFA, 0xD1,
-      0xBD, 0xE8, 0xF0, 0x87,
-    ];
-  }
-
-  function buildLayer0Trampoline(trampVa, fillVa, retVa) {
-    const c = [0x01, 0xB5, 0x10, 0x46, 0x19, 0x46];
-    c.push(...t32Bl(trampVa + c.length, fillVa));
-    c.push(0x5D, 0xF8, 0x04, 0x0B, 0x5D, 0xF8, 0x04, 0xEB);
-    c.push(...t32BW(trampVa + c.length, retVa));
-    return c;
-  }
-
   function buildDmaLcdClear(va, fnZero, fnGetPtr, fnStart, fnBusy) {
     const c = [0x80, 0xB5];
     c.push(...t32Bl(va + c.length, fnZero));
@@ -2433,15 +2414,6 @@
       }
 
       const slack = [];
-      const fillVa = curVa;
-      const fillBursts = syms.fb_height >= 160 ? 0x500 : 0x400;
-      const fillCode = buildFillFb(fillBursts);
-      slack.push(...fillCode); curVa += fillCode.length;
-
-      const trampL0Va = curVa;
-      const trampL0Code = buildLayer0Trampoline(trampL0Va, fillVa, syms.fb_layer0_ret);
-      slack.push(...trampL0Code); curVa += trampL0Code.length;
-
       let dmaClrVa = null;
       if (syms.dma_clear_entry !== null && syms.fn_fb_get_ptr !== 0) {
         dmaClrVa = curVa;
@@ -2500,13 +2472,13 @@
           hooksApplied.push('ST7735S full-window DMA guard');
           if (syms.main_adc_call !== null) {
             opt.set(t32Bl(syms.main_adc_call, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), va2f(syms.main_adc_call));
-            hooksApplied.push('True SAR ADC HW + AHBCLKEN bit 12 gating (93.3% OFF)');
+            hooksApplied.push('True SAR ADC HW power-gating (93.3% OFF)');
           }
         } else {
           writePatchPadNops(opt, xipBase, syms.fn_dma_busy, syms.fn_dma_busy + 8, t32BW(syms.fn_dma_busy, payloadVa + OFF_V2_W1_DMA_BUSY_WFI));
           writePatchPadNops(opt, xipBase, syms.fn_dma_start, syms.fn_dma_start + 0x1A, t32BW(syms.fn_dma_start, payloadVa + OFF_V2_W1_DMA_START_DIRTY));
           opt.set(t32BW(syms.fn_adc_update, payloadVa + OFF_V2_ADC_POWER_GATE_HOOK), va2f(syms.fn_adc_update));
-          hooksApplied.push('Wave 1 XIP-entry DMA WFI + 32-strip + ADC/AHBCLKEN + 12 MHz IHRC idle');
+          hooksApplied.push('Wave 1 XIP-entry DMA WFI + 32-strip + SAR ADC HW gate');
         }
 
         const teOff = va2f(syms.te_wait_loop1_nop);
@@ -2518,10 +2490,6 @@
           opt.set(t32BW(syms.dma_clear_entry, dmaClrVa), va2f(syms.dma_clear_entry));
           hooksApplied.push('1-DMA boot/wake LCD clear');
         }
-        writePatchPadNops(opt, xipBase, syms.fb_clear_rgb, syms.fb_clear_rgb + 0x10, t32BW(syms.fb_clear_rgb, fillVa));
-        writePatchPadNops(opt, xipBase, syms.fb_layer0, syms.fb_layer0 + 0x10, t32BW(syms.fb_layer0, trampL0Va));
-        writePatchPadNops(opt, xipBase, syms.fb_layer1, syms.fb_layer1 + 0x12, t32BW(syms.fb_layer1, fillVa));
-        hooksApplied.push('32-byte stmia.w framebuffer clear burst');
 
         for (const va of syms.uart0_bx_lr_sites) opt.set(t16BxLr(), va2f(va));
         for (const va of syms.uart0_printf_sites) opt.set([...t16BxLr(), ...t16Nop()], va2f(va));
@@ -2536,7 +2504,7 @@
 
         if (opts.profile !== 'stock_visuals' && syms.idle_epilogue_va !== null) {
           opt.set(t32BW(syms.idle_epilogue_va, idleDimTrampVa), va2f(syms.idle_epilogue_va));
-          hooksApplied.push('Dynamic auto-dim + ST7735S IDMON 0x39 + SRAM 12 MHz IHRC idle');
+          hooksApplied.push('Dynamic auto-dim + ST7735S IDMON 0x39');
         }
         if (opts.profile !== 'stock_visuals' && syms.idle_timeouts_va !== null) {
           writePatchPadNops(opt, xipBase, syms.idle_timeouts_va, syms.idle_timeouts_va + 10, t32Bl(syms.idle_timeouts_va, payloadVa + OFF_V2_APPLY_IDLE_TIMEOUTS));
@@ -2794,15 +2762,12 @@
     function getEcoPayloadLen() {
       if (cachedPayload) return cachedPayload.length;
       if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) return decodeB64(EMBEDDED_PAYLOAD_B64).length;
-      return 9816;
+      return 9504;
     }
     function calcExactXipSlackAdded(opts) {
       const payLen = getEcoPayloadLen();
-      if (!syms) return payLen + 120;
+      if (!syms) return payLen + 64;
       let curVa = syms.xip_slack_va;
-      const fillBursts = syms.fb_height >= 160 ? 0x500 : 0x400;
-      curVa += buildFillFb(fillBursts).length;
-      curVa += buildLayer0Trampoline(curVa, syms.xip_slack_va, syms.fb_layer0_ret).length;
       if (syms.dma_clear_entry !== null && syms.fn_fb_get_ptr !== 0) {
         curVa += buildDmaLcdClear(curVa, syms.fn_fb_zero_fill, syms.fn_fb_get_ptr, syms.fn_dma_start, syms.fn_dma_busy).length;
       }
@@ -2980,9 +2945,8 @@
       if (opts.fine_ui_eco && (!opts.power_core || opts.profile !== 'safe_max_v3')) {
         throw new Error('Fine UI requires the Safe-Max Power Engine.');
       }
-      qolDefaultsWord(opts);
-      if ((opts.qol_telemetry_hud || opts.qol_travel_freeze) && !opts.fine_ui_eco) {
-        throw new Error('ECO menu QoL options (Telemetry HUD / Travel Freeze) require Fine Controls & Native ECO Menu.');
+      if (needsEcoMenuQol(opts) && !opts.fine_ui_eco) {
+        throw new Error('ECO menu QoL options (Auto-Sitter / Wake Shift / Alert Volume / Telemetry HUD / Travel Freeze) require Fine Controls & Native ECO Menu.');
       }
       if (mylab && anyQolEnabled(opts)) {
         throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');

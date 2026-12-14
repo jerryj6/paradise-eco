@@ -1222,10 +1222,10 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
     let mut boot_contrast_site = None;
     for &c in &bl_callers {
         let co = (c - XIP_VA_BASE) as usize;
+        // Only patch `movs r0, #3` IMMEDIATELY preceding `bl fn_bl_set` — never walk back
+        // past `str r0, [sp, #N]` (e.g. PSID_TESTMODE @ 0x1006318c reuses r0=3 for SPI flash read!).
         if rd_u16(xip, co - 2) == 0x2003 {
             setup_bl_mov3_sites.push(c - 2);
-        } else if co >= 0x10 && rd_u16(xip, co - 4) == 0x2003 {
-            setup_bl_mov3_sites.push(c - 4);
         }
         // `boot_contrast_site`: preceded by `movw/movt r0, save_base` within 0x12 bytes!
         if c >= XIP_VA_BASE + 0x14 && find_movw_movt_sram(xip, c - 0x12, 0x12).contains(&save_base) {

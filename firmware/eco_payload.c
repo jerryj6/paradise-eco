@@ -302,85 +302,16 @@ static const EcoConfig *eco_cfg(void) {
     return p;
 }
 
-__attribute__((section(".text.eco_anchor"), noinline, used))
-static const uint32_t *eco_sram_stub_ptr(void) {
-    uintptr_t p;
-    __asm volatile("adr.w %0, eco_sram_clk_switch" : "=r"(p));
-    return (const uint32_t *)(p & ~1u);
-}
-
 /*
- * Self-contained leaf routine copied once into executable Data SRAM (`sc->clk_stub`).
- * Uses only immediate constants (zero literal-pool PC loads, zero branches out of stub)
- * so Core 0 can safely disable HXTAL+PLL while running XIP and switch between 96 MHz PLL
- * and 12 MHz IHRC (~1.6 mA vs ~9-12 mA).
- *
- * Signature: uint32_t eco_sram_clk_switch(uint32_t to_ihrc, uint32_t sys0_base, uint32_t max_poll)
+ * Clock scaling disabled in v1.5.1 hotfix until verified on real SNC73410 silicon
+ * with hardware recovery. Keeping 96 MHz PLL active avoids unverified Data-SRAM
+ * stub execution and QSPI XIP clock glitches during dimmed-idle.
  */
-__attribute__((section(".text.sram_stub"), naked, noinline, used, aligned(4)))
-uint32_t eco_sram_clk_switch(uint32_t to_ihrc, uint32_t sys0_base, uint32_t max_poll) {
-    __asm volatile(
-        ".syntax unified\n"
-        "cbz   r0, 3f\n"
-        "movs  r3, #0\n"
-        "str   r3, [r1, #0x0c]\n"          /* SYS_CLKCFG = 0 (12 MHz IHRC) */
-        "1:\n"
-        "ldr   r3, [r1, #0x0c]\n"
-        "tst.w r3, #0x70\n"
-        "beq   2f\n"
-        "subs  r2, #1\n"
-        "bne   1b\n"
-        "movs  r3, #4\n"                   /* timeout fallback: keep PLL */
-        "str   r3, [r1, #0x0c]\n"
-        "b     0f\n"
-        "2:\n"
-        "ldr   r0, [r1, #0x00]\n"          /* OSC_CTRL */
-        "movw  r2, #0x8010\n"              /* PLL (bit 15) + HXTAL (bit 4) */
-        "bics  r0, r2\n"
-        "str   r0, [r1, #0x00]\n"
-        "b     9f\n"
-        "3:\n"
-        "ldr   r0, [r1, #0x00]\n"
-        "orr.w r0, r0, #0x10\n"            /* HXTAL on */
-        "str   r0, [r1, #0x00]\n"
-        "4:\n"
-        "ldr   r3, [r1, #0x08]\n"          /* OSC_STAT bit 4 = HXTAL ready */
-        "lsls  r3, r3, #27\n"
-        "bmi   5f\n"
-        "subs  r2, #1\n"
-        "bne   4b\n"
-        "b     0f\n"
-        "5:\n"
-        "orr.w r0, r0, #0x8000\n"          /* PLL on (r0 still holds OSC_CTRL|0x10) */
-        "str   r0, [r1, #0x00]\n"
-        "6:\n"
-        "ldr   r3, [r1, #0x08]\n"          /* OSC_STAT bit 6 = PLL lock */
-        "lsls  r3, r3, #25\n"
-        "bmi   7f\n"
-        "subs  r2, #1\n"
-        "bne   6b\n"
-        "b     0f\n"
-        "7:\n"
-        "movs  r3, #4\n"
-        "str   r3, [r1, #0x0c]\n"          /* SYS_CLKCFG = 4 (PLL) */
-        "8:\n"
-        "ldr   r3, [r1, #0x0c]\n"
-        "lsls  r3, r3, #25\n"
-        "bmi   9f\n"
-        "subs  r2, #1\n"
-        "bne   8b\n"
-        "0:\n"
-        "movs  r0, #0\n"
-        "bx    lr\n"
-        "9:\n"
-        "dsb   sy\n"
-        "isb   sy\n"
-        "movs  r0, #1\n"
-        "bx    lr\n"
-    );
+static inline uint32_t eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
+    (void)c;
+    (void)enable;
+    return 1u;
 }
-
-typedef uint32_t (*sram_clk_fn)(uint32_t to_ihrc, uint32_t sys0_base, uint32_t max_poll);
 
 /* ---- Reclaimed 256 B Scratch RAM Accessors ---- */
 typedef struct {
@@ -414,75 +345,7 @@ static inline volatile uint32_t *reg32(uint32_t addr) { return (volatile uint32_
 static inline volatile uint16_t *reg16(uint32_t addr) { return (volatile uint16_t *)(uintptr_t)addr; }
 static inline volatile uint8_t  *reg8(uint32_t addr)  { return (volatile uint8_t  *)(uintptr_t)addr; }
 
-__attribute__((noinline))
-static uint32_t eco_clk_set_ihrc(const EcoConfig *c, uint32_t enable) {
-    volatile EcoScratch *sc = eco_scratch(c);
-    uint32_t en = enable ? 1u : 0u;
-    if (en == (uint32_t)sc->ihrc_act) {
-        return 1u;
-    }
-
-    if (sc->stub_loaded == 0u) {
-        const uint32_t *src = eco_sram_stub_ptr();
-        for (uint32_t i = 0u; i < 26u; ++i) {
-            sc->clk_stub[i] = src[i];
-        }
-        __asm volatile("dsb\n isb" ::: "memory");
-        sc->stub_loaded = 1u;
-    }
-
-    uint32_t primask;
-    __asm volatile("mrs %0, primask\n cpsid i" : "=r"(primask) :: "memory");
-
-    *reg32(SYS0_BASE_ADDR + 0x10u) = 0u; /* SYS_AHBCP = 0 */
-    sram_clk_fn fn = (sram_clk_fn)((uintptr_t)sc->clk_stub | 1u);
-    uint32_t ok = fn(en, SYS0_BASE_ADDR, 0x100000u);
-
-    if (en != 0u) {
-        if (ok != 0u) {
-            uint32_t mhz = (REG_SYST_RVR + 500u) / 1000u;
-            sc->saved_syst_mhz = (mhz >= 48u && mhz <= 192u) ? (uint8_t)mhz : 96u;
-            REG_SYST_RVR = 11999u;
-            REG_SYST_CVR = 0u;
-
-            uint32_t mr3 = REG_CT2_MR3;
-            uint32_t mr1 = REG_CT2_MR1;
-            if (mr3 >= 64u && mr3 <= 0x100000u) {
-                sc->saved_ct2_mr3 = mr3;
-                sc->saved_ct2_mr1 = (uint16_t)mr1;
-                uint32_t n_mr3 = mr3 >> 3;
-                uint32_t n_mr1 = mr1 >> 3;
-                REG_CT2_MR3 = n_mr3;
-                REG_CT2_MR1 = n_mr1;
-                if (REG_CT2_TC >= n_mr3) {
-                    REG_CT2_TC = 0u;
-                }
-            } else {
-                sc->saved_ct2_mr3 = 0u;
-            }
-            sc->ihrc_act = 1u;
-        }
-    } else if (ok != 0u) {
-        uint32_t mhz = (uint32_t)sc->saved_syst_mhz;
-        if (mhz < 48u) mhz = 96u;
-        REG_SYST_RVR = mhz * 1000u - 1u;
-        REG_SYST_CVR = 0u;
-
-        if (sc->saved_ct2_mr3 != 0u) {
-            uint32_t o_mr3 = sc->saved_ct2_mr3;
-            REG_CT2_MR3 = o_mr3;
-            REG_CT2_MR1 = (uint32_t)sc->saved_ct2_mr1;
-            if (REG_CT2_TC >= o_mr3) {
-                REG_CT2_TC = 0u;
-            }
-            sc->saved_ct2_mr3 = 0u;
-        }
-        sc->ihrc_act = 0u;
-    }
-
-    __asm volatile("msr primask, %0" :: "r"(primask) : "memory");
-    return ok;
-}
+/* eco_clk_set_ihrc stubbed above (96 MHz PLL retained for real-silicon stability) */
 
 /* ---- Core Save Migration & Helpers ---- */
 
@@ -711,10 +574,7 @@ void v2_adc_power_gate_hook(void) {
         if (sc->adc_state != 0u || (sc->adc_warmup != 0u && sc->adc_warmup < 32u)) {
             REG_NVIC_ICER0 = (1u << 9);
             REG_NVIC_ICPR0 = (1u << 9);
-            if ((REG_AHBCLKEN & (1u << 12)) != 0u) {
-                REG_SAR_ADC_CMD &= ~0x8001u;
-                REG_AHBCLKEN &= ~(1u << 12);
-            }
+            REG_SAR_ADC_CMD &= ~0x8001u;
             sc->adc_suspended = 1u;
             sc->adc_warmup = 0u;
         }
@@ -725,9 +585,6 @@ void v2_adc_power_gate_hook(void) {
     }
 
     if (sc->adc_suspended != 0u) {
-        if (eco_clk_set_ihrc(c, 0u) == 0u) return;
-        REG_AHBCLKEN |= (1u << 12);
-        __asm volatile("dsb\n isb" ::: "memory");
         REG_SAR_ADC_CMD |= 0x8000u;
         REG_NVIC_ICPR0 = (1u << 9);
         REG_NVIC_ISER0 = (1u << 9);
@@ -743,7 +600,6 @@ void v2_adc_power_gate_hook(void) {
             REG_NVIC_ICER0 = (1u << 9);
             REG_NVIC_ICPR0 = (1u << 9);
             REG_SAR_ADC_CMD &= ~0x8000u;
-            REG_AHBCLKEN &= ~(1u << 12);
             sc->adc_state = 0u;
             sc->adc_div = 0u;
         }
@@ -754,10 +610,7 @@ void v2_adc_power_gate_hook(void) {
     if (st == 0u) {
         uint8_t d = (uint8_t)(sc->adc_div + 1u);
         if (d >= 30u) {
-            if (eco_clk_set_ihrc(c, 0u) == 0u) return;
             sc->adc_div = 0u;
-            REG_AHBCLKEN |= (1u << 12);
-            __asm volatile("dsb\n isb" ::: "memory");
             REG_SAR_ADC_CMD |= 0x8000u;
             sc->adc_state = 1u;
         } else {
@@ -779,7 +632,6 @@ void v2_adc_power_gate_hook(void) {
     REG_NVIC_ICER0 = (1u << 9);
     REG_NVIC_ICPR0 = (1u << 9);
     REG_SAR_ADC_CMD &= ~0x8000u;
-    REG_AHBCLKEN &= ~(1u << 12);
     sc->adc_state = 0u;
 }
 

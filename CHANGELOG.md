@@ -2,6 +2,13 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.5.1]
+
+- **Critical Real-Hardware Fix (Alignment HardFault):** Removed the `stmia.w` 32-byte framebuffer clear burst (`fb_clear_rgb` / `fb_layer0` / `fb_layer1`). Bandai's framebuffer pointer on Wave 2 (`0x1801438A`) and Wave 3 (`0x18013AAA`) is 2-byte aligned (`addr % 4 == 2`), where real ARMv7-M Cortex-M3 silicon unconditionally raises an alignment `UsageFault -> HardFault` on `STM.W` (first triggered at the end of the boot logo fade-out). Bandai's native unaligned-safe `str` loops are now preserved untouched, and `build_payload.sh` enforces a zero-`LDM`/`STM` gate on `eco_payload.bin`.
+- **Critical Web Studio Fix:** Removed a stale `qolDefaultsWord(opts)` reference in `createSpaceAnalyzer().compute()` in `web/engine-web.js` that threw a `ReferenceError` during live UART dumps.
+- **Testmode Recovery Fix:** Tightened `setup_bl_mov3_sites` in both Rust and JS to only patch `movs r0, #3` immediately preceding `bl fn_bl_set` (`co - 2`), preventing corruption of `PSID_TESTMODE` (`0x1006318c`) where `r0 = 3` is spilled to the stack for an SPI flash read.
+- **Real-Silicon Hardening:** Disabled unverified 12 MHz IHRC Data-SRAM clock switching (`eco_sram_clk_switch`) and `AHBCLKEN` bit 12 register gating in `eco_payload.c` until verified on physical hardware; retains Bandai's verified `REG_SAR_ADC_CMD` (`0x4003A004`) bit 15 hardware power-gating and stock 96 MHz PLL.
+
 ## [1.5.0]
 
 - Add a modular Paradise Quality-of-Life suite (`eco_payload.c` v9) with individual pre-flash toggles in Web Studio and the CLI (`--qol-*`), backed by dynamic Wave 1/2/3 symbol resolution across Rust and JS:
