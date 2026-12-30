@@ -20,6 +20,8 @@ pub struct QolSymbols {
     pub fn_event_done: u32,
     pub fn_event_clear: u32,
     pub fn_event_req: u32,
+    pub fn_is_ev_requested: u32,
+    pub fn_is_ev_pending: u32,
     pub fn_get_chara_info: u32,
     pub fn_care_tick: u32,
     pub fn_daily_rollover: u32,
@@ -394,6 +396,14 @@ fn resolve_qol_symbols(xip: &[u8], save_base: u32, fn_sfx_play: u32) -> Result<Q
     let fn_rtc_read = cu_head_bls[0].1;
     let fn_rtc_to_epoch = cu_head_bls[1].1;
 
+    let fn_is_ev_requested = find_bls_in_range(xip, w3 - 0x18, 0x18)
+        .last()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_is_ev_requested", "EM_REQ_WAKE requested-check BL not found"))?;
+    let fn_is_ev_pending = find_bls_in_range(xip, w4 - 0x28, 0x28)
+        .last()
+        .map(|&(_, t)| t)
+        .ok_or_else(|| err_sig("fn_is_ev_pending", "EM_REQ_WAKE pending-check BL not found"))?;
     let fn_event_req = decode_t32_bl(xip, w3 + 0x0E)
         .ok_or_else(|| err_sig("fn_event_req", "EM_REQ_WAKE req BL not found"))?;
     let defer_wake_done_bl = w4 + 0x10;
@@ -521,6 +531,8 @@ fn resolve_qol_symbols(xip: &[u8], save_base: u32, fn_sfx_play: u32) -> Result<Q
         fn_event_done,
         fn_event_clear,
         fn_event_req,
+        fn_is_ev_requested,
+        fn_is_ev_pending,
         fn_get_chara_info,
         fn_care_tick,
         fn_daily_rollover,

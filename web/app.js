@@ -12,19 +12,28 @@
   const tauriInvoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   const ALL_LANGS = ['JP', 'EN', 'FR', 'DE', 'PT', 'ES', 'IT', 'ZH', 'KO'];
 
+  const verifyInput = document.getElementById('verify-backup');
+  const maxButton = document.getElementById('btn-max-mods');
+  const maxFlags = ['qolWakeFix', 'qolAutoSitter', 'qolDayPass', 'qolWakeShift',
+    'qolNoPenalty', 'qolAlertVolume', 'qolTelemetryHud', 'qolTravelFreeze'];
   const state = {
     romBytes: null,
     romName: '',
+    romUnitFingerprint: null,
     inspection: null,
+    builtArtifact: null,
+    preflightPlan: null,
+    selectedSerialPort: null,
+    liveBackups: new Map(), // unit_fingerprint -> { bytes, sha256, filename, edition_name, unit_fingerprint, savedToDisk }
     lastPatchedBytes: null,
     lastReport: null,
     profile: 'space_compactor',
     powerCore: false,
     fineUiEco: false,
-    compactArc2: true,
+    compactArc2: false,
     wave3Lz4All: false,
     pruneFonts: false,
-    keepLangs: new Set(['EN']),
+    keepLangs: new Set(ALL_LANGS),
     qolWakeFix: false,
     qolAutoSitter: false,
     qolDayPass: false,
@@ -36,7 +45,6 @@
     spaceAnalyzer: null,
     analyzerToken: 0,
     uartBusy: false,
-
   };
 
   /* ---- DOM References ---- */
@@ -89,6 +97,8 @@
     statPowerDetail: document.getElementById('stat-power-detail'),
     statDma: document.getElementById('stat-dma'),
     statDmaDetail: document.getElementById('stat-dma-detail'),
+    resolvedSummary: document.getElementById('resolved-options-summary'),
+    buildLockBadge: document.getElementById('build-lock-badge'),
     statusBanner: document.getElementById('status-banner'),
     btnBuild: document.getElementById('btn-build-save'),
     btnFlash: document.getElementById('btn-flash-uart'),
@@ -100,12 +110,16 @@
     btnRefreshPorts: document.getElementById('btn-refresh-ports'),
     uartKeepSaves: document.getElementById('uart-keep-saves'),
     uartOnlyChanged: document.getElementById('uart-only-changed'),
+    uartPreflightBox: document.getElementById('uart-preflight-box'),
+    uartPreflightDetails: document.getElementById('uart-preflight-details'),
+    btnDownloadBackup: document.getElementById('btn-download-backup'),
     uartProgressWrap: document.getElementById('uart-progress-wrap'),
     uartProgressLabel: document.getElementById('uart-progress-label'),
     uartProgressPct: document.getElementById('uart-progress-pct'),
     uartProgressBar: document.getElementById('uart-progress-bar'),
     uartLog: document.getElementById('uart-log'),
     dialogRunDump: document.getElementById('dialog-run-dump'),
+    dialogRunPreflight: document.getElementById('dialog-run-preflight'),
     dialogRunFlash: document.getElementById('dialog-run-flash'),
   };
 
@@ -182,16 +196,129 @@
     el.segFree.title = `Original Stock Free Before Saves: ${fmtMiB(origFree)} (${origFree.toLocaleString()} B · ${freePct.toFixed(1)}%)`;
   }
 
+  function optionsFingerprint(opts) {
+    return JSON.stringify({
+      profile: opts.profile,
+      power_core: Boolean(opts.power_core),
+      fine_ui_eco: Boolean(opts.fine_ui_eco),
+      compact_arc2: Boolean(opts.compact_arc2),
+      wave3_lz4_all_sprites: Boolean(opts.wave3_lz4_all_sprites),
+      prune_dead_glyphs: Boolean(opts.prune_dead_glyphs),
+      keep_languages: [...opts.keep_languages],
+      qol_wake_catchup_fix: Boolean(opts.qol_wake_catchup_fix),
+      qol_auto_sitter: Boolean(opts.qol_auto_sitter),
+      qol_sitter_day_pass: Boolean(opts.qol_sitter_day_pass),
+      qol_wake_shift: Boolean(opts.qol_wake_shift),
+      qol_no_sitter_penalty: Boolean(opts.qol_no_sitter_penalty),
+      qol_alert_volume: Boolean(opts.qol_alert_volume),
+      qol_telemetry_hud: Boolean(opts.qol_telemetry_hud),
+      qol_travel_freeze: Boolean(opts.qol_travel_freeze),
+    });
+  }
+
+  function invalidateBuildAndPreflight() {
+    state.builtArtifact = null;
+    state.preflightPlan = null;
+    state.lastPatchedBytes = null;
+    state.lastReport = null;
+    renderPreflightBox();
+  }
+
+  function hasValidBuiltArtifact() {
+    if (!state.builtArtifact || !state.inspection) return false;
+    const fp = optionsFingerprint(buildPatchOptions());
+    return state.builtArtifact.inputSha256 === state.inspection.sha256 && state.builtArtifact.optionsFingerprint === fp;
+  }
+
+  function hasValidPreflightForCurrentBuild() {
+    if (!hasValidBuiltArtifact() || !state.preflightPlan) return false;
+    const p = state.preflightPlan;
+    const bk = state.liveBackups.get(p.unit_fingerprint);
+    return Boolean(
+      p.sectors_to_write > 0 && p.image_sha256 === state.builtArtifact.outputSha256 &&
+      p.only_changed === el.uartOnlyChanged.checked &&
+      p.backup_sha256 &&
+      bk &&
+      bk.savedToDisk === true &&
+      bk.sha256 === p.backup_sha256
+    );
+  }
+
+  function renderResolvedOptionsSummary(opts) {
+    const onOff = (b) => (b ? 'ON' : 'OFF');
+    const srcLine = state.inspection
+      ? `Source:  ${state.romName} (${state.inspection.edition} · ${state.inspection.wave_label} · sha256 ${state.inspection.sha256.slice(0, 12)}…)`
+      : 'Source:  No ROM loaded';
+    const charComp = !opts.compact_arc2
+      ? 'No archive compression'
+      : (opts.wave3_lz4_all_sprites ? 'Max Character LZ4' : 'Connection Fidelity (stock char blobs)');
+    const qolLine = state.inspection?.wave === 'MyLab'
+      ? 'QoL:     N/A (MyLab)'
+      : `QoL:     WakeFix=${onOff(opts.qol_wake_catchup_fix)} · AutoSitter=${onOff(opts.qol_auto_sitter)} · DayPass=${onOff(opts.qol_sitter_day_pass)} · SleepIn=${onOff(opts.qol_wake_shift)}\n` +
+        `         NoSitterPenalty=${onOff(opts.qol_no_sitter_penalty)} · AlertVol=${onOff(opts.qol_alert_volume)} · HUD=${onOff(opts.qol_telemetry_hud)} · Freeze=${onOff(opts.qol_travel_freeze)}`;
+    const lockOk = hasValidBuiltArtifact();
+    const outLine = lockOk
+      ? `Output:  sha256 ${state.builtArtifact.outputSha256}`
+      : 'Output:  Pending build (settings bound at build time)';
+    el.resolvedSummary.textContent =
+      `${srcLine}\n` +
+      `Engine:  PowerCore=${onOff(opts.power_core)} (96 MHz PLL) · FineUI/ECO=${onOff(opts.fine_ui_eco)} · Profile=${opts.profile}\n` +
+      `Assets:  ${charComp} · FontPrune=${onOff(opts.prune_dead_glyphs)} · Langs=${opts.keep_languages.join(',')}\n` +
+      `${qolLine}\n` +
+      `${outLine}`;
+    el.buildLockBadge.textContent = lockOk ? `Locked ${state.builtArtifact.outputSha256.slice(0, 8)}` : 'Not built';
+    el.buildLockBadge.className = 'resolved-lock' + (lockOk ? '' : ' stale');
+  }
+
+  function currentUnitBackup() {
+    const fp = state.preflightPlan?.unit_fingerprint || state.romUnitFingerprint;
+    return fp ? (state.liveBackups.get(fp) || null) : null;
+  }
+
+  function renderPreflightBox() {
+    const plan = state.preflightPlan;
+    const backup = currentUnitBackup();
+    document.getElementById('verify-row').hidden = !plan?.sectors_to_write || isTauri;
+    el.btnDownloadBackup.hidden = !backup;
+    if (!plan) {
+      if (backup) {
+        const diskLabel = backup.savedToDisk ? 'Saved to disk' : 'Available to download';
+        el.uartPreflightBox.hidden = false;
+        el.uartPreflightDetails.textContent =
+          `Retained Pre-Flash Backup: ${backup.filename} (${diskLabel})\n` +
+          `Backup SHA-256:            ${backup.sha256}\n` +
+          `Preflight Plan:            Run "1. Preflight & Backup" for current build settings.`;
+      } else {
+        el.uartPreflightBox.hidden = true;
+        el.uartPreflightDetails.textContent = '';
+      }
+      return;
+    }
+    const ranges = plan.written_ranges.length
+      ? plan.written_ranges.map((r) => `${r.region} ${r.label}`).join(', ')
+      : 'None (device already matches candidate image)';
+    el.uartPreflightBox.hidden = false;
+    el.uartPreflightDetails.textContent =
+      `Live Device:       ${plan.device.edition_name} (Wave ${plan.device.wave}, JEDEC 0x${(plan.device.jedec_id >>> 0).toString(16).toUpperCase()}, 16 MiB @ ${plan.device.baud_rate} baud)\n` +
+      `Candidate SHA-256: ${plan.image_sha256}\n` +
+      `Backup SHA-256:    ${plan.backup_sha256}\n` +
+      `Protected Before:  Boot/PRAM ${plan.protected_before.boot_pram_sha256.slice(0, 16)}… | DPD ${plan.protected_before.dpd_sha256.slice(0, 16)}… | Saves ${plan.protected_before.saves_sha256.slice(0, 16)}…\n` +
+      `Write Plan:        ${plan.sectors_to_write} writable sector(s), ${plan.sectors_skipped} skipped, ${plan.protected_scheduled} protected scheduled\n` +
+      `Backup file:       ${backup?.savedToDisk ? 'Verified' : 'Awaiting file verification'}\n` +
+      (plan.order ? `Changes:           ${plan.order.filter(off => off < 0x110000).length} code sectors, ${plan.order.filter(off => off >= 0x111000).length} asset sectors\n` : '') +
+      `Target Ranges:     ${ranges}`;
+  }
+
   function refreshImpactStats(opts) {
-    // v1.5.1 retains stock 96 MHz PLL clock (12 MHz IHRC disabled until hardware-verified).
-    el.statPower.textContent = opts.power_core ? 'WFI + ADC' : '0%';
+    // v1.6 retains stock 96 MHz PLL clock (12 MHz IHRC disabled until verified on silicon).
+    el.statPower.textContent = opts.power_core ? 'WFI + ADC' : 'Off';
     el.statPowerDetail.textContent = opts.power_core ? '96 MHz stock clock' : 'Stock clock';
     el.statPower.title = opts.power_core
       ? 'Adaptive WFI sleep, 93.3% SAR ADC hardware gating, and ST7735S IDMON on stock 96 MHz clock.'
       : 'Stock power behavior retained in this build.';
 
     const oneStripSavings = 100 * (1 - 1 / 32);
-    el.statDma.textContent = opts.power_core ? `${oneStripSavings.toFixed(1)}%` : '0%';
+    el.statDma.textContent = opts.power_core ? `${oneStripSavings.toFixed(1)}%` : 'Off';
     el.statDmaDetail.textContent = opts.power_core ? 'One strip vs. full' : 'Full frames';
     el.statDma.title = opts.power_core
       ? 'One changed strip sends 1/32 of a full frame. Savings depend on how many rows the update covers.'
@@ -199,12 +326,17 @@
   }
 
   function refreshUI() {
+    maxButton.disabled = state.inspection?.wave === 'MyLab';
+    const max = !maxButton.disabled && state.powerCore && state.fineUiEco &&
+      !state.compactArc2 && !state.pruneFonts && state.keepLangs.size === ALL_LANGS.length && maxFlags.every(key => state[key]);
+    maxButton.setAttribute('aria-pressed', String(max));
+    maxButton.textContent = max ? '✓ Max Mods' : 'Max Mods';
     const keptArr = ALL_LANGS.filter((c) => state.keepLangs.has(c));
     const fallback = keptArr.includes('EN') ? 'EN' : keptArr[0];
     const opts = buildPatchOptions();
 
     if (keptArr.length === 9) {
-      el.langSummary.innerHTML = 'Keeping <strong>All 9 languages</strong> (full stock localization)';
+      el.langSummary.innerHTML = 'Preserving <strong>all 9 existing language slots</strong>';
     } else {
       el.langSummary.innerHTML = `Keeping <strong>${keptArr.join(' + ')}</strong> (dropped slots safely aliased to ${fallback})`;
     }
@@ -215,7 +347,7 @@
     el.optWave3Lz4.disabled = !state.compactArc2;
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
     document.querySelectorAll('[data-preset]').forEach((button) => {
-      button.classList.toggle('active', button.dataset.preset === state.profile);
+      button.classList.toggle('active', !max && state.compactArc2 && button.dataset.preset === state.profile);
     });
     syncQolControls(isMylab);
 
@@ -300,9 +432,12 @@
     }
 
     state.buildError = buildError;
-    el.btnBuild.disabled = !state.romBytes || state.buildError;
+    renderResolvedOptionsSummary(opts);
+    renderPreflightBox();
+    el.btnBuild.disabled = !state.romBytes || state.buildError || Boolean(state.inspection?.already_patched);
     el.btnFlash.disabled = !canFlashInStudio();
-    el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio();
+    el.dialogRunPreflight.disabled = state.uartBusy || !canFlashInStudio();
+    el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
   }
 
   function setStatus(msg, kind = '') {
@@ -352,7 +487,7 @@
       state.qolAutoSitter &&
       state.qolDayPass &&
       state.qolWakeShift &&
-      state.qolNoPenalty &&
+      !state.qolNoPenalty &&
       state.qolAlertVolume &&
       state.qolTelemetryHud &&
       state.qolTravelFreeze;
@@ -389,12 +524,23 @@
     }
   }
 
+  function resetDropzoneUi() {
+    el.dropzone.classList.remove('loaded');
+    el.romName.textContent = 'Drop 16 MiB Paradise .bin here (or click to browse)';
+    el.romMeta.textContent = 'Supports Land, Water, Sky, Jade Forest, Tropical, Glacier, Neon Planets & MyLab';
+    el.waveTag.textContent = 'READY';
+    el.waveTag.classList.remove('ok');
+  }
+
   /* ---- ROM Loading & Inspection ---- */
   async function loadRomBytes(readBytes, name) {
     if (state.uartBusy && typeof readBytes === 'function') return;
     const token = ++state.analyzerToken;
     state.romBytes = null;
+    state.romName = '';
+    state.romUnitFingerprint = null;
     state.inspection = null;
+    invalidateBuildAndPreflight();
     el.btnBuild.disabled = el.btnFlash.disabled = el.dialogRunFlash.disabled = true;
     try {
       if (state.spaceAnalyzer) {
@@ -411,12 +557,19 @@
         insp = await window.ParadiseEcoEngine.inspectRom(bytes);
       }
       if (token !== state.analyzerToken) return;
+      let unitFp = null;
+      if (insp.wave !== 'MyLab' && bytes.length === 0x1000000) {
+        const bpSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0, 0x11000));
+        const dpdSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0x110000, 0x111000));
+        unitFp = `${bpSha}:${dpdSha}`;
+      }
+      if (token !== state.analyzerToken) return;
       state.spaceAnalyzer = window.ParadiseEcoEngine.createSpaceAnalyzer(bytes);
       state.romBytes = bytes;
       state.romName = name;
+      state.romUnitFingerprint = unitFp;
       state.inspection = insp;
-      state.lastPatchedBytes = null;
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
 
       el.dropzone.classList.add('loaded');
       el.romName.textContent = `${name} — ${insp.edition}`;
@@ -442,14 +595,25 @@
       }).catch(() => {});
     } catch (err) {
       if (token !== state.analyzerToken) return;
+      state.romBytes = null;
+      state.romName = '';
+      state.romUnitFingerprint = null;
+      state.inspection = null;
+      invalidateBuildAndPreflight();
+      resetDropzoneUi();
+      refreshUI();
       setStatus(`Could not load ROM: ${err.message || err}`, 'error');
     }
   }
 
   /* ---- Patch Execution (Native Rust via Tauri OR Pure Browser JS) ---- */
   async function runPatchBuild() {
-    if (!state.romBytes) throw new Error('Load or dump a 16 MiB ROM first.');
+    if (!state.romBytes || !state.inspection) throw new Error('Load or dump a 16 MiB ROM first.');
+    const token = state.analyzerToken;
+    const inputSha = state.inspection.sha256;
+    const romSnapshot = state.romBytes;
     const opts = buildPatchOptions();
+    const fp = optionsFingerprint(opts);
     setStatus('Building and checking the ROM…');
     el.btnBuild.disabled = true;
     el.btnFlash.disabled = true;
@@ -458,25 +622,41 @@
       const t0 = performance.now();
       let patchedBytes, report;
       if (isTauri) {
-        const res = await tauriInvoke('patch_rom_bytes', { rom: Array.from(state.romBytes), opts });
+        const res = await tauriInvoke('patch_rom_bytes', { rom: Array.from(romSnapshot), opts });
         patchedBytes = new Uint8Array(res.patched);
         report = res.report;
       } else {
-        const res = await window.ParadiseEcoEngine.patchRom(state.romBytes, opts);
+        const res = await window.ParadiseEcoEngine.patchRom(romSnapshot, opts);
         patchedBytes = res.patched;
         report = res.report;
       }
+      if (
+        token !== state.analyzerToken ||
+        !state.inspection ||
+        state.inspection.sha256 !== inputSha ||
+        optionsFingerprint(buildPatchOptions()) !== fp
+      ) {
+        throw new Error('ROM or settings changed while building; stale build discarded.');
+      }
       const ms = Math.round(performance.now() - t0);
+      state.builtArtifact = {
+        inputSha256: inputSha,
+        optionsFingerprint: fp,
+        outputSha256: report.output_sha256,
+        patchedBytes,
+        report,
+      };
+      state.preflightPlan = null;
       state.lastPatchedBytes = patchedBytes;
       state.lastReport = report;
       setStatus(
-        `Built ${report.edition} (${report.wave_label}) in ${ms} ms. ${fmtMiB(report.free_flash_before_saves)} free before saves. Image checks passed.`,
+        `Built ${report.edition} (${report.wave_label}) in ${ms} ms · SHA-256 ${report.output_sha256.slice(0, 16)}… · ${fmtMiB(report.free_flash_before_saves)} free before saves.`,
         'success'
       );
       refreshUI();
       return { patchedBytes, report };
     } finally {
-      el.btnBuild.disabled = !state.romBytes || state.buildError;
+      el.btnBuild.disabled = !state.romBytes || state.buildError || Boolean(state.inspection?.already_patched);
       el.btnFlash.disabled = !canFlashInStudio();
     }
   }
@@ -491,8 +671,9 @@
   async function savePatchedRom(bytes, filename) {
     if (isTauri) {
       const savedPath = await tauriInvoke('save_rom_dialog', { defaultName: filename, bytes: Array.from(bytes) });
-      if (savedPath) setStatus(`Saved to ${savedPath}.`, 'success');
-      return;
+      if (!savedPath) return false;
+      setStatus(`Saved to ${savedPath}.`, 'success');
+      return true;
     }
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
@@ -503,6 +684,7 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
   }
 
   /* ---- UART Modal & Progress Handling ---- */
@@ -548,18 +730,27 @@
       button.disabled = busy;
     }
     el.dialogRunDump.disabled = busy;
-    el.dialogRunFlash.disabled = busy || !canFlashInStudio();
+    el.dialogRunPreflight.disabled = busy || !canFlashInStudio();
+    el.dialogRunFlash.disabled = busy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
     el.btnRefreshPorts.disabled = busy;
     el.portSelect.disabled = busy;
-    el.uartOnlyChanged.disabled = busy;
-    el.uartKeepSaves.disabled = busy;
+    el.uartOnlyChanged.disabled = true;
+    verifyInput.disabled = busy;
+    el.btnDownloadBackup.disabled = busy;
+    // Keep Saves is ALWAYS locked ON in Studio
+    el.uartKeepSaves.checked = true;
+    el.uartKeepSaves.disabled = true;
   }
 
   function openUartDialog(focusFlash) {
     if (state.uartBusy) return;
     el.uartProgressWrap.hidden = true;
+    el.uartKeepSaves.checked = true;
+    el.uartKeepSaves.disabled = true;
     setUartLog(state.inspection?.wave === 'MyLab' ? 'Direct MyLab flashing is disabled in Studio.' : '');
-    el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio();
+    renderPreflightBox();
+    el.dialogRunPreflight.disabled = state.uartBusy || !canFlashInStudio();
+    el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
     if (isTauri) {
       el.nativePortRow.hidden = false;
       refreshNativePorts();
@@ -570,7 +761,21 @@
       }
     }
     el.uartDialog.showModal();
-    if (focusFlash && state.romBytes) el.dialogRunFlash.focus();
+    if (focusFlash && canFlashInStudio()) {
+      (hasValidPreflightForCurrentBuild() ? el.dialogRunFlash : el.dialogRunPreflight).focus();
+    }
+  }
+
+  async function recordLiveBackup(bytes, edName, savedToDisk = false) {
+    const bpSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0, 0x11000));
+    const dpdSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0x110000, 0x111000));
+    const fullSha = await window.ParadiseEcoFlash.sha256Hex(bytes);
+    const fp = `${bpSha}:${dpdSha}`;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const filename = `Paradise_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_PreFlashBackup_${stamp}.bin`;
+    const entry = { bytes, sha256: fullSha, filename, edition_name: edName, unit_fingerprint: fp, savedToDisk: Boolean(savedToDisk) };
+    state.liveBackups.set(fp, entry);
+    return entry;
   }
 
   async function runUartDump() {
@@ -586,7 +791,15 @@
         romBytes = new Uint8Array(res.rom);
         edName = res.device.edition_name;
       } else {
-        const dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined);
+        const port = await window.ParadiseEcoFlash.requestWebSerialPort();
+        state.selectedSerialPort = port;
+        let dev;
+        try {
+          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+        } catch (connErr) {
+          state.selectedSerialPort = null;
+          throw connErr;
+        }
         try {
           edName = dev.info.edition_name;
           romBytes = await dev.dump(updateUartProgress, undefined);
@@ -594,9 +807,9 @@
           await dev.close();
         }
       }
-      const dumpName = `Paradise_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_LiveDump.bin`;
-      setUartLog(`✓ Dumped 16.00 MiB (${edName}) cleanly! Loading into studio...`, 'success');
-      await loadRomBytes(romBytes, dumpName);
+      const bk = await recordLiveBackup(romBytes, edName, false);
+      setUartLog(`✓ Dumped 16.00 MiB (${edName}, SHA-256 ${bk.sha256.slice(0, 16)}…) cleanly! Loading into studio...`, 'success');
+      await loadRomBytes(romBytes, bk.filename);
       if (el.uartDialog.open) el.uartDialog.close('dumped');
     } catch (err) {
       setUartLog(`Dump failed: ${err.message || err}`, 'error');
@@ -605,37 +818,170 @@
     }
   }
 
-  async function runUartFlash() {
+  async function runUartPreflight() {
     if (state.uartBusy || !canFlashInStudio()) return;
     setUartBusy(true);
     try {
-      const port = isTauri ? el.portSelect.value : await window.ParadiseEcoFlash.requestWebSerialPort();
-      if (!port) throw new Error('Select a USB-UART serial port first.');
-      setUartLog('Building patched ROM with current settings...');
-      const { patchedBytes } = await runPatchBuild();
-      const flashOpts = {
-        only_changed: el.uartOnlyChanged.checked,
-        keep_saves: el.uartKeepSaves.checked,
-        verify_after: true,
-      };
-      setUartLog('Connecting to Tamagotchi Paradise and negotiating flasher speed...');
+      if (!hasValidBuiltArtifact()) {
+        setUartLog('Building & locking candidate image for current settings...');
+        await runPatchBuild();
+      }
+      const artifact = state.builtArtifact;
+      const onlyChanged = el.uartOnlyChanged.checked;
+      state.preflightPlan = null;
+      verifyInput.value = '';
+      renderPreflightBox();
+      let plan;
+      let capturedBackupBytes = null;
+      if (isTauri) {
+        const port = el.portSelect.value;
+        if (!port) throw new Error('Select a USB-UART serial port first.');
+        setUartLog('Running preflight, verifying Boot/PRAM/DPD, and capturing mandatory live backup if needed...');
+        const res = await tauriInvoke('uart_preflight_rom', {
+          port,
+          rom: Array.from(artifact.patchedBytes),
+          opts: {
+            only_changed: onlyChanged,
+            keep_saves: true,
+            verify_after: true,
+            expected_image_sha256: artifact.outputSha256,
+          },
+        });
+        plan = res.plan;
+        if (res.backup_bytes) capturedBackupBytes = new Uint8Array(res.backup_bytes);
+      } else {
+        const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
+        state.selectedSerialPort = port;
+        setUartLog('Connecting to Paradise for Preflight & Mandatory Pre-Flash Backup...');
+        let dev;
+        try {
+          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+        } catch (connErr) {
+          state.selectedSerialPort = null;
+          throw connErr;
+        }
+        try {
+          plan = await dev.preflight(artifact.patchedBytes, {
+            source: state.romBytes,
+            studio: true,
+            only_changed: onlyChanged,
+            keep_saves: true,
+          }, updateUartProgress, undefined);
+          capturedBackupBytes = plan.backup_bytes || null;
+        } finally {
+          await dev.close();
+        }
+      }
+
+      let unitBk = state.liveBackups.get(plan.unit_fingerprint) || null;
+      if (capturedBackupBytes) {
+        unitBk = await recordLiveBackup(capturedBackupBytes, plan.device.edition_name, false);
+      }
+      if (!unitBk || unitBk.sha256 !== plan.backup_sha256) {
+        throw new Error('Verified 16 MiB pre-flash backup missing for this device. Re-run Preflight.');
+      }
+      if (unitBk.sha256 !== state.inspection.sha256)
+        throw new Error('The live image changed. Load a fresh device dump and rebuild.');
+      if (!unitBk.savedToDisk) {
+        setUartLog('Saving mandatory 16 MiB pre-flash backup to disk before unlocking Flash...');
+        const savedOk = await savePatchedRom(unitBk.bytes, unitBk.filename);
+        if (!savedOk) {
+          throw new Error('Pre-flash backup save was cancelled. Backup must be saved to disk before flashing.');
+        }
+        unitBk.savedToDisk = isTauri;
+      }
+
+      state.preflightPlan = plan;
+      renderPreflightBox();
+      if (plan.sectors_to_write === 0) {
+        setUartLog('No sectors changed. No flash is necessary.', 'success');
+        return;
+      }
+      setUartLog(isTauri ? 'Backup verified. Review the sector plan before flashing.' :
+        'Preflight complete. Reopen the downloaded backup in step 2. If needed, use Save Pre-Flash Backup above.');
+    } catch (err) {
+      state.preflightPlan = null;
+      renderPreflightBox();
+      setUartLog(`Preflight failed (nothing written): ${err.message || err}`, 'error');
+    } finally {
+      setUartBusy(false);
+    }
+  }
+
+  async function runUartFlash() {
+    if (state.uartBusy || !canFlashInStudio()) return;
+    if (!hasValidPreflightForCurrentBuild()) {
+      setUartLog('Preflight plan is missing or stale (settings/input changed). Run "1. Preflight & Backup" first.', 'error');
+      return;
+    }
+    setUartBusy(true);
+    try {
+      const artifact = state.builtArtifact;
+      const plan = state.preflightPlan;
+      const backup = state.liveBackups.get(plan.unit_fingerprint);
+      if (!backup || !backup.savedToDisk) {
+        throw new Error('Verified on-disk 16 MiB pre-flash backup missing for this device. Re-run Preflight.');
+      }
+
+      setUartLog('Connecting to Paradise to execute verified write plan...');
       let report;
       if (isTauri) {
-        report = await tauriInvoke('uart_flash_rom', { port, rom: Array.from(patchedBytes), opts: flashOpts });
+        const port = el.portSelect.value;
+        if (!port) throw new Error('Select a USB-UART serial port first.');
+        report = await tauriInvoke('uart_flash_rom', {
+          port,
+          rom: Array.from(artifact.patchedBytes),
+          opts: {
+            only_changed: plan.only_changed,
+            keep_saves: true,
+            verify_after: true,
+            expected_image_sha256: artifact.outputSha256,
+            existing_backup_fingerprint: plan.unit_fingerprint,
+            existing_backup_sha256: backup.sha256,
+          },
+        });
       } else {
-        const dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+        const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
+        state.selectedSerialPort = port;
+        let dev;
         try {
-          report = await dev.flash(patchedBytes, flashOpts, updateUartProgress, undefined);
+          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+        } catch (connErr) {
+          state.selectedSerialPort = null;
+          throw connErr;
+        }
+        try {
+          report = await dev.flash(artifact.patchedBytes, {
+            studio: true,
+            only_changed: plan.only_changed,
+            keep_saves: true,
+            verify_after: true,
+            diskBackup: new Uint8Array(await backup.diskFile.arrayBuffer()),
+            plan,
+          }, updateUartProgress, undefined);
         } finally {
           await dev.close();
         }
       }
       const secs = (report.elapsed_ms / 1000).toFixed(1);
-      const summary = `✓ Flashed ${report.device.edition_name} in ${secs}s (${report.sectors_written} sectors written, ${report.sectors_skipped} unchanged skipped, ${report.sectors_kept_saves} save sectors preserved, ${report.verified_blocks} 64KB blocks CRC-verified). Power-cycle to enjoy!`;
+      const summary =
+        `✓ WRITE VERIFIED on ${report.device.edition_name} in ${secs}s ` +
+        `(${report.sectors_written} written & read back byte-identical, ${report.verified_blocks} 64KB blocks CRC-verified; ` +
+        `Boot/PRAM, DPD & Saves 0xD29000–0xFFFFFF pre/post SHA-256 hashes MATCHED). ` +
+        'NOT YET BOOT-VERIFIED: power-cycle device and choose CONTINUE to confirm boot and save load.';
       setUartLog(summary, 'success');
       setStatus(summary, 'success');
+      // Invalidate old preflight plan after write completes so any future write re-preflights live flash
+      state.preflightPlan = null;
+      renderPreflightBox();
     } catch (err) {
-      setUartLog(`Flash failed: ${err.message || err}`, 'error');
+      // Never auto-power-cycle or auto-retry; retain pre-flash backup for recovery
+      state.preflightPlan = null;
+      renderPreflightBox();
+      setUartLog(
+        `Flash halted: ${err.message || err} — Do NOT blindly retry or reset. Keep device powered on; pre-flash backup remains retained above.`,
+        'error'
+      );
     } finally {
       setUartBusy(false);
     }
@@ -649,6 +995,7 @@
         event.returnValue = true;
       }
     });
+    if (isTauri) el.dialogRunFlash.textContent = '2. Flash Verified Plan';
     // Runtime badge
     el.runtimeBadge.textContent = isTauri ? 'Native UART Auto-Speed' : (window.ParadiseEcoFlash.isSupported() ? 'Web Serial Auto-Speed' : 'Desktop / Chrome UART');
 
@@ -681,6 +1028,23 @@
       await loadRomBytes(() => file.arrayBuffer(), file.name);
     });
 
+    maxButton.addEventListener('click', () => {
+      state.profile = 'safe_max_v3';
+      state.powerCore = el.optPower.checked = true;
+      state.fineUiEco = el.optFineUi.checked = true;
+      state.compactArc2 = el.optCompact.checked = false;
+      state.wave3Lz4All = el.optWave3Lz4.checked = false;
+      state.pruneFonts = el.optPruneFonts.checked = false;
+      state.keepLangs = new Set(ALL_LANGS);
+      for (const key of maxFlags) state[key] = true;
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.remove('active'));
+      syncLangChips();
+      invalidateBuildAndPreflight();
+      refreshUI();
+      if (!state.buildError && !state.inspection?.already_patched)
+        setStatus('Max Mods selected. The current archive will be preserved. Review the options before building.');
+    });
+
     // Presets
     document.querySelectorAll('[data-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -701,7 +1065,7 @@
         el.optCompact.checked = state.compactArc2;
         el.optWave3Lz4.checked = state.wave3Lz4All;
         el.optPruneFonts.checked = state.pruneFonts;
-        state.lastReport = null;
+        invalidateBuildAndPreflight();
         refreshUI();
       });
     });
@@ -716,7 +1080,7 @@
       }
       else if (state.powerCore && state.fineUiEco) state.profile = 'safe_max_v3';
       else if (state.powerCore) state.profile = 'stock_visuals';
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
     el.optFineUi.addEventListener('change', () => {
@@ -727,12 +1091,12 @@
         clearMenuBackedQol();
         if (state.powerCore) state.profile = 'stock_visuals';
       }
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
-    el.optCompact.addEventListener('change', () => { state.compactArc2 = el.optCompact.checked; state.lastReport = null; refreshUI(); });
-    el.optWave3Lz4.addEventListener('change', () => { state.wave3Lz4All = el.optWave3Lz4.checked; state.lastReport = null; refreshUI(); });
-    el.optPruneFonts.addEventListener('change', () => { state.pruneFonts = el.optPruneFonts.checked; state.lastReport = null; refreshUI(); });
+    el.optCompact.addEventListener('change', () => { state.compactArc2 = el.optCompact.checked; invalidateBuildAndPreflight(); refreshUI(); });
+    el.optWave3Lz4.addEventListener('change', () => { state.wave3Lz4All = el.optWave3Lz4.checked; invalidateBuildAndPreflight(); refreshUI(); });
+    el.optPruneFonts.addEventListener('change', () => { state.pruneFonts = el.optPruneFonts.checked; invalidateBuildAndPreflight(); refreshUI(); });
 
     // Quality of Life presets & individual toggles
     el.btnQolBalanced.addEventListener('click', () => {
@@ -740,12 +1104,12 @@
       state.qolAutoSitter = true;
       state.qolDayPass = true;
       state.qolWakeShift = true;
-      state.qolNoPenalty = true;
+      state.qolNoPenalty = false;
       state.qolAlertVolume = true;
       state.qolTelemetryHud = true;
       state.qolTravelFreeze = true;
       ensureFineUiForQol();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
     el.btnQolOff.addEventListener('click', () => {
@@ -757,40 +1121,40 @@
       state.qolAlertVolume = false;
       state.qolTelemetryHud = false;
       state.qolTravelFreeze = false;
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
-    el.optQolWakeFix.addEventListener('change', () => { state.qolWakeFix = el.optQolWakeFix.checked; state.lastReport = null; refreshUI(); });
+    el.optQolWakeFix.addEventListener('change', () => { state.qolWakeFix = el.optQolWakeFix.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optQolAutoSitter.addEventListener('change', () => {
       state.qolAutoSitter = el.optQolAutoSitter.checked;
       if (state.qolAutoSitter) ensureFineUiForQol();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
-    el.optQolDayPass.addEventListener('change', () => { state.qolDayPass = el.optQolDayPass.checked; state.lastReport = null; refreshUI(); });
+    el.optQolDayPass.addEventListener('change', () => { state.qolDayPass = el.optQolDayPass.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optQolWakeShift.addEventListener('change', () => {
       state.qolWakeShift = el.optQolWakeShift.checked;
       if (state.qolWakeShift) ensureFineUiForQol();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
-    el.optQolNoPenalty.addEventListener('change', () => { state.qolNoPenalty = el.optQolNoPenalty.checked; state.lastReport = null; refreshUI(); });
+    el.optQolNoPenalty.addEventListener('change', () => { state.qolNoPenalty = el.optQolNoPenalty.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optQolAlertVolume.addEventListener('change', () => {
       state.qolAlertVolume = el.optQolAlertVolume.checked;
       if (state.qolAlertVolume) ensureFineUiForQol();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
     el.optQolTelemetryHud.addEventListener('change', () => {
       state.qolTelemetryHud = el.optQolTelemetryHud.checked;
       if (state.qolTelemetryHud) ensureFineUiForQol();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
     el.optQolTravelFreeze.addEventListener('change', () => {
       state.qolTravelFreeze = el.optQolTravelFreeze.checked;
       if (state.qolTravelFreeze) ensureFineUiForQol();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
     });
 
@@ -808,7 +1172,7 @@
           state.keepLangs.add(code);
         }
         syncLangChips();
-        state.lastReport = null;
+        invalidateBuildAndPreflight();
         refreshUI();
       });
     });
@@ -817,8 +1181,68 @@
       const allSelected = state.keepLangs.size === ALL_LANGS.length;
       state.keepLangs = new Set(allSelected ? ['EN'] : ALL_LANGS);
       syncLangChips();
-      state.lastReport = null;
+      invalidateBuildAndPreflight();
       refreshUI();
+    });
+
+    // Clear stale Web Serial port & preflight plan on physical USB disconnect
+    if (navigator.serial && typeof navigator.serial.addEventListener === 'function') {
+      navigator.serial.addEventListener('disconnect', (ev) => {
+        if (!state.selectedSerialPort || ev.target === state.selectedSerialPort) {
+          state.selectedSerialPort = null;
+          if (!state.uartBusy) {
+            state.preflightPlan = null;
+            renderPreflightBox();
+            el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
+          }
+        }
+      });
+    }
+
+    el.portSelect.addEventListener('change', () => {
+      state.preflightPlan = null;
+      renderPreflightBox();
+      el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
+    });
+
+    el.uartOnlyChanged.addEventListener('change', () => {
+      state.preflightPlan = null;
+      renderPreflightBox();
+      el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
+    });
+
+    verifyInput.addEventListener('change', async () => {
+      const plan = state.preflightPlan;
+      const bk = currentUnitBackup();
+      const file = verifyInput.files[0];
+      if (!plan || !bk || state.uartBusy) return;
+      bk.savedToDisk = false;
+      bk.diskFile = null;
+      setUartBusy(true);
+      try {
+        if (!file || file.size !== bk.bytes.length ||
+            await window.ParadiseEcoFlash.sha256Hex(new Uint8Array(await file.arrayBuffer())) !== plan.backup_sha256)
+          throw new Error('File does not match the live backup. Select the original backup download.');
+        if (state.preflightPlan !== plan) throw new Error('Run preflight again.');
+        bk.savedToDisk = true;
+        bk.diskFile = file;
+        setUartLog('Backup verified. Review the sector plan before flashing.', 'success');
+      } catch (err) {
+        setUartLog(err.message, 'error');
+      } finally {
+        verifyInput.value = '';
+        renderPreflightBox();
+        setUartBusy(false);
+      }
+    });
+
+    el.btnDownloadBackup.addEventListener('click', async () => {
+      const bk = currentUnitBackup();
+      if (bk) {
+        const savedOk = await savePatchedRom(bk.bytes, bk.filename);
+        if (savedOk && isTauri) bk.savedToDisk = true;
+        renderPreflightBox();
+      }
     });
 
     // Main CTA buttons
@@ -835,6 +1259,7 @@
     el.btnFlash.addEventListener('click', () => openUartDialog(true));
     el.btnRefreshPorts.addEventListener('click', refreshNativePorts);
     el.dialogRunDump.addEventListener('click', runUartDump);
+    el.dialogRunPreflight.addEventListener('click', runUartPreflight);
     el.dialogRunFlash.addEventListener('click', runUartFlash);
 
     // Native <dialog> clean close value reset + Safari closedby="any" fallback

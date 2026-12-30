@@ -50,38 +50,41 @@ const OFF_FN_MENU_IS_OK: usize = 0x328;
 const OFF_FN_STR_LOOKUP: usize = 0x32C;
 const OFF_FN_MALLOC: usize = 0x330;
 const OFF_FN_FREE: usize = 0x334;
+const OFF_FN_IS_EV_REQUESTED: usize = 0x338;
+const OFF_FN_IS_EV_PENDING: usize = 0x33C;
 
-const OFF_V2_DMA_START_GUARD: u32 = 948;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1028;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1574;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1592;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1712;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2082;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2348;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2436;
-const OFF_V2_BL_SET: u32 = 2562;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2624;
-const OFF_V2_AUDIO_SET: u32 = 2642;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 2698;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2820;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 2970;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3012;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3244;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 3708;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3772;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 4048;
-const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 4398;
-const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 4526;
-const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 4566;
-const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 4684;
-const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 4780;
-const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 4832;
-const OFF_V2_QOL_TICK_HOOK: u32 = 4890;
-const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 5274;
-const OFF_V2_OEM_MENU_STR_HOOK: u32 = 5660;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 6710;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 6900;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 7420;
+const OFF_V2_DMA_START_GUARD: u32 = 956;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1036;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1624;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1642;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 1762;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2132;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2398;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2486;
+const OFF_V2_BL_SET: u32 = 2632;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2694;
+const OFF_V2_AUDIO_SET: u32 = 2712;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 2768;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2888;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3038;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3080;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3312;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 3776;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3840;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4116;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 4466;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 4594;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 4634;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 4752;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 4848;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 4900;
+const OFF_V2_QOL_TICK_HOOK: u32 = 5004;
+const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 5594;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 5632;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 6476;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 7544;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 7732;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 8252;
 
 const QOL_F_WAKE_FIX: u32 = 1 << 0;
 const QOL_F_AUTO_SITTER: u32 = 1 << 1;
@@ -160,6 +163,7 @@ impl PatchOptions {
         self.qol_wake_catchup_fix
             || self.qol_auto_sitter
             || self.qol_sitter_day_pass
+            || self.qol_wake_shift
             || self.qol_travel_freeze
     }
 
@@ -491,6 +495,8 @@ fn populate_eco_config(
         wr_u32(payload, OFF_FN_DAILY_ROLLOVER, thumb(q.fn_daily_rollover));
         wr_u32(payload, OFF_FN_CATCHUP_ORIG, thumb(catchup_tramp_va.unwrap_or(0)));
         wr_u32(payload, OFF_FN_ADD_HAPPY, thumb(q.fn_add_happy));
+        wr_u32(payload, OFF_FN_IS_EV_REQUESTED, thumb(q.fn_is_ev_requested));
+        wr_u32(payload, OFF_FN_IS_EV_PENDING, thumb(q.fn_is_ev_pending));
     }
     if !syms.is_mylab && opts.fine_ui_eco {
         wr_u32(payload, OFF_FN_MENU_CREATE, thumb(syms.fn_menu_create));
@@ -850,23 +856,6 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 hooks_applied.push("1-DMA boot/wake LCD clear".into());
             }
 
-            // Debug UART0 Shutdown (reclaims 256 B scratch RAM; UART1 top-prong 100% untouched!)
-            for &(va, _) in &syms.uart0_bx_lr_sites {
-                let off = va2f(va);
-                opt[off..off + 2].copy_from_slice(&t16_bx_lr());
-            }
-            for &(va, _) in &syms.uart0_printf_sites {
-                let off = va2f(va);
-                opt[off..off + 2].copy_from_slice(&t16_bx_lr());
-                opt[off + 2..off + 4].copy_from_slice(&t16_nop());
-            }
-            {
-                let off = va2f(syms.boot_printf_va);
-                opt[off..off + 2].copy_from_slice(&t16_movs_imm(0, 0));
-                opt[off + 2..off + 4].copy_from_slice(&t16_bx_lr());
-            }
-            hooks_applied.push("Debug UART0 shutdown (UART1 intact)".into());
-
             // Ultra-Fast 1 kHz SysTick XIP Callbacks (single-LDR P2.0/P2.1 dial + MUTE CT32B7 stop)
             {
                 if syms.dial_systick_va != 0 {
@@ -906,6 +895,25 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 )?;
                 hooks_applied.push("FPS-aware dynamic idle & DPD timeouts".into());
             }
+        }
+
+        // Debug UART0 Shutdown (reclaims 256 B EcoScratch RAM whenever Power Core OR QoL catch-up hooks use EcoScratch; UART1 top-prong 100% untouched!)
+        if opts.power_core || (!syms.is_mylab && opts.needs_catchup_hook()) {
+            for &(va, _) in &syms.uart0_bx_lr_sites {
+                let off = va2f(va);
+                opt[off..off + 2].copy_from_slice(&t16_bx_lr());
+            }
+            for &(va, _) in &syms.uart0_printf_sites {
+                let off = va2f(va);
+                opt[off..off + 2].copy_from_slice(&t16_bx_lr());
+                opt[off + 2..off + 4].copy_from_slice(&t16_nop());
+            }
+            {
+                let off = va2f(syms.boot_printf_va);
+                opt[off..off + 2].copy_from_slice(&t16_movs_imm(0, 0));
+                opt[off + 2..off + 4].copy_from_slice(&t16_bx_lr());
+            }
+            hooks_applied.push("Debug UART0 shutdown (UART1 intact)".into());
         }
 
         // ---- Apply 16-Step Brightness, 11-Step Sound & Native 5-Row ECO Menu ----
@@ -1088,6 +1096,11 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     q.fn_catchup,
                     payload_va + OFF_V2_QOL_CATCHUP_ENTRY_HOOK,
                 ));
+                let roff = va2f(q.rollover_bl);
+                opt[roff..roff + 4].copy_from_slice(&t32_bl(
+                    q.rollover_bl,
+                    payload_va + OFF_V2_QOL_ROLLOVER_HOOK,
+                ));
             }
             if opts.qol_wake_catchup_fix || opts.qol_auto_sitter || opts.qol_wake_shift {
                 if opts.qol_wake_catchup_fix || opts.qol_auto_sitter {
@@ -1129,6 +1142,21 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             }
             if opts.qol_travel_freeze {
                 hooks_applied.push("Travel Freeze pause toggle in ECO menu".into());
+            }
+        }
+        // Hard invariant: Bandai's original framebuffer clear routines must remain 100% unmodified!
+        for &(name, va) in &[
+            ("fb_clear_rgb", syms.fb_clear_rgb),
+            ("fb_layer0", syms.fb_layer0),
+            ("fb_layer1", syms.fb_layer1),
+        ] {
+            if va != 0 {
+                let off = va2f(va);
+                if orig_rom[off..off + 16] != opt[off..off + 16] {
+                    return Err(EcoError::BrickSafetyViolation(format!(
+                        "Bandai original framebuffer clear routine {name} at 0x{va:08x} was modified!"
+                    )));
+                }
             }
         }
     }
@@ -1178,7 +1206,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     for extra in orig_arc.sections.iter().skip(3) {
         rebuilt_secs.push((extra.sec_id, &extra.data));
     }
-    let new_arc_bytes = build_arc2(&rebuilt_secs);
+    let new_arc_bytes = if !opts.compact_arc2 && !opts.prune_dead_glyphs && loc_stats.kept_languages.len() == 9 { orig_rom[arc_off..arc_off + orig_arc.total_size()].to_vec() } else { build_arc2(&rebuilt_secs) };
 
     let orig_arc_end = arc_off + orig_arc.total_size();
     let new_arc_end = arc_off + new_arc_bytes.len();

@@ -35,7 +35,12 @@
 #define QOL_B_AUTO_TODAY    (1u << 3)
 #define QOL_B_TRAVEL_FREEZE (1u << 5)
 #define QOL_B_INIT_MAGIC    (1u << 6)
-#define QOL_B_DEFERRED_WAKE (1u << 7)
+
+/* ---- Transient Catch-Up State Flags (in EcoScratch.cu_flags, zeroed on exit) ---- */
+#define CU_F_ACTIVE         (1u << 0) /* Inside v2_qol_catchup_entry_hook */
+#define CU_F_DEFER_WAKE     (1u << 1) /* QOL_F_WAKE_FIX: defer EM_REQ_WAKE done until shifted 10:00 */
+#define CU_F_ARM_AUTO       (1u << 2) /* QOL_F_AUTO_SITTER: auto-book sitter at shifted 10:00..18:59 */
+#define CU_F_WAKE_DONE_NOW  (1u << 3) /* EM_REQ_WAKE completed during this catchup for s_now_day */
 
 /* ---- Save Header Byte +3 (`save_base + 3`, `reg_save_cfg - 1`) Persistent QoL Byte ---- */
 /* Verified 0 direct references in Wave 1, Wave 2, and Wave 3 XIP. */
@@ -245,12 +250,16 @@ typedef struct __attribute__((packed, aligned(4))) {
     uint32_t fn_str_lookup;        /* 0x32C */
     uint32_t fn_malloc;            /* 0x330 */
     uint32_t fn_free;              /* 0x334 */
+
+    /* ---- QoL Event-State Queries (v10+, Paradise Wave 1/2/3) ---- */
+    uint32_t fn_is_ev_requested;   /* 0x338: save+0x106 bit check (0x10011BC4 on W3) */
+    uint32_t fn_is_ev_pending;     /* 0x33C: requested && !done check (0x10011B74 on W3) */
 } EcoConfig;
 
 __attribute__((section(".eco_cfg"), used))
 const EcoConfig ECO_CFG = {
     .magic = ECO_CFG_MAGIC,
-    .version = 9u,
+    .version = 10u,
     .feature_flags = FEAT_POWER_CORE | FEAT_FINE_UI_ECO,
     .bg_obj_id = 0x2BAu,
     .fine_bl_lut = { 4, 7, 10, 15, 20, 25, 30, 37, 45, 55, 68, 85, 110, 150, 220, 316 },
@@ -324,12 +333,12 @@ typedef struct {
     uint8_t  prev_idle;        /* +0x07 */
     uint8_t  idmon_act;        /* +0x08 */
     uint8_t  pwr_row;          /* +0x09 */
-    uint8_t  ihrc_act;         /* +0x0A: 1 while running on 12 MHz IHRC */
-    uint8_t  stub_loaded;      /* +0x0B: 1 once clk_stub copied to SRAM */
-    uint8_t  saved_syst_mhz;   /* +0x0C: SysTick MHz before IHRC (e.g. 96) */
+    uint8_t  ihrc_act;         /* +0x0A: reserved (0; 96 MHz PLL retained) */
+    uint8_t  cu_flags;         /* +0x0B: transient catch-up flags (CU_F_*) */
+    uint8_t  saved_syst_mhz;   /* +0x0C */
     uint8_t  adc_suspended;    /* +0x0D */
     uint16_t saved_ct2_mr1;    /* +0x0E */
-    uint32_t saved_ct2_mr3;    /* +0x10 */
+    uint32_t cu_cur_sday;      /* +0x10: shifted day tracked inside catch-up loop */
     uint32_t oem_str_buf;      /* +0x14: 384B heap buffer (12x16 u16 OEM glyph rows) */
     uint32_t strip_hash[32];   /* +0x18..0x97 (128 B) */
     uint32_t clk_stub[26];     /* +0x98..0xFF (104 B, executable Data SRAM) */
@@ -412,26 +421,33 @@ static void set_sprite_frame(uint32_t *spr_obj, uint32_t frame) {
 void v2_idle_dim_hook(void);
 static void qol_ensure_init(const EcoConfig *c);
 static uint32_t qol_alert_vol_gain(const EcoConfig *c);
+static uint32_t qol_alert_vol_gain_isr(const EcoConfig *c);
 
 /* ---- 1. 32-Strip Dirty-Bounding-Box Partial LCD Blit + Adaptive WFI ---- */
 
+/*
+ * Alignment-safe 32-strip dirty hash. Bandai's RGB565 framebuffer is 2-byte aligned
+ * (NOT guaranteed 4-byte aligned on Wave 2/3!), so we read strictly through `uint16_t`
+ * (emitting `ldrh`, never `ldrd`/`ldmia`/unaligned `ldr`).
+ */
+__attribute__((noinline))
 static void compute_dirty_strips(const EcoConfig *c, const uint16_t *fb, uint32_t *out_min, uint32_t *out_max) {
     volatile EcoScratch *sc = eco_scratch(c);
-    const uint32_t *wp = (const uint32_t *)fb;
+    const uint16_t *hp = fb;
     uint32_t valid = (sc->strip_magic == STRIP_MAGIC_VAL);
     uint32_t s_min = 32u;
     uint32_t s_max = 0u;
-    uint32_t strip_words = (c->feature_flags & FEAT_MYLAB) ? 320u : 256u;
+    uint32_t strip_pixels = (c->feature_flags & FEAT_MYLAB) ? 640u : 512u;
 
     for (uint32_t s = 0u; s < 32u; ++s) {
         uint32_t h = 0x811C9DC5u ^ (s * 0x01000193u);
-        const uint32_t *end = wp + strip_words;
-        while (wp < end) {
-            uint32_t w0 = wp[0];
-            uint32_t w1 = wp[1];
-            uint32_t w2 = wp[2];
-            uint32_t w3 = wp[3];
-            wp += 4;
+        const uint16_t *end = hp + strip_pixels;
+        while (hp < end) {
+            uint32_t w0 = (uint32_t)hp[0] | ((uint32_t)hp[1] << 16);
+            uint32_t w1 = (uint32_t)hp[2] | ((uint32_t)hp[3] << 16);
+            uint32_t w2 = (uint32_t)hp[4] | ((uint32_t)hp[5] << 16);
+            uint32_t w3 = (uint32_t)hp[6] | ((uint32_t)hp[7] << 16);
+            hp += 8;
             h = ((h << 5) | (h >> 27)) ^ w0; h += 0x9E3779B9u;
             h = ((h << 5) | (h >> 27)) ^ w1; h += 0x9E3779B9u;
             h = ((h << 5) | (h >> 27)) ^ w2; h += 0x9E3779B9u;
@@ -678,7 +694,7 @@ void v2_audio_systick_hook(void) {
     uint32_t is_alert = ((c->feature_flags & FEAT_MYLAB) == 0u)
         && ((c->qol_flags & QOL_F_ALERT_VOL) != 0u)
         && (*reg16(c->reg_snd_tempo_div + 2u) == 3u);
-    uint32_t eff_gain = is_alert ? qol_alert_vol_gain(c) : saved_gain;
+    uint32_t eff_gain = is_alert ? qol_alert_vol_gain_isr(c) : saved_gain;
     if (eff_gain == 0u) {
         ((timer_stop_fn)c->fn_timer_stop)(7u, 0u);
         *snd_playing = 0u;
@@ -1192,6 +1208,26 @@ static uint32_t qol_alert_vol_gain(const EcoConfig *c) {
     return (uint32_t)c->fine_vol_lut[qol_alert_vol_idx(c)];
 }
 
+/* Pure read-only variant safe for 1 kHz SysTick ISR (never mutates SRAM) */
+static uint32_t qol_alert_vol_gain_isr(const EcoConfig *c) {
+    if ((c->qol_flags & QOL_F_ALERT_VOL) == 0u || (c->feature_flags & FEAT_MYLAB) != 0u) {
+        return (uint32_t)c->fine_vol_lut[10];
+    }
+    uint8_t qx = *qol_ext_byte(c);
+    if ((qx & QOL_EXT_MAGIC) == 0u) {
+        return (uint32_t)c->fine_vol_lut[10];
+    }
+    uint32_t lv = ((uint32_t)qx >> QOL_ALERT_VOL_SHIFT) & 0x0Fu;
+    if (lv > 10u) lv = 10u;
+    return (uint32_t)c->fine_vol_lut[lv];
+}
+
+static uint32_t qol_is_wake_stage(const EcoConfig *c) {
+    if (c->fn_get_chara_info == 0u) return 0u;
+    uint8_t *ch = ((ptr_void_fn)c->fn_get_chara_info)();
+    return ((((uint32_t)ch[0x18] & 0x1Fu) >> 2u) >= 3u) ? 1u : 0u;
+}
+
 static uint32_t qol_sitter_mode(const EcoConfig *c) {
     if ((c->qol_flags & QOL_F_AUTO_SITTER) == 0u || (c->feature_flags & FEAT_MYLAB) != 0u) {
         return 0u;
@@ -1203,11 +1239,11 @@ static uint32_t qol_sitter_mode(const EcoConfig *c) {
 
 static void qol_sync_rtc_last(const EcoConfig *c) {
     ((rtc_read_fn)c->fn_rtc_read)((void *)(uintptr_t)c->reg_rtc_now);
-    const volatile uint32_t *rn = reg32(c->reg_rtc_now);
-    volatile uint32_t *rl = reg32(c->reg_rtc_last);
-    rl[0] = rn[0];
-    rl[1] = rn[1];
-    rl[2] = rn[2];
+    const volatile uint16_t *rn = reg16(c->reg_rtc_now);
+    volatile uint16_t *rl = reg16(c->reg_rtc_last);
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        rl[i] = rn[i];
+    }
 }
 
 __attribute__((used))
@@ -1279,9 +1315,19 @@ __attribute__((used))
 void v2_qol_defer_wake_done_hook(uint32_t ev, uint32_t arg) {
     const EcoConfig *c = eco_cfg();
     qol_ensure_init(c);
-    if (ev == 2u && (c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) != 0u) {
-        *qol_flags_byte(c) |= (uint8_t)QOL_B_DEFERRED_WAKE;
-        return;
+    volatile EcoScratch *sc = eco_scratch(c);
+    if (ev == 2u && qol_is_wake_stage(c) != 0u) {
+        if ((c->qol_flags & QOL_F_WAKE_FIX) != 0u) {
+            sc->cu_flags |= (uint8_t)CU_F_DEFER_WAKE;
+            if ((c->qol_flags & QOL_F_AUTO_SITTER) != 0u) {
+                sc->cu_flags |= (uint8_t)CU_F_ARM_AUTO;
+            }
+            return;
+        }
+        /* Wake Fix is OFF, Auto Sitter is ON: keep stock wake timing, arm Auto Sitter & record wake done */
+        if ((c->qol_flags & QOL_F_AUTO_SITTER) != 0u) {
+            sc->cu_flags |= (uint8_t)(CU_F_ARM_AUTO | CU_F_WAKE_DONE_NOW);
+        }
     }
     ((ev_done_fn)c->fn_event_done)(ev, arg);
 }
@@ -1299,7 +1345,7 @@ static void qol_try_auto_sitter(const EcoConfig *c) {
     if (stage < 3u || sick != 0u || *st != 0u) {
         return;
     }
-    uint32_t paid = (*qb & QOL_B_PAID_TODAY) != 0u;
+    uint32_t paid = ((c->qol_flags & QOL_F_DAY_PASS) != 0u) && ((*qb & QOL_B_PAID_TODAY) != 0u);
     uint32_t ok = (smode == 2u) || paid;
     if (!ok && ((u32_void_fn)c->fn_get_gp)() >= 300u) {
         if ((c->feature_flags & FEAT_WAVE1_PRAM) != 0u) {
@@ -1323,17 +1369,53 @@ __attribute__((used))
 void v2_qol_tick_hook(uint32_t ts_epoch, int32_t dt) {
     const EcoConfig *c = eco_cfg();
     qol_ensure_init(c);
-    uint32_t sh = qol_wake_shift_hrs(c);
-    uint32_t tick_h = ((ts_epoch % 86400u) / 3600u + 24u - sh) % 24u;
+    volatile EcoScratch *sc = eco_scratch(c);
     volatile uint8_t *qb = qol_flags_byte(c);
+    uint32_t sh_s = qol_wake_shift_hrs(c) * 3600u;
+    uint32_t sep = (ts_epoch >= sh_s) ? (ts_epoch - sh_s) : 0u;
+    uint32_t tick_day = sep / 86400u;
+    uint32_t tick_h = (sep % 86400u) / 3600u;
+    uint32_t wake_stage = qol_is_wake_stage(c);
 
-    if ((*qb & QOL_B_DEFERRED_WAKE) != 0u && tick_h >= 10u && tick_h < 22u) {
-        ((ev_done_fn)c->fn_event_done)(2u, 0u);
-        *qb &= (uint8_t)~QOL_B_DEFERRED_WAKE;
-        if (tick_h < 19u) {
-            qol_try_auto_sitter(c);
+    /* Detect crossing shifted midnight INSIDE a multi-hour catch-up loop */
+    if ((sc->cu_flags & CU_F_ACTIVE) != 0u && tick_day != sc->cu_cur_sday) {
+        sc->cu_cur_sday = tick_day;
+        *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+        if (wake_stage != 0u) {
+            if ((c->qol_flags & QOL_F_WAKE_FIX) != 0u) {
+                sc->cu_flags |= (uint8_t)CU_F_DEFER_WAKE;
+            }
+            if ((c->qol_flags & QOL_F_AUTO_SITTER) != 0u) {
+                sc->cu_flags |= (uint8_t)CU_F_ARM_AUTO;
+            }
         }
     }
+
+    /* During shifted 06:00..09:59 with Wake Fix deferred, keep EM_REQ_WAKE pending (asleep, 0 drain) */
+    if (wake_stage != 0u && (sc->cu_flags & CU_F_DEFER_WAKE) != 0u && tick_h >= 6u && tick_h < 10u) {
+        if (c->fn_is_ev_pending != 0u && ((u32_u32_fn)c->fn_is_ev_pending)(2u) == 0u) {
+            ((void (*)(uint32_t))c->fn_event_clear)(2u);
+            ((void (*)(uint32_t))c->fn_event_req)(2u);
+        }
+    }
+
+    /* Shifted 10:00..21:59: complete deferred wake & trigger Auto Sitter (10:00..18:59) */
+    if (tick_h >= 10u && tick_h < 22u) {
+        if ((sc->cu_flags & CU_F_DEFER_WAKE) != 0u) {
+            if (wake_stage != 0u) {
+                ((ev_done_fn)c->fn_event_done)(2u, 0u);
+                sc->cu_flags |= (uint8_t)CU_F_WAKE_DONE_NOW;
+            }
+            sc->cu_flags &= (uint8_t)~CU_F_DEFER_WAKE;
+        }
+        if ((sc->cu_flags & CU_F_ARM_AUTO) != 0u) {
+            sc->cu_flags &= (uint8_t)~CU_F_ARM_AUTO;
+            if (tick_h < 19u) {
+                qol_try_auto_sitter(c);
+            }
+        }
+    }
+
     if (tick_h >= 19u && tick_h < 22u && *reg8(c->reg_sitter_state) == 1u) {
         *reg8(c->reg_sitter_state) = 0u;
         if ((c->qol_flags & QOL_F_NO_PENALTY) == 0u) {
@@ -1346,7 +1428,16 @@ void v2_qol_tick_hook(uint32_t ts_epoch, int32_t dt) {
 __attribute__((used))
 void v2_qol_rollover_hook(void) {
     const EcoConfig *c = eco_cfg();
-    *qol_flags_byte(c) &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+    volatile EcoScratch *sc = eco_scratch(c);
+    /*
+     * Inside v2_qol_catchup_entry_hook, daily QoL flags are reset on the shifted day boundary
+     * BEFORE the new day's ticks run (so Day 2's 10:00 Auto Sitter/Day Pass flags are NOT wiped
+     * when Bandai calls fn_daily_rollover at the END of fn_catchup!).
+     * Only clear here if rollover is ever invoked outside catch-up.
+     */
+    if ((sc->cu_flags & CU_F_ACTIVE) == 0u) {
+        *qol_flags_byte(c) &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+    }
     ((void_fn)c->fn_daily_rollover)();
 }
 
@@ -1354,55 +1445,134 @@ __attribute__((used))
 void v2_qol_catchup_entry_hook(void) {
     const EcoConfig *c = eco_cfg();
     qol_ensure_init(c);
+    volatile EcoScratch *sc = eco_scratch(c);
     volatile uint8_t *qb = qol_flags_byte(c);
-    *qb &= (uint8_t)~QOL_B_DEFERRED_WAKE;
+    sc->cu_flags = 0u;
 
     uint8_t save0 = *reg8(c->reg_save_cfg - 4u);
     uint8_t rtc_flags = *reg8(c->reg_rtc_now - 4u);
-    if ((save0 & 1u) != 0u && (save0 & 0x80u) == 0u && (rtc_flags & 0x40u) == 0u) {
-        if ((c->qol_flags & QOL_F_TRAVEL_FREEZE) != 0u && (*qb & QOL_B_TRAVEL_FREEZE) != 0u) {
-            qol_sync_rtc_last(c);
-            return;
-        }
+    if ((save0 & 1u) == 0u || (save0 & 0x80u) != 0u || (rtc_flags & 0x40u) != 0u) {
+        ((void_fn)c->fn_catchup_orig)();
+        return;
+    }
 
-        ((rtc_read_fn)c->fn_rtc_read)((void *)(uintptr_t)c->reg_rtc_now);
-        uint32_t ep_now = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_now);
-        uint32_t ep_last = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_last);
-        uint32_t sh = qol_wake_shift_hrs(c);
-        uint32_t sh_s = sh * 3600u;
-        uint32_t sep_now = (ep_now >= sh_s) ? (ep_now - sh_s) : 0u;
-        uint32_t sep_last = (ep_last >= sh_s) ? (ep_last - sh_s) : 0u;
-        uint32_t s_last_day = sep_last / 86400u;
-        uint32_t s_now_day = sep_now / 86400u;
-        uint32_t s_last_h = (sep_last % 86400u) / 3600u;
-        uint32_t s_now_h = (sep_now % 86400u) / 3600u;
+    if ((c->qol_flags & QOL_F_TRAVEL_FREEZE) != 0u && (*qb & QOL_B_TRAVEL_FREEZE) != 0u) {
+        qol_sync_rtc_last(c);
+        return;
+    }
 
-    if (ep_now < ep_last || (ep_now > ep_last && (s_now_day != s_last_day || (s_last_h < 10u && s_now_h >= 6u)))) {
+    ((rtc_read_fn)c->fn_rtc_read)((void *)(uintptr_t)c->reg_rtc_now);
+    uint32_t ep_now = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_now);
+    uint32_t ep_last = ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_last);
+    uint32_t sh = qol_wake_shift_hrs(c);
+    uint32_t sh_s = sh * 3600u;
+    uint32_t sep_now = (ep_now >= sh_s) ? (ep_now - sh_s) : 0u;
+    uint32_t sep_last = (ep_last >= sh_s) ? (ep_last - sh_s) : 0u;
+    uint32_t s_last_day = sep_last / 86400u;
+    uint32_t s_now_day = sep_now / 86400u;
+    uint32_t s_last_h = (sep_last % 86400u) / 3600u;
+    uint32_t s_now_h = (sep_now % 86400u) / 3600u;
+    uint16_t cal_last_day = *reg16(c->reg_rtc_last + 4u);
+    uint16_t cal_now_day = *reg16(c->reg_rtc_now + 4u);
+    uint32_t crossed_cal_day = (cal_last_day != cal_now_day) ? 1u : 0u;
+    uint32_t wake_stage = qol_is_wake_stage(c);
+
+    /* Snapshot EM_REQ_WAKE state BEFORE Bandai's fn_catchup_orig mutates it */
+    uint32_t was_req = (c->fn_is_ev_requested != 0u) ? ((u32_u32_fn)c->fn_is_ev_requested)(2u) : 0u;
+    uint32_t was_pend = (c->fn_is_ev_pending != 0u) ? ((u32_u32_fn)c->fn_is_ev_pending)(2u) : 0u;
+    uint32_t already_woken_same_day = (s_now_day == s_last_day) && (was_req != 0u) && (was_pend == 0u);
+
+    sc->cu_cur_sday = s_last_day;
+    sc->cu_flags = CU_F_ACTIVE;
+
+    if (ep_now < ep_last) {
         if (s_now_day != s_last_day) {
             *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+            sc->cu_cur_sday = s_now_day;
         }
-        if (ep_now > ep_last && (c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) != 0u && s_now_h >= 6u) {
-            ((void (*)(uint32_t))c->fn_event_clear)(2u);
-            ((void (*)(uint32_t))c->fn_event_req)(2u);
-            *qb |= (uint8_t)QOL_B_DEFERRED_WAKE;
+    } else if (ep_now > ep_last) {
+        if (s_now_day != s_last_day) {
+            /*
+             * Crossed a shifted day boundary. Keep sc->cu_cur_sday = s_last_day so the tick loop
+             * cleanly detects shifted 00:00 when ticking across midnight (post-catchup handles zero-tick jumps).
+             */
+            if (wake_stage != 0u) {
+                if (sh > 0u && s_now_h >= 6u && s_now_h < 22u && (c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) == 0u) {
+                    /* Sleep-In Shift without Wake Fix / Auto Sitter: ensure shifted Day 2 gets a fresh EM_REQ_WAKE */
+                    ((void (*)(uint32_t))c->fn_event_clear)(2u);
+                } else if (s_last_h >= 22u) {
+                    if (s_now_h >= 6u && s_now_h < 22u) {
+                        if ((c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) != 0u) {
+                            ((void (*)(uint32_t))c->fn_event_clear)(2u);
+                            ((void (*)(uint32_t))c->fn_event_req)(2u);
+                        }
+                        if ((c->qol_flags & QOL_F_WAKE_FIX) != 0u) {
+                            sc->cu_flags |= (uint8_t)CU_F_DEFER_WAKE;
+                        }
+                        if ((c->qol_flags & QOL_F_AUTO_SITTER) != 0u) {
+                            sc->cu_flags |= (uint8_t)CU_F_ARM_AUTO;
+                        }
+                    } else if (s_now_h >= 22u) {
+                        if ((c->qol_flags & QOL_F_WAKE_FIX) != 0u) {
+                            sc->cu_flags |= (uint8_t)CU_F_DEFER_WAKE;
+                        }
+                        if ((c->qol_flags & QOL_F_AUTO_SITTER) != 0u) {
+                            sc->cu_flags |= (uint8_t)CU_F_ARM_AUTO;
+                        }
+                    }
+                }
+            }
+        } else if (wake_stage != 0u && !already_woken_same_day && s_last_h < 10u && s_now_h >= 10u && s_now_h < 22u) {
+            /* Same day, stage >= 3, Tama was NOT manually woken before 10:00, and clock crossed 10:00 */
+            if (was_req == 0u && (c->qol_flags & (QOL_F_WAKE_FIX | QOL_F_AUTO_SITTER)) != 0u) {
+                ((void (*)(uint32_t))c->fn_event_req)(2u);
+            }
+            if ((c->qol_flags & QOL_F_WAKE_FIX) != 0u) {
+                sc->cu_flags |= (uint8_t)CU_F_DEFER_WAKE;
+            }
+            if ((c->qol_flags & QOL_F_AUTO_SITTER) != 0u) {
+                sc->cu_flags |= (uint8_t)CU_F_ARM_AUTO;
+            }
         }
     }
 
-        ((void_fn)c->fn_catchup_orig)();
+    ((void_fn)c->fn_catchup_orig)();
 
-        if ((*qb & QOL_B_DEFERRED_WAKE) != 0u) {
-            *qb &= (uint8_t)~QOL_B_DEFERRED_WAKE;
-            if (s_now_h >= 10u) {
-                ((ev_done_fn)c->fn_event_done)(2u, 0u);
+    /* Post-catchup reconciliation */
+    if (ep_now > ep_last) {
+        if (sc->cu_cur_sday != s_now_day) {
+            *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+            sc->cu_cur_sday = s_now_day;
+        }
+        uint32_t wake_stage_post = qol_is_wake_stage(c);
+        if (s_now_h >= 10u && s_now_h < 22u) {
+            if ((sc->cu_flags & CU_F_DEFER_WAKE) != 0u) {
+                sc->cu_flags &= (uint8_t)~CU_F_DEFER_WAKE;
+                if (wake_stage_post != 0u) {
+                    ((ev_done_fn)c->fn_event_done)(2u, 0u);
+                    sc->cu_flags |= (uint8_t)CU_F_WAKE_DONE_NOW;
+                }
+            }
+            if ((sc->cu_flags & CU_F_ARM_AUTO) != 0u) {
+                sc->cu_flags &= (uint8_t)~CU_F_ARM_AUTO;
                 if (s_now_h < 19u) {
                     qol_try_auto_sitter(c);
                 }
             }
         }
-        return;
+        /* Restore EM_REQ_WAKE state if Bandai's end-of-catchup fn_daily_rollover just cleared it */
+        if (crossed_cal_day != 0u && wake_stage_post != 0u && c->fn_is_ev_requested != 0u && ((u32_u32_fn)c->fn_is_ev_requested)(2u) == 0u) {
+            if (((sc->cu_flags & CU_F_WAKE_DONE_NOW) != 0u || already_woken_same_day != 0u)
+                && s_now_h >= 10u && s_now_h < 22u) {
+                ((void (*)(uint32_t))c->fn_event_req)(2u);
+                ((ev_done_fn)c->fn_event_done)(2u, 0u);
+            } else if (s_now_h >= 6u && s_now_h < 10u) {
+                ((void (*)(uint32_t))c->fn_event_req)(2u);
+            }
+        }
     }
 
-    ((void_fn)c->fn_catchup_orig)();
+    sc->cu_flags = 0u;
 }
 
 static uint32_t qol_build_menu_rows(const EcoConfig *c, uint8_t *out) {
@@ -1590,7 +1760,9 @@ const uint16_t *v2_oem_menu_str_hook(uint32_t str_id) {
             qol_fmt_batt(c, batt_mode, val_buf);
             val = val_buf;
         } else if (rid == 10u) {
-            char *mp = append_u_compact(val_buf, (uint32_t)(*reg8(c->reg_care_miss)));
+            uint32_t miss = (uint32_t)(*reg8(c->reg_care_miss));
+            if (miss > 99u) miss = 99u;
+            char *mp = append_u_compact(val_buf, miss);
             *mp = '\0';
             val = val_buf;
         } else {
@@ -1809,7 +1981,9 @@ static void v2_power_ui_draw(const EcoConfig *c, uint32_t *obj) {
     char fuel_buf[8];
     if (c->qol_flags & QOL_F_TELEMETRY_HUD) {
         qol_fmt_batt(c, batt_mode, batt_buf);
-        char *mp = append_u_compact(miss_buf, (uint32_t)(*reg8(c->reg_care_miss)));
+        uint32_t miss = (uint32_t)(*reg8(c->reg_care_miss));
+        if (miss > 99u) miss = 99u;
+        char *mp = append_u_compact(miss_buf, miss);
         *mp = '\0';
         uint32_t fuel = (uint32_t)(*reg8(c->reg_bio_fuel));
         if (fuel > 60u) fuel = 60u;

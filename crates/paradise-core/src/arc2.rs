@@ -1006,7 +1006,7 @@ pub fn compact_sec1(
 
         let is_eye = sids.iter().any(|sid| eye_sids.contains(sid));
         let is_char = sids.iter().any(|sid| char_sids.contains(sid));
-        if !enable_wave3_lz4_chars && is_char && orig_slice.get(4).is_some_and(|b| b & 0x08 != 0) {
+        if (enable_rle_dedup || !font_keep_sets.is_empty()) && !enable_wave3_lz4_chars && is_char && orig_slice.get(4).is_some_and(|b| b & 0x08 != 0) {
             return Err(EcoError::InvalidArc2 {
                 offset: orig_off,
                 reason: "Connection Fidelity requires a stock dump. The input contains LZ4 character sprites.".into(),

@@ -27,10 +27,10 @@ SECTIONS {
 }
 LD
 
-# Compile freestanding ARMv7-M Thumb-2 (zero stdlib, zero absolute data refs!)
+# Compile freestanding ARMv7-M Thumb-2 (zero stdlib, zero absolute data refs, strict alignment!)
 /usr/bin/clang --target=arm-none-eabi -mcpu=cortex-m3 -mthumb -mfloat-abi=soft \
-    -Os -ffreestanding -fno-builtin -fno-stack-protector -fno-exceptions \
-    -fno-jump-tables -ffunction-sections -fdata-sections -fomit-frame-pointer \
+    -mno-unaligned-access -Os -ffreestanding -fno-builtin -fno-stack-protector \
+    -fno-exceptions -fno-jump-tables -ffunction-sections -fdata-sections -fomit-frame-pointer \
     -c eco_payload.c -o "$TMPDIR_BUILD/eco_payload.o"
 
 # Verify ZERO absolute data relocations exist in the object file (100% position-independent!)
@@ -100,6 +100,7 @@ def extract_elf(path: Path):
     for a, o, s, _ in secs:
         out[a - base_va : a - base_va + s] = elf[o : o + s]
     syms = {}
+    sym_sizes = {}
     stub_sz = 0
     if symtab and strtab:
         soff, ssz = symtab
@@ -111,22 +112,41 @@ def extract_elf(path: Path):
                 nm = elf[toff + st_name : end].decode("ascii", "replace")
                 if not nm.startswith("$"):
                     syms[nm] = (st_val & ~1) - base_va
+                    sym_sizes[nm] = st_sz
                     if nm == "eco_sram_clk_switch":
                         stub_sz = st_sz
-    return bytes(out), syms, stub_sz
+    return bytes(out), syms, sym_sizes, stub_sz
 
-b0, s0, stub_sz0 = extract_elf(Path(sys.argv[1]))
-b1, s1, _ = extract_elf(Path(sys.argv[2]))
+b0, s0, sz0, stub_sz0 = extract_elf(Path(sys.argv[1]))
+b1, s1, _, _ = extract_elf(Path(sys.argv[2]))
 assert b0 == b1, f"PAYLOAD NOT POSITION-INDEPENDENT! len0={len(b0)} len1={len(b1)} diffs={sum(x!=y for x,y in zip(b0,b1))}"
 assert s0 == s1, "Symbol offset mismatch between link bases!"
 
-# Verify ZERO ldm/stm instructions exist anywhere in payload code (Bandai FB is 2-byte aligned!)
+# Verify ZERO ldm/stm anywhere AND ZERO ldrd/strd on non-SP registers (Bandai FB is 2-byte aligned!)
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
 md = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
-code_start = s0.get("eco_cfg", 0x338)
+code_start = s0.get("eco_cfg", 0x340)
 for insn in md.disasm(b0[code_start:], code_start):
-    if insn.mnemonic.startswith("ldm") or insn.mnemonic.startswith("stm"):
-        raise AssertionError(f"Unsafe LDM/STM in eco_payload.bin at +0x{insn.address:x}: {insn.mnemonic} {insn.op_str}")
+    m = insn.mnemonic
+    if m.startswith("ldm") or m.startswith("stm"):
+        raise AssertionError(f"Unsafe LDM/STM in eco_payload.bin at +0x{insn.address:x}: {m} {insn.op_str}")
+    if m.startswith("ldrd") or m.startswith("strd"):
+        if "[sp" not in insn.op_str:
+            raise AssertionError(f"Unsafe non-SP LDRD/STRD in eco_payload.bin at +0x{insn.address:x}: {m} {insn.op_str}")
+
+# Verify compute_dirty_strips uses strictly halfword loads (ldrh) on the framebuffer (never 32-bit ldr on r1/fb!)
+cds_off = s0.get("compute_dirty_strips")
+cds_sz = sz0.get("compute_dirty_strips", 0)
+assert cds_off is not None and cds_sz > 0, "compute_dirty_strips symbol missing!"
+ldrh_count = 0
+for insn in md.disasm(b0[cds_off : cds_off + cds_sz], cds_off):
+    m = insn.mnemonic
+    if m.startswith("ldrh"):
+        ldrh_count += 1
+    if m in ("ldr", "ldr.w") and "[r1" in insn.op_str:
+        raise AssertionError(f"Unsafe 32-bit LDR from fb (r1) in compute_dirty_strips at +0x{insn.address:x}: {m} {insn.op_str}")
+assert ldrh_count >= 8, f"Expected >=8 halfword loads in compute_dirty_strips, found {ldrh_count}"
+print(f"ARMv7-M alignment audit PASSED: 0 LDM/STM, 0 non-SP LDRD/STRD, {ldrh_count} LDRH in compute_dirty_strips ({cds_sz} B)")
 
 stub_off = s0.get("eco_sram_clk_switch", 0)
 if stub_sz0 > 0:

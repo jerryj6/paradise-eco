@@ -1,0 +1,259 @@
+// A synthetic image and in-memory UART applet. No hardware or retail ROM required.
+import assert from 'node:assert/strict';
+globalThis.window=globalThis;
+await import('../web/flash-web.js');
+const flash=window.ParadiseEcoFlash;
+const live=new Uint8Array(0x1000000);
+live.set(new TextEncoder().encode('SONIXDEV'));
+live.fill(255,0xb7fc0,0x110000);
+const view=new DataView(live.buffer);
+live.set(new TextEncoder().encode('ARC2'),0x111000);
+view.setUint32(0x111008,48,true);
+view.setUint32(0x11100c,3,true);
+view.setUint32(0x111004,51,true);
+const key=0x99431749-7;
+view.setUint32(0xd85000,7,true);
+view.setUint32(0xd85ff8,key,true);
+view.setUint32(0xd85ffc,~key,true);
+const target=live.slice();
+for(const addr of [0x14100,0x24100,0xb7fc0,0xb8000,0xb9000,0xba000]) target[addr]^=1;
+const CMD_HELLO = 1, CMD_READ = 5, CMD_CRC = 6, CMD_WRITE_TEST = 8, CMD_WRITE_BEGIN = 9,
+      CMD_WRITE_DATA = 10, CMD_WRITE_COMMIT = 11, CMD_WRITE_FINISH = 12, CMD_WRITE_STATE = 13,
+      CMD_WRITE_SECTOR = 18, CMD_COMPARE_SECTORS = 19, CMD_BATCH_READ = 26;
+const CAP_FAST_WRITE = 64, CAP_BATCH_READ = 2048;
+
+function makeMockIo(initialFlash, faults = {}) {
+  const flashMem = initialFlash.slice();
+  const stageBuf = new Uint8Array(0x1000).fill(0xFF);
+  let asm = [];
+  let faultFired = false;
+  let disconnected = false;
+  const stats = {
+    writeSectorCalls: 0,
+    writeCommitCalls: 0,
+    writeDataCalls: 0,
+    readCalls: 0,
+    writtenAddrs: [],
+    recoverChecks: [],
+  };
+
+  const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  const w32 = (b, o, v) => { b[o] = v & 255; b[o + 1] = (v >>> 8) & 255; b[o + 2] = (v >>> 16) & 255; b[o + 3] = (v >>> 24) & 255; };
+
+  const io = {
+    onData: null,
+    baud: 460800,
+    closed: false,
+    stats,
+    flashMem,
+    sendReply(session, type, seq, off, status, payload = new Uint8Array(0)) {
+      const raw = new Uint8Array(28 + payload.length);
+      raw.set([0x50, 0x41, 0x55, 0x31, 1, 1, type, 0]);
+      w32(raw, 8, session);
+      w32(raw, 12, seq);
+      w32(raw, 16, off >>> 0);
+      raw[20] = payload.length & 255;
+      raw[21] = payload.length >> 8;
+      raw[22] = status & 255;
+      raw[23] = status >> 8;
+      raw.set(payload, 24);
+      w32(raw, 24 + payload.length, flash.crc32(raw, 0, 24 + payload.length));
+      const wire = flash.cobsEncode(raw);
+      queueMicrotask(() => io.onData?.(wire));
+    },
+    handleFrame(dec) {
+      if (disconnected || dec.length < 28) return;
+      const type = dec[6];
+      const session = u32(dec, 8);
+      const seq = u32(dec, 12);
+      const off = u32(dec, 16);
+      const plen = dec[20] | (dec[21] << 8);
+      const pl = dec.subarray(24, 24 + plen);
+      if (type === CMD_HELLO) {
+        const p = new Uint8Array(44);
+        p[8] = faults.editionId ?? 8;
+        p[9] = 3;
+        p[10] = 0; p[11] = 16; // 4096
+        w32(p, 24, 0x0018405E);
+        w32(p, 32, 0x1000000);
+        w32(p, 40, CAP_FAST_WRITE | CAP_BATCH_READ);
+        return io.sendReply(session, type, seq, 0, 0, p);
+      }
+      if (type === CMD_READ) {
+        stats.readCalls++;
+        const len = u32(pl, 0);
+        return io.sendReply(session, type, seq, off, 0, flashMem.subarray(off, off + len));
+      }
+      if (type === CMD_BATCH_READ) {
+        for (let i = 0; i < 16; i++) {
+          const s = off + i * 0x1000;
+          io.sendReply(session, type, seq, s, 0, flashMem.subarray(s, s + 0x1000));
+        }
+        return io.sendReply(session, type, seq, off, 0, new Uint8Array(0));
+      }
+      if (type === CMD_CRC) {
+        const len = u32(pl, 0);
+        const p = new Uint8Array(4);
+        w32(p, 0, flash.crc32(flashMem, off, len));
+        return io.sendReply(session, type, seq, off, 0, p);
+      }
+      if (type === CMD_COMPARE_SECTORS) {
+        let mask = 0;
+        for (let i = 0; i < 16; i++) {
+          const want = u32(pl, i * 4);
+          if (flash.crc32(flashMem, off + i * 0x1000, 0x1000) !== want) mask |= (1 << i);
+        }
+        return io.sendReply(session, type, seq, off, 0, new Uint8Array([mask & 255, mask >> 8]));
+      }
+      if (type === CMD_WRITE_STATE) {
+        const p = new Uint8Array(16);
+        w32(p, 12, 1);
+        return io.sendReply(session, type, seq, 0, 0, p);
+      }
+      if (type === CMD_WRITE_TEST) {
+        return io.sendReply(session, type, seq, 0, 0, new Uint8Array(4));
+      }
+      if (type === CMD_WRITE_BEGIN || type === CMD_WRITE_FINISH) {
+        return io.sendReply(session, type, seq, off, 0, new Uint8Array(0));
+      }
+      if (type === CMD_WRITE_DATA) {
+        stats.writeDataCalls++;
+        const rel = off & 0xFFF;
+        stageBuf.set(pl, rel);
+        return io.sendReply(session, type, seq, off, 0, new Uint8Array(0));
+      }
+      if (type === CMD_WRITE_COMMIT) {
+        stats.writeCommitCalls++;
+        stats.writtenAddrs.push(off);
+        flashMem.set(stageBuf, off);
+        const p = new Uint8Array(8);
+        w32(p, 0, flash.crc32(flashMem, off, 0x1000));
+        w32(p, 4, 0);
+        return io.sendReply(session, type, seq, off, 0, p);
+      }
+      if (type === CMD_WRITE_SECTOR) {
+        stats.writeSectorCalls++;
+        if (faults.disconnectOnWrite && !faultFired) {
+          faultFired = true;
+          disconnected = true;
+          return;
+        }
+        if (faults.badAckStatus !== undefined) {
+          return io.sendReply(session, type, seq, off, faults.badAckStatus, new Uint8Array(0));
+        }
+        if (faults.badAckLen) {
+          return io.sendReply(session, type, seq, off, 0, new Uint8Array(4));
+        }
+        if (faults.timeoutWithoutCommit && !faultFired) {
+          faultFired = true;
+          return; // drop ACK and do NOT write flash!
+        }
+        stats.writtenAddrs.push(off);
+        flashMem.set(pl.subarray(0, 0x1000), off);
+        if (faults.corruptSavesAfterWrite && !faultFired) {
+          faultFired = true;
+          flashMem[0xD29010] ^= 0xFF;
+        }
+        if (faults.timeoutAfterCommit && !faultFired) {
+          faultFired = true;
+          return; // flash ALREADY committed, drop ACK!
+        }
+        const p = new Uint8Array(8);
+        w32(p, 0, flash.crc32(flashMem, off, 0x1000));
+        w32(p, 4, 0);
+        return io.sendReply(session, type, seq, off, 0, p);
+      }
+    },
+    async write(bytes) {
+      for (let i = 0; i < bytes.length; i++) {
+        const b = bytes[i];
+        if (b === 0) {
+          if (asm.length) {
+            const dec = flash.cobsDecode(Uint8Array.from(asm), asm.length);
+            asm = [];
+            io.handleFrame(dec);
+          }
+        } else {
+          asm.push(b);
+        }
+      }
+    },
+    async close() { io.closed = true; },
+  };
+  return io;
+}
+
+// Speed up Link timeouts for fast unit testing (override ms > 200 -> 120ms)
+const origReq = flash.Link.prototype.request;
+flash.Link.prototype.request = function (type, off, pl, ms = 6000) {
+  return origReq.call(this, type, off, pl, Math.min(ms, 120));
+};
+async function device(b,f={}){
+ const io=makeMockIo(b,f);
+ const dev=new flash.WebParadiseDevice(io,new flash.Link(io));
+ await dev.hello();
+ return {dev,io};
+}
+for(const base of [live,target]){
+ const {dev,io}=await device(base);
+ const plan=await dev.preflight(target,{source:base});
+ const options={plan,diskBackup:base};
+ await assert.rejects(dev.flash(target,{plan}),/disk backup/);
+ await assert.rejects(dev.flash(target,{plan,diskBackup:new Uint8Array(32)}),/Backup file/);
+ for(const i of [0x12000,0xd29010,0x111035,0,0x110010]){
+  io.flashMem[i]^=1;
+  await assert.rejects(dev.flash(target,options),/contents changed/);
+  io.flashMem[i]^=1;
+ }
+ assert.equal(io.stats.writeSectorCalls,0);
+ console.log('PASS stale plan, stale saves, archive, protected region, backup',plan.order.length);
+}
+for(const fault of ['timeoutAfterCommit','timeoutWithoutCommit','badAckStatus','badAckLen','disconnectOnWrite','corruptSavesAfterWrite','torn']){
+ const {dev,io}=await device(live,{[fault]:fault==='badAckStatus'?5:true});
+ const plan=await dev.preflight(target,{source:live});
+ if(fault==='torn'){
+  const put=dev.putSector.bind(dev);
+  dev.putSector=async(...a)=>{await put(...a);io.flashMem[a[0]+150]^=1;};
+ }
+ const result=dev.flash(target,{plan,diskBackup:live});
+ if(fault.startsWith('timeout')){
+  assert((await result).write_verified);assert.equal(Buffer.compare(io.flashMem,target),0);
+  assert.equal(io.stats.writeCommitCalls,Number(fault==='timeoutWithoutCommit'));
+ } else {
+  await assert.rejects(result,({message})=>{console.log(message);return true;});
+  if(fault!=='corruptSavesAfterWrite')assert.equal(io.stats.writeSectorCalls,1);
+ }
+ console.log('PASS',fault);
+}
+// Simulate a device returning a valid ACK followed by erased data at each
+// write index. The next sector must never be requested.
+const reference=(await device(live)).dev;
+const fixedPlan=await reference.preflight(target,{source:live});
+for(let k=0;k<fixedPlan.order.length;k++){
+ const {dev,io}=await device(live);
+ const put=dev.putSector.bind(dev);
+ dev.putSector=async(...args)=>{
+   await put(...args);
+   if(args[0]===fixedPlan.order[k])io.flashMem.fill(255,args[0],args[0]+4096);
+ };
+ await assert.rejects(dev.flash(target,{plan:fixedPlan,diskBackup:live}),/Immediate readback mismatch/);
+ assert.equal(io.stats.writtenAddrs.length,k+1);
+ assert(io.stats.writtenAddrs.every((x,i)=>fixedPlan.order[i]===x));
+}
+console.log('PASS erased readback at every write position, no further writes');
+const {dev:wrong,io:wrongIo}=await device(live);
+await assert.rejects(wrong.flash(target,{plan:{...fixedPlan,order:[...fixedPlan.order].reverse()},diskBackup:live}),/order changed/);
+assert.equal(wrongIo.stats.writeSectorCalls,0);
+
+const {dev,io}=await device(live);
+await assert.rejects(dev.preflight(target,{source:target}),/input differs/);
+for (const addr of [0,0x110000,0xd29000]) {
+  const bad=target.slice();
+  bad[addr]^=1;
+  assert.throws(()=>flash.planSectors(live,bad),/must match/);
+}
+assert.equal(io.stats.writeSectorCalls,0);
+assert((await dev.flash(target,{plan:fixedPlan,diskBackup:live})).write_verified);
+assert.deepEqual(io.flashMem,target);
+assert.deepEqual(io.stats.writtenAddrs.slice(0,4),[0xb7000,0xb8000,0xb9000,0xba000]);
+console.log('PASS backup, protected ranges, dependency order and full readback');

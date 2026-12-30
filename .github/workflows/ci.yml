@@ -33,6 +33,9 @@ jobs:
       - name: Build single-file offline HTML bundle
         run: node scripts/build_single_html.mjs
 
+      - name: Test browser flash safeguards with synthetic data
+        run: node scripts/test_web_flash.mjs
+
       - name: Verify clean-room repository hygiene
         run: |
           # Ensure no 16 MiB Bandai ROM dumps exist in repo

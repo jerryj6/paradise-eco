@@ -6,7 +6,7 @@
   <title>Paradise Eco — Tamagotchi Paradise Power Optimizer, Language Compactor &amp; UART Flasher</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.5.1-1">
+  <link rel="stylesheet" href="./styles.css?v=1.6.0">
 </head>
 <body>
   <div class="app-shell">
@@ -15,8 +15,8 @@
       <div class="brand">
         <img class="brand-logo" src="./assets/logo.svg" width="46" height="46" alt="" aria-hidden="true">
         <div>
-          <h1>Paradise Eco <span class="ver-pill">v1.5.1</span></h1>
-          <p>Power Optimizer, Multi-Language Compactor &amp; USB-UART Flasher</p>
+          <h1>Paradise Eco <span class="ver-pill">v1.6.0</span></h1>
+          <p>Power Optimizer, Multi-Language Compactor &amp; Hardened USB-UART Flasher</p>
         </div>
       </div>
       <div class="header-pills">
@@ -59,16 +59,20 @@
             <div class="preset-row" role="group" aria-label="Optimization presets">
               <button type="button" class="mini-chip" data-preset="safe_max_v3">Safe-Max v3</button>
               <button type="button" class="mini-chip" data-preset="stock_visuals">Stock Visuals</button>
-              <button type="button" class="mini-chip active" data-preset="space_compactor">Space Only</button>
+              <button type="button" class="mini-chip" data-preset="space_compactor">Space Only</button>
             </div>
           </div>
 
+          <div class="max-choice">
+            <button type="button" class="btn-pill primary" id="btn-max-mods" aria-pressed="false">Max Mods</button>
+            <span>Safe-Max v3, native ECO menu and all 8 quality-of-life options, including no sitter penalty. Keeps your current assets and language slots unchanged. Auto Sitter defaults to 300 GP on first setup.</span>
+          </div>
           <div class="pill-list">
             <label class="opt-pill" for="opt-power-core">
               <input id="opt-power-core" type="checkbox" switch>
               <span>
                 <span class="opt-title">Safe-Max-Save v3 Power Engine</span>
-                <span class="opt-desc">Cuts battery draw with partial screen refreshes, CPU hardware sleep between frames, ADC power gating, and dropping the CPU from 96 MHz to 12 MHz while dimmed idle.</span>
+                <span class="opt-desc">Uses partial screen updates, CPU sleep between frames, ADC power gating and LCD idle mode. Retains the stock 96 MHz clock.</span>
               </span>
             </label>
 
@@ -81,10 +85,10 @@
             </label>
 
             <label class="opt-pill" for="opt-compact-arc2">
-              <input id="opt-compact-arc2" type="checkbox" switch checked>
+              <input id="opt-compact-arc2" type="checkbox" switch>
               <span>
                 <span class="opt-title">Lossless ARC2 Sprite Compaction</span>
-                <span class="opt-desc">Losslessly shrinks game graphics and strips duplicate sprites and unused zero tables to reclaim flash space — 100% identical visuals on-device.</span>
+                <span class="opt-desc">Losslessly shrinks game graphics and strips duplicate sprites and unused zero tables to reclaim flash space.</span>
               </span>
               <span class="opt-savings"><span class="opt-val" id="val-arc2-est">~+404 KB</span></span>
             </label>
@@ -92,8 +96,8 @@
             <label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
               <input id="opt-wave3-lz4" type="checkbox" switch>
               <span>
-                <span class="opt-title">Max Character Compression</span>
-                <span class="opt-desc">Further repacks Wave 3 character bodies and mouths with LZ4 for extra flash space. Leave off to keep stock playdate and breeding compatibility.</span>
+                <span class="opt-title">Max Character Compression (Wave 3 LZ4)</span>
+                <span class="opt-desc">Further repacks Wave 3 character bodies and mouths with LZ4 for extra flash space. Leave off for Connection Fidelity (preserves stock character blobs; Playdate/breeding parity still needs physical testing).</span>
               </span>
               <span class="opt-savings">
                 <span class="opt-val" id="val-lz4-est">~+361 KB</span>
@@ -117,7 +121,7 @@
           <div class="card-title">
             <h2 id="step-qol-title"><span class="arrow-tri" aria-hidden="true"></span> 3. Quality of Life (Paradise)</h2>
             <div class="preset-row" role="group" aria-label="QoL presets">
-              <button type="button" class="mini-chip" id="btn-qol-balanced">Balanced Pack</button>
+              <button type="button" class="mini-chip" id="btn-qol-balanced" title="Enables the 7 core QoL controls with No Sitter Timeout Penalty left OFF">Recommended 7</button>
               <button type="button" class="mini-chip active" id="btn-qol-off">All Off</button>
             </div>
           </div>
@@ -219,7 +223,7 @@
           </div>
 
           <div class="lang-note">
-            <span id="lang-summary">Keeping <strong>EN</strong> (dropped slots safely aliased to EN)</span>
+            <span id="lang-summary">Preserving all existing language slots</span>
             <span id="lang-savings-est">Reclaims <strong>~+1.09 MB</strong> (strings + glyphs)</span>
           </div>
         </section>
@@ -253,7 +257,7 @@
           <div class="stat-duo">
             <div class="stat-box">
               <div class="stat-val" id="stat-power">0%</div>
-              <div class="stat-lbl">Est. MCU power savings</div>
+              <div class="stat-lbl">Power features</div>
               <div class="stat-detail" id="stat-power-detail">Stock clock</div>
             </div>
             <div class="stat-box">
@@ -261,6 +265,14 @@
               <div class="stat-lbl">LCD data reduction</div>
               <div class="stat-detail" id="stat-dma-detail">Full frames</div>
             </div>
+          </div>
+
+          <div class="resolved-box" id="resolved-options-box" aria-live="polite">
+            <div class="resolved-head">
+              <span>Resolved Build Options</span>
+              <span class="resolved-lock stale" id="build-lock-badge">Not built</span>
+            </div>
+            <div class="resolved-body" id="resolved-options-summary">Load your device dump to review build settings.</div>
           </div>
 
           <div class="status-banner" id="status-banner" role="status" aria-live="polite">
@@ -272,9 +284,9 @@
               <span aria-hidden="true">⬇</span> Build &amp; Save Patched .bin
             </button>
             <button type="button" class="btn-pill flash-btn" id="btn-flash-uart" disabled>
-              <span aria-hidden="true">⚡</span> Flash Directly to Paradise (Keep Saves)
+              <span aria-hidden="true">⚡</span> Preflight &amp; Flash to Paradise (Keep Saves)
             </button>
-            <div class="compat-line">Export .bin for Paramix Studio or ParaLab. Studio direct flashing is available for Paradise.</div>
+            <div class="compat-line">Any input or option change invalidates the built preview and preflight plan.</div>
           </div>
         </section>
       </div>
@@ -309,13 +321,25 @@
       </div>
 
       <div id="flash-options-box" class="flash-opts">
-        <label class="mini-switch">
-          <input id="uart-keep-saves" type="checkbox" switch checked>
-          <span><strong>Keep Saves</strong> (preserve pet progress in the device save region)</span>
+        <strong>Experimental firmware. Keep power and USB connected. A failed flash or boot may require an external programmer. Readback verifies bytes only.</strong>
+        <label class="mini-switch locked-switch">
+          <input id="uart-keep-saves" type="checkbox" switch checked disabled>
+          <span><strong>Keep Saves (Mandatory in Studio)</strong> — Boot/PRAM (0x000000–0x010FFF), DPD (0x110000–0x110FFF), and Saves (0xD29000–0xFFFFFF) are never scheduled and are independently SHA-256 hashed before &amp; after flashing.</span>
         </label>
         <label class="mini-switch">
-          <input id="uart-only-changed" type="checkbox" switch checked>
+          <input id="uart-only-changed" type="checkbox" switch checked disabled>
           <span><strong>Delta Flash Only</strong> (skip unchanged writable sectors)</span>
+        </label>
+      </div>
+
+      <div class="preflight-box" id="uart-preflight-box" hidden>
+        <div class="preflight-head">
+          <span>Preflight &amp; Sector Write Plan</span>
+          <button type="button" class="mini-chip" id="btn-download-backup" hidden>⬇ Save Pre-Flash Backup</button>
+        </div>
+        <pre class="preflight-details" id="uart-preflight-details"></pre>
+        <label id="verify-row" hidden>2. Reopen the 16 MiB backup you just saved to verify it.
+          <input id="verify-backup" type="file" accept=".bin,application/octet-stream">
         </label>
       </div>
 
@@ -332,15 +356,16 @@
 
     <div class="dialog-actions">
       <button type="button" class="btn-pill uart-btn" id="dialog-run-dump" autofocus>🔌 Dump 16 MiB ROM</button>
-      <button type="button" class="btn-pill flash-btn" id="dialog-run-flash">⚡ Flash Patched ROM</button>
+      <button type="button" class="btn-pill primary" id="dialog-run-preflight" disabled>1. Preflight &amp; Backup</button>
+      <button type="button" class="btn-pill flash-btn" id="dialog-run-flash" disabled>3. Flash Verified Plan</button>
       <form method="dialog">
         <button type="submit" value="cancel" class="btn-pill" id="dialog-cancel-btn">Close</button>
       </form>
     </div>
   </dialog>
 
-  <script src="./engine-web.js?v=1.5.1-1"></script>
-  <script src="./flash-web.js?v=1.5.1-1"></script>
-  <script src="./app.js?v=1.5.1-1"></script>
+  <script src="./engine-web.js?v=1.6.0"></script>
+  <script src="./flash-web.js?v=1.6.0"></script>
+  <script src="./app.js?v=1.6.0"></script>
 </body>
 </html>

@@ -71,39 +71,47 @@
   const OFF_FN_STR_LOOKUP = 0x32C;
   const OFF_FN_MALLOC = 0x330;
   const OFF_FN_FREE = 0x334;
+  const OFF_FN_IS_EV_REQUESTED = 0x338;
+  const OFF_FN_IS_EV_PENDING = 0x33C;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 948;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1028;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1574;
-  const OFF_V2_W1_DMA_START_DIRTY = 1592;
-  const OFF_V2_IDLE_DIM_HOOK = 1712;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2082;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 2348;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 2436;
-  const OFF_V2_BL_SET = 2562;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 2624;
-  const OFF_V2_AUDIO_SET = 2642;
-  const OFF_V2_BOOT_APPLY_SOUND = 2698;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2820;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 2970;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3012;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3244;
-  const OFF_V2_SOUND_INIT_HOOK = 3708;
-  const OFF_V2_SOUND_UPDATE_HOOK = 3772;
-  const OFF_V2_SOUND_DRAW_HOOK = 4048;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 4398;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 4526;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 4566;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 4684;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 4780;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 4832;
-  const OFF_V2_QOL_TICK_HOOK = 4890;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 5274;
-  const OFF_V2_OEM_MENU_STR_HOOK = 5660;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 6710;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 6900;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 7420;
+  const OFF_V2_DMA_START_GUARD = 956;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1036;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1624;
+  const OFF_V2_W1_DMA_START_DIRTY = 1642;
+  const OFF_V2_IDLE_DIM_HOOK = 1762;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2132;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 2398;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 2486;
+  const OFF_V2_BL_SET = 2632;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 2694;
+  const OFF_V2_AUDIO_SET = 2712;
+  const OFF_V2_BOOT_APPLY_SOUND = 2768;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2888;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3038;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3080;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3312;
+  const OFF_V2_SOUND_INIT_HOOK = 3776;
+  const OFF_V2_SOUND_UPDATE_HOOK = 3840;
+  const OFF_V2_SOUND_DRAW_HOOK = 4116;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 4466;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 4594;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 4634;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 4752;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 4848;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 4900;
+  const OFF_V2_QOL_TICK_HOOK = 5004;
+  const OFF_V2_QOL_ROLLOVER_HOOK = 5594;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 5632;
+  const OFF_V2_OEM_MENU_STR_HOOK = 6476;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 7544;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 7732;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 8252;
+
+  const ECO_PAYLOAD_EXPECTED_LEN = 10376;
+  const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
+  const ECO_PAYLOAD_EXPECTED_VER = 10;
+  const ECO_PAYLOAD_EXPECTED_SHA256 = '3faf1a7e5168b8052600feba438d3ca33da835414f600fa0f3a1822105d1bd72';
 
   const QOL_F_WAKE_FIX = 1 << 0;
   const QOL_F_AUTO_SITTER = 1 << 1;
@@ -135,23 +143,50 @@
     return new Uint8Array(Buffer.from(str, 'base64'));
   }
 
+  async function verifyEcoPayloadBytes(bytes, sourceLabel) {
+    if (!(bytes instanceof Uint8Array) || bytes.length !== ECO_PAYLOAD_EXPECTED_LEN) {
+      throw new Error(
+        `eco_payload.bin integrity check failed (${sourceLabel}): expected ${ECO_PAYLOAD_EXPECTED_LEN} bytes, got ${bytes ? bytes.length : 0}. Clear cache or rebuild payload.`
+      );
+    }
+    const magic = rd32(bytes, 0);
+    const ver = rd32(bytes, 4);
+    if (magic !== ECO_PAYLOAD_EXPECTED_MAGIC || ver !== ECO_PAYLOAD_EXPECTED_VER) {
+      throw new Error(
+        `eco_payload.bin header mismatch (${sourceLabel}): magic=0x${magic.toString(16)} ver=${ver} (expected 0x${ECO_PAYLOAD_EXPECTED_MAGIC.toString(16)} v${ECO_PAYLOAD_EXPECTED_VER}).`
+      );
+    }
+    const digest = await sha256Hex(bytes);
+    if (digest !== ECO_PAYLOAD_EXPECTED_SHA256) {
+      throw new Error(
+        `eco_payload.bin SHA-256 mismatch (${sourceLabel}): got ${digest}, expected ${ECO_PAYLOAD_EXPECTED_SHA256}. Refusing to patch with mismatched firmware payload.`
+      );
+    }
+    return bytes;
+  }
+
   let cachedPayload = null;
   async function loadEcoPayload(overrideBytes) {
-    if (overrideBytes) return overrideBytes;
+    if (overrideBytes) return await verifyEcoPayloadBytes(overrideBytes, 'override');
     if (cachedPayload) return cachedPayload;
     if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) {
-      cachedPayload = decodeB64(EMBEDDED_PAYLOAD_B64);
+      cachedPayload = await verifyEcoPayloadBytes(decodeB64(EMBEDDED_PAYLOAD_B64), 'embedded');
       return cachedPayload;
     }
-    for (const url of ['./assets/eco_payload.bin?v=7', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    let lastIntegrityErr = null;
+    for (const url of ['./assets/eco_payload.bin?v=1.6.0', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
-          cachedPayload = new Uint8Array(await res.arrayBuffer());
+          const raw = new Uint8Array(await res.arrayBuffer());
+          cachedPayload = await verifyEcoPayloadBytes(raw, url);
           return cachedPayload;
         }
-      } catch (_) {}
+      } catch (err) {
+        if (err && /eco_payload\.bin/.test(String(err.message || ''))) lastIntegrityErr = err;
+      }
     }
+    if (lastIntegrityErr) throw lastIntegrityErr;
     throw new Error('Could not load firmware/eco_payload.bin.');
   }
 
@@ -1024,7 +1059,7 @@
 
     const sec1HasLz4 = sortedUniq.some((o) => (nextMap.get(o) - o) >= 5 && (sec1[o + 4] & 0x08) !== 0);
     const { charSids, eyeSids } = detectCharacterGroups(sec0, sec1, offs, nextMap);
-    if (!enableWave3Lz4Chars) checkFidelityArchive(sec1, offs, nextMap, charSids);
+    if ((enableRleDedup || fontKeepSets.size) && !enableWave3Lz4Chars) checkFidelityArchive(sec1, offs, nextMap, charSids);
     if (!enableRleDedup && !fontKeepSets.size) {
       return { sec1, stats: { sprite_count: nSpr, dedup_bytes_saved: 0, rle_bytes_saved: 0, lz4_bytes_saved: 0, font_pruned_bytes: 0 } };
     }
@@ -1277,6 +1312,12 @@
     const fn_rtc_read = cuHeadBls[0][1];
     const fn_rtc_to_epoch = cuHeadBls[1][1];
 
+    const evReqBls = findBlsInRange(xip, w3 - 0x18, 0x18);
+    if (!evReqBls.length) throw new Error('Signature not found: fn_is_ev_requested');
+    const fn_is_ev_requested = evReqBls[evReqBls.length - 1][1];
+    const evPendBls = findBlsInRange(xip, w4 - 0x28, 0x28);
+    if (!evPendBls.length) throw new Error('Signature not found: fn_is_ev_pending');
+    const fn_is_ev_pending = evPendBls[evPendBls.length - 1][1];
     const fn_event_req = decodeT32Bl(xip, w3 + 0x0E);
     const defer_wake_done_bl = (w4 + 0x10) >>> 0;
     const fn_event_done = decodeT32Bl(xip, defer_wake_done_bl);
@@ -1338,7 +1379,7 @@
     return {
       reg_sitter_state, reg_care_miss, reg_bio_fuel, reg_rtc_last, reg_rtc_now,
       fn_batt_get, fn_get_gp, fn_spend_gp, fn_rtc_read, fn_rtc_to_epoch,
-      fn_event_done, fn_event_clear, fn_event_req, fn_get_chara_info,
+      fn_event_done, fn_event_clear, fn_event_req, fn_is_ev_requested, fn_is_ev_pending, fn_get_chara_info,
       fn_care_tick, fn_daily_rollover, fn_add_happy, fn_catchup, fn_tod,
       defer_wake_done_bl, sitter_penalty_bl, tick_bl_1, tick_bl_2, rollover_bl,
       sitter_gp_chk_bl, sitter_now_epoch_bl_1, sitter_now_epoch_bl_2,
@@ -2165,6 +2206,7 @@
       opts.qol_wake_catchup_fix ||
       opts.qol_auto_sitter ||
       opts.qol_sitter_day_pass ||
+      opts.qol_wake_shift ||
       opts.qol_travel_freeze
     );
   }
@@ -2283,6 +2325,8 @@
       wr32(payload, OFF_FN_DAILY_ROLLOVER, thumb(q.fn_daily_rollover));
       wr32(payload, OFF_FN_CATCHUP_ORIG, thumb(catchupTrampVa || 0));
       wr32(payload, OFF_FN_ADD_HAPPY, thumb(q.fn_add_happy));
+      wr32(payload, OFF_FN_IS_EV_REQUESTED, thumb(q.fn_is_ev_requested));
+      wr32(payload, OFF_FN_IS_EV_PENDING, thumb(q.fn_is_ev_pending));
     }
     if (!syms.is_mylab && opts.fine_ui_eco) {
       wr32(payload, OFF_FN_MENU_CREATE, thumb(syms.fn_menu_create));
@@ -2491,11 +2535,6 @@
           hooksApplied.push('1-DMA boot/wake LCD clear');
         }
 
-        for (const va of syms.uart0_bx_lr_sites) opt.set(t16BxLr(), va2f(va));
-        for (const va of syms.uart0_printf_sites) opt.set([...t16BxLr(), ...t16Nop()], va2f(va));
-        opt.set([...t16MovsImm(0, 0), ...t16BxLr()], va2f(syms.boot_printf_va));
-        hooksApplied.push('Debug UART0 shutdown (UART1 intact)');
-
         if (syms.dial_systick_va !== 0) {
           opt.set(t32BW(syms.dial_systick_va, payloadVa + OFF_V2_DIAL_SYSTICK_HOOK), va2f(syms.dial_systick_va));
         }
@@ -2510,6 +2549,14 @@
           writePatchPadNops(opt, xipBase, syms.idle_timeouts_va, syms.idle_timeouts_va + 10, t32Bl(syms.idle_timeouts_va, payloadVa + OFF_V2_APPLY_IDLE_TIMEOUTS));
           hooksApplied.push('FPS-aware dynamic idle & DPD timeouts');
         }
+      }
+
+      // Debug UART0 Shutdown (reclaims 256 B EcoScratch RAM whenever Power Core OR QoL catch-up hooks use EcoScratch; UART1 top-prong 100% untouched!)
+      if (opts.power_core || (!syms.is_mylab && needsCatchupHook(opts))) {
+        for (const va of syms.uart0_bx_lr_sites) opt.set(t16BxLr(), va2f(va));
+        for (const va of syms.uart0_printf_sites) opt.set([...t16BxLr(), ...t16Nop()], va2f(va));
+        opt.set([...t16MovsImm(0, 0), ...t16BxLr()], va2f(syms.boot_printf_va));
+        hooksApplied.push('Debug UART0 shutdown (UART1 intact)');
       }
 
       if (opts.fine_ui_eco) {
@@ -2590,6 +2637,7 @@
         }
         if (needsCatchupHook(opts)) {
           opt.set(t32BW(q.fn_catchup, payloadVa + OFF_V2_QOL_CATCHUP_ENTRY_HOOK), va2f(q.fn_catchup));
+          opt.set(t32Bl(q.rollover_bl, payloadVa + OFF_V2_QOL_ROLLOVER_HOOK), va2f(q.rollover_bl));
         }
         if (opts.qol_wake_catchup_fix || opts.qol_auto_sitter || opts.qol_wake_shift) {
           if (opts.qol_wake_catchup_fix || opts.qol_auto_sitter) {
@@ -2612,6 +2660,18 @@
         }
         if (opts.qol_telemetry_hud) hooksApplied.push('Stock-styled Battery %, Voltage, Care Miss & Fuel in ECO menu');
         if (opts.qol_travel_freeze) hooksApplied.push('Travel Freeze pause toggle in ECO menu');
+      }
+
+      // Hard invariant: Bandai's original framebuffer clear routines must remain 100% unmodified
+      for (const [name, va] of [['fb_clear_rgb', syms.fb_clear_rgb], ['fb_layer0', syms.fb_layer0], ['fb_layer1', syms.fb_layer1]]) {
+        if (va) {
+          const off = va2f(va);
+          for (let i = 0; i < 16; i++) {
+            if (origRom[off + i] !== opt[off + i]) {
+              throw new Error(`Safety invariant violated: Bandai original framebuffer clear routine ${name} at 0x${va.toString(16)} was modified!`);
+            }
+          }
+        }
       }
     }
 
@@ -2638,7 +2698,7 @@
     for (let i = 3; i < origArc.sections.length; i++) {
       rebuiltSecs.push([origArc.sections[i].sec_id, origArc.sections[i].data]);
     }
-    const newArcBytes = buildArc2(rebuiltSecs);
+    const newArcBytes = !opts.compact_arc2 && !opts.prune_dead_glyphs && ALL_LANG_CODES.every(c => opts.keep_languages.includes(c)) ? origRom.slice(arcOff, arcOff + origArc.totalSize) : buildArc2(rebuiltSecs);
 
     const origArcEnd = arcOff + origArc.totalSize;
     const newArcEnd = arcOff + newArcBytes.length;
@@ -2762,7 +2822,7 @@
     function getEcoPayloadLen() {
       if (cachedPayload) return cachedPayload.length;
       if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) return decodeB64(EMBEDDED_PAYLOAD_B64).length;
-      return 9504;
+      return ECO_PAYLOAD_EXPECTED_LEN;
     }
     function calcExactXipSlackAdded(opts) {
       const payLen = getEcoPayloadLen();
@@ -2963,7 +3023,7 @@
         opts.prune_dead_glyphs
       );
       const enableW3CharLz4 = opts.wave3_lz4_all_sprites === true;
-      if (!enableW3CharLz4) checkFidelityArchive(origSec1, offs, nextMap, charSids);
+      if (opts.compact_arc2 && !enableW3CharLz4) checkFidelityArchive(origSec1, offs, nextMap, charSids);
 
       let sec1Len = origSec1.length;
       let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0;

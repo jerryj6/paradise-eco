@@ -2,6 +2,13 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.6.0] Web Studio
+
+- Added Max Mods with all eight Paradise options and the ECO menu. Existing archives can remain byte-identical, including previously compressed assets.
+- Updated wake and sitter handling, clock rollover behavior and the settings controls.
+- Added a fresh live backup for every preflight, browser file verification, stale device checks, payload-first writes, immediate sector checks and full readback.
+- Added synthetic UART fault tests. Physical boot, sleep, multiplayer and save behavior still require device testing.
+
 ## [1.5.1]
 
 - **Critical Real-Hardware Fix (Alignment HardFault):** Removed the `stmia.w` 32-byte framebuffer clear burst (`fb_clear_rgb` / `fb_layer0` / `fb_layer1`). Bandai's framebuffer pointer on Wave 2 (`0x1801438A`) and Wave 3 (`0x18013AAA`) is 2-byte aligned (`addr % 4 == 2`), where real ARMv7-M Cortex-M3 silicon unconditionally raises an alignment `UsageFault -> HardFault` on `STM.W` (first triggered at the end of the boot logo fade-out). Bandai's native unaligned-safe `str` loops are now preserved untouched, and `build_payload.sh` enforces a zero-`LDM`/`STM` gate on `eco_payload.bin`.

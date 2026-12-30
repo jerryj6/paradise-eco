@@ -78,7 +78,7 @@ enum Command {
         /// Disable 16-step Brightness / 11-step Sound / ECO menu UI (power core only)
         #[arg(long)]
         no_eco_ui: bool,
-        /// Apply the balanced Quality-of-Life preset (wake catch-up fix, Auto-Sitter menu, Day Pass, Sleep-In menu, no penalty, Alert Volume menu, HUD, Travel Freeze)
+        /// Apply the recommended 7-flag Quality-of-Life preset (wake catch-up fix, Auto-Sitter menu, Day Pass, Sleep-In menu, Alert Volume menu, HUD, Travel Freeze; leaves No Sitter Penalty OFF unless --qol-no-sitter-penalty is also passed)
         #[arg(long)]
         qol_balanced: bool,
         /// Fix Bandai's EM_REQ_WAKE retroactive 06:00 catch-up drain bug
@@ -226,7 +226,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 qol_auto_sitter: qol_balanced || qol_auto_sitter,
                 qol_sitter_day_pass: qol_balanced || qol_day_pass,
                 qol_wake_shift: qol_balanced || qol_wake_shift,
-                qol_no_sitter_penalty: qol_balanced || qol_no_sitter_penalty,
+                qol_no_sitter_penalty,
                 qol_alert_volume: qol_balanced || qol_alert_volume,
                 qol_telemetry_hud: qol_balanced || qol_telemetry_hud,
                 qol_travel_freeze: qol_balanced || qol_travel_freeze,
@@ -319,6 +319,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     only_changed: !full_write,
                     keep_saves: !overwrite_saves,
                     verify_after: !no_verify,
+                    expected_image_sha256: None,
+                    existing_backup_fingerprint: None,
+                    existing_backup_sha256: None,
                 },
                 if recovery { FlashMode::Recovery } else { FlashMode::Normal },
                 &cancel,
@@ -327,16 +330,23 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 },
             )?;
             eprintln!();
+            let status_hdr = if report.write_verified {
+                "WRITE VERIFIED"
+            } else {
+                "WRITE COMPLETE (UNVERIFIED — --no-verify)"
+            };
             println!(
-                "Flashed {} at {} baud in {:.1}s ({} sectors written, {} skipped, {} save sectors preserved, {} 64KB blocks verified)",
+                "{status_hdr} on {} at {} baud in {:.1}s ({} sectors written, {} read back, {} skipped, {} 64KB blocks CRC-verified, protected hashes verified: {}).",
                 report.device.edition_name,
                 report.device.baud_rate,
                 report.elapsed_ms as f64 / 1000.0,
                 report.sectors_written,
+                report.verified_written_sectors,
                 report.sectors_skipped,
-                report.sectors_kept_saves,
-                report.verified_blocks
+                report.verified_blocks,
+                report.protected_hashes_verified
             );
+            println!("NOTE: Write completion/verification confirms flash bytes only — power-cycle and choose CONTINUE to verify boot and save load.");
         }
     }
     Ok(())

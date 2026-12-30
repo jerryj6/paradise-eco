@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::arc2::parse_arc2;
 use crate::rom::{
-    validate_sonix_rom, EcoError, Result, ARC2_MAIN_OFFSET, DPD_END, DPD_START,
+    sha256_hex, validate_sonix_rom, EcoError, Result, ARC2_MAIN_OFFSET, DPD_END, DPD_START,
     MYLAB_BOOT_ARC2_OFFSET, MYLAB_MAIN_ARC2_OFFSET, MYLAB_SAVE_AREA_START,
     MYLAB_XIP_FILE_START, PRAM_END, ROM_SIZE, SAVE_AREA_START,
 };
@@ -100,11 +100,17 @@ pub struct DeviceInfo {
     pub baud_rate: u32,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlashOptions {
     pub only_changed: bool,
     pub keep_saves: bool,
     pub verify_after: bool,
+    #[serde(default)]
+    pub expected_image_sha256: Option<String>,
+    #[serde(default)]
+    pub existing_backup_fingerprint: Option<String>,
+    #[serde(default)]
+    pub existing_backup_sha256: Option<String>,
 }
 
 impl Default for FlashOptions {
@@ -113,8 +119,96 @@ impl Default for FlashOptions {
             only_changed: true,
             keep_saves: true,
             verify_after: true,
+            expected_image_sha256: None,
+            existing_backup_fingerprint: None,
+            existing_backup_sha256: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtectedRegionHashes {
+    pub boot_pram_sha256: String,
+    pub dpd_sha256: String,
+    pub saves_sha256: String,
+    pub unit_fingerprint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectorRangeSummary {
+    pub start: usize,
+    pub end: usize,
+    pub sectors: usize,
+    pub region: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreflightPlan {
+    pub device: DeviceInfo,
+    pub image_sha256: String,
+    pub unit_fingerprint: String,
+    pub backup_sha256: String,
+    pub only_changed: bool,
+    pub keep_saves: bool,
+    pub order: Vec<usize>,
+    pub written_ranges: Vec<SectorRangeSummary>,
+    pub sectors_to_write: usize,
+    pub sectors_skipped: usize,
+    pub protected_scheduled: usize,
+    pub protected_before: ProtectedRegionHashes,
+}
+
+// Derive the Studio plan from the same full read used for the backup.
+// Appended helpers must exist before a changed call site can reach them.
+fn studio_order(live: &[u8], image: &[u8]) -> Vec<usize> {
+    let end = live[..DPD_START].iter().rposition(|&b| b != 0xff).map_or(0, |p| p + 1);
+    let appended = image[end..DPD_START].iter().any(|&b| b != 0xff);
+    let mut order: Vec<_> = (PRAM_END..SAVE_AREA_START).step_by(SECTOR)
+        .filter(|&s| !(DPD_START..DPD_END).contains(&s) && live[s..s+SECTOR] != image[s..s+SECTOR])
+        .collect();
+    order.sort_by_key(|&s| if s >= ARC2_MAIN_OFFSET { 1 } else if appended && s + SECTOR > end { 0 } else { 2 });
+    order
+}
+
+pub fn format_sector_ranges(sectors: &[usize]) -> Vec<SectorRangeSummary> {
+    if sectors.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted = sectors.to_vec();
+    sorted.sort_unstable();
+    let mut out = Vec::new();
+    let mut start = sorted[0];
+    let mut prev = sorted[0];
+    let push_one = |out: &mut Vec<SectorRangeSummary>, s: usize, p: usize| {
+        let end = p + SECTOR - 1;
+        let count = (p - s) / SECTOR + 1;
+        let region = if s < DPD_START {
+            "XIP"
+        } else if s < SAVE_AREA_START {
+            "ARC2"
+        } else {
+            "SAVES"
+        };
+        out.push(SectorRangeSummary {
+            start: s,
+            end,
+            sectors: count,
+            region: region.to_string(),
+            label: format!("0x{s:06X}–0x{end:06X} ({count})"),
+        });
+    };
+    for &s in &sorted[1..] {
+        if s == prev + SECTOR {
+            prev = s;
+        } else {
+            push_one(&mut out, start, prev);
+            start = s;
+            prev = s;
+        }
+    }
+    push_one(&mut out, start, prev);
+    out
 }
 
 /// Chosen by the caller, never taken from serialized studio options.
@@ -172,10 +266,19 @@ impl FlashLayout {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlashReport {
     pub device: DeviceInfo,
+    pub image_sha256: String,
+    pub backup_sha256: String,
     pub sectors_written: usize,
+    pub written_ranges: Vec<SectorRangeSummary>,
     pub sectors_skipped: usize,
     pub sectors_kept_saves: usize,
     pub verified_blocks: usize,
+    pub verified_written_sectors: usize,
+    pub protected_before: Option<ProtectedRegionHashes>,
+    pub protected_after: Option<ProtectedRegionHashes>,
+    pub protected_hashes_verified: bool,
+    pub write_verified: bool,
+    pub boot_and_save_verified: bool,
     pub elapsed_ms: u64,
 }
 
@@ -382,8 +485,25 @@ pub fn parse_pau_frame(raw: &[u8]) -> Option<PauFrame> {
     })
 }
 
+trait SerialTransport: Read + Write + Send {
+    fn set_baud_rate(&mut self, baud: u32) -> std::io::Result<()>;
+    fn clear_all(&mut self);
+}
+
+impl SerialTransport for Box<dyn serialport::SerialPort> {
+    fn set_baud_rate(&mut self, baud: u32) -> std::io::Result<()> {
+        self.as_mut()
+            .set_baud_rate(baud)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+    }
+
+    fn clear_all(&mut self) {
+        let _ = self.as_mut().clear(serialport::ClearBuffer::All);
+    }
+}
+
 struct SerialLink {
-    port: Box<dyn serialport::SerialPort>,
+    port: Box<dyn SerialTransport>,
     session: u32,
     seq: u32,
     asm: Vec<u8>,
@@ -396,17 +516,9 @@ struct SerialLink {
 }
 
 impl SerialLink {
-    fn open(port_name: &str) -> Result<Self> {
-        let port = serialport::new(port_name, UART_BAUD)
-            .data_bits(serialport::DataBits::Eight)
-            .parity(serialport::Parity::None)
-            .stop_bits(serialport::StopBits::One)
-            .timeout(Duration::from_millis(40))
-            .open()
-            .map_err(|e| EcoError::Uart(format!("Failed to open {port_name}: {e}")))?;
-
+    fn from_transport(port: Box<dyn SerialTransport>) -> Self {
         let now_seed = Instant::now().elapsed().subsec_nanos() ^ 0x51A7_9E13;
-        Ok(Self {
+        Self {
             port,
             session: (now_seed & 0x7FFF_FFFF).max(1),
             seq: 0,
@@ -417,7 +529,19 @@ impl SerialLink {
             baud: UART_BAUD,
             rx_bytes: 0,
             rx_head: Vec::with_capacity(16),
-        })
+        }
+    }
+
+    fn open(port_name: &str) -> Result<Self> {
+        let port = serialport::new(port_name, UART_BAUD)
+            .data_bits(serialport::DataBits::Eight)
+            .parity(serialport::Parity::None)
+            .stop_bits(serialport::StopBits::One)
+            .timeout(Duration::from_millis(40))
+            .open()
+            .map_err(|e| EcoError::Uart(format!("Failed to open {port_name}: {e}")))?;
+
+        Ok(Self::from_transport(Box::new(port)))
     }
 
     fn clear(&mut self) {
@@ -448,7 +572,7 @@ impl SerialLink {
         self.port
             .set_baud_rate(baud)
             .map_err(|e| EcoError::Uart(format!("UART baud switch to {baud} failed: {e}")))?;
-        let _ = self.port.clear(serialport::ClearBuffer::All);
+        self.port.clear_all();
         self.baud = baud;
         Ok(())
     }
@@ -1148,99 +1272,371 @@ impl ParadiseDevice {
         ))
     }
 
-    fn put_sector(&mut self, addr: usize, data: &[u8], fast: bool) -> Result<()> {
+    fn write_chunked_once(&mut self, addr: usize, data: &[u8], want: u32) -> Result<Option<(u32, u32)>> {
         let blk = self.chunk_size();
-        let want = crc32_slice(&data[..SECTOR]);
-        if fast && (self.info.capabilities & CAP_FAST_WRITE) != 0 && addr != 0 {
-            for _retry in 0..3 {
-                if let Some(c) = self.link.request(
-                    CMD_WRITE_SECTOR,
-                    addr as u32,
-                    &data[..SECTOR],
-                    Duration::from_secs(15),
+        for o in (0..SECTOR).step_by(blk) {
+            let mut ok = false;
+            for _retry in 0..2 {
+                if let Some(r) = self.link.request(
+                    CMD_WRITE_DATA,
+                    (addr + o) as u32,
+                    &data[o..o + blk],
+                    Duration::from_secs(5),
                 )? {
-                    if c.payload.len() != 8 {
+                    if r.status != 0 {
                         return Err(EcoError::Uart(format!(
-                            "Sector 0x{addr:06X} rejected by flasher."
+                            "CMD_WRITE_DATA rejected at 0x{:06X} (status={}).",
+                            addr + o,
+                            r.status
                         )));
                     }
-                    let dev_crc = u32::from_le_bytes([c.payload[0], c.payload[1], c.payload[2], c.payload[3]]);
-                    let st = u32::from_le_bytes([c.payload[4], c.payload[5], c.payload[6], c.payload[7]]);
-                    if st == 0 && dev_crc == want {
-                        return Ok(());
-                    }
-                    return Err(EcoError::Uart(format!(
-                        "Sector 0x{addr:06X} verification mismatch (status={st}). Keep device powered on and retry."
-                    )));
-                }
-            }
-            return Err(EcoError::Uart(format!(
-                "Sector 0x{addr:06X} fast write timed out. Keep device powered on and retry."
-            )));
-        }
-        for _attempt in 0..3 {
-            for o in (0..SECTOR).step_by(blk) {
-                let mut ok = false;
-                for _retry in 0..3 {
-                    if self
-                        .link
-                        .request(
-                            CMD_WRITE_DATA,
-                            (addr + o) as u32,
-                            &data[o..o + blk],
-                            Duration::from_secs(5),
-                        )?
-                        .is_some()
-                    {
-                        ok = true;
-                        break;
-                    }
-                }
-                if !ok {
-                    return Err(EcoError::Uart(format!(
-                        "Timeout sending sector data at 0x{:06X}. Keep device powered on and retry.",
-                        addr + o
-                    )));
-                }
-            }
-            let mut commit_reply = None;
-            for _retry in 0..3 {
-                if let Some(f) = self.link.request(
-                    CMD_WRITE_COMMIT,
-                    addr as u32,
-                    &want.to_le_bytes(),
-                    Duration::from_secs(15),
-                )? {
-                    commit_reply = Some(f);
+                    ok = true;
                     break;
                 }
             }
-            let c = commit_reply.ok_or_else(|| {
-                EcoError::Uart(format!(
-                    "Sector 0x{addr:06X} commit timed out. Keep device powered on and retry."
-                ))
-            })?;
-            if c.payload.len() != 8 {
+            if !ok {
                 return Err(EcoError::Uart(format!(
-                    "Sector 0x{addr:06X} rejected by flasher."
+                    "Timeout sending sector data at 0x{:06X} before commit. Stopping immediately.",
+                    addr + o
                 )));
             }
-            let dev_crc = u32::from_le_bytes([c.payload[0], c.payload[1], c.payload[2], c.payload[3]]);
-            let st = u32::from_le_bytes([c.payload[4], c.payload[5], c.payload[6], c.payload[7]]);
-            if st == 2 {
-                // Device RAM buffer mismatch before erase: resend cleanly
-                continue;
+        }
+        let Some(c) = self.link.request(
+            CMD_WRITE_COMMIT,
+            addr as u32,
+            &want.to_le_bytes(),
+            Duration::from_secs(15),
+        )? else {
+            return Ok(None);
+        };
+        if c.status != 0 || c.payload.len() != 8 {
+            return Err(EcoError::Uart(format!(
+                "Sector 0x{addr:06X} commit reply invalid (status={}, len={}).",
+                c.status,
+                c.payload.len()
+            )));
+        }
+        let dev_crc = u32::from_le_bytes([c.payload[0], c.payload[1], c.payload[2], c.payload[3]]);
+        let st = u32::from_le_bytes([c.payload[4], c.payload[5], c.payload[6], c.payload[7]]);
+        Ok(Some((dev_crc, st)))
+    }
+
+    fn inspect_sector_after_timeout<F>(
+        &mut self,
+        addr: usize,
+        data: &[u8],
+        want: u32,
+        phase_label: &str,
+        on_progress: &mut F,
+    ) -> Result<bool>
+    where
+        F: FnMut(UartProgress),
+    {
+        on_progress(UartProgress {
+            phase: "recover_check".into(),
+            done: 0,
+            total: 1,
+            message: format!(
+                "Sector 0x{addr:06X} {phase_label} timed out — outcome UNKNOWN. Reading sector from flash before deciding..."
+            ),
+        });
+        self.link.clear();
+        let live = self.read_bytes(addr, SECTOR).map_err(|e| {
+            EcoError::Uart(format!(
+                "Write interrupted at 0x{addr:06X}: {phase_label} timed out and sector readback failed ({e}). Flash state is UNKNOWN. Keep device powered on; do NOT blindly retry."
+            ))
+        })?;
+        if live == data[..SECTOR] {
+            on_progress(UartProgress {
+                phase: "recover_check".into(),
+                done: 1,
+                total: 1,
+                message: format!(
+                    "Sector 0x{addr:06X} readback matched intended bytes after ACK timeout — no redundant erase needed."
+                ),
+            });
+            return Ok(true);
+        }
+        on_progress(UartProgress {
+            phase: "recover_check".into(),
+            done: 1,
+            total: 1,
+            message: format!(
+                "Sector 0x{addr:06X} readback differs after ACK timeout (CRC 0x{:08X} != 0x{want:08X}) — running 1 controlled chunked retry...",
+                crc32_slice(&live)
+            ),
+        });
+        Ok(false)
+    }
+
+    fn put_sector<F>(&mut self, addr: usize, data: &[u8], fast: bool, on_progress: &mut F) -> Result<()>
+    where
+        F: FnMut(UartProgress),
+    {
+        if data.len() < SECTOR {
+            return Err(EcoError::Uart(format!("Short sector buffer at 0x{addr:06X}")));
+        }
+        let want = crc32_slice(&data[..SECTOR]);
+        if fast && (self.info.capabilities & CAP_FAST_WRITE) != 0 && addr != 0 {
+            if let Some(c) = self.link.request(
+                CMD_WRITE_SECTOR,
+                addr as u32,
+                &data[..SECTOR],
+                Duration::from_secs(15),
+            )? {
+                if c.status != 0 || c.payload.len() != 8 {
+                    return Err(EcoError::Uart(format!(
+                        "Sector 0x{addr:06X} fast-write reply invalid (status={}, len={}).",
+                        c.status,
+                        c.payload.len()
+                    )));
+                }
+                let dev_crc = u32::from_le_bytes([c.payload[0], c.payload[1], c.payload[2], c.payload[3]]);
+                let st = u32::from_le_bytes([c.payload[4], c.payload[5], c.payload[6], c.payload[7]]);
+                if st == 0 && dev_crc == want {
+                    return Ok(());
+                }
+                return Err(EcoError::Uart(format!(
+                    "Sector 0x{addr:06X} verification mismatch (status={st}, crc=0x{dev_crc:08X} != 0x{want:08X}). Keep device powered on and inspect before retrying."
+                )));
             }
+            if self.inspect_sector_after_timeout(addr, data, want, "fast write", on_progress)? {
+                return Ok(());
+            }
+            let Some((dev_crc, st)) = self.write_chunked_once(addr, data, want)? else {
+                return Err(EcoError::Uart(format!(
+                    "Controlled retry timed out at 0x{addr:06X}. Stopping immediately (no further retries)."
+                )));
+            };
             if st != 0 || dev_crc != want {
                 return Err(EcoError::Uart(format!(
-                    "Sector 0x{addr:06X} verification mismatch (status={st}). Keep device powered on and retry."
+                    "Controlled retry mismatch at 0x{addr:06X} (status={st}). Stopping immediately."
                 )));
             }
             return Ok(());
         }
+        for attempt in 0..2 {
+            match self.write_chunked_once(addr, data, want)? {
+                Some((dev_crc, st)) => {
+                    if st == 2 && attempt == 0 {
+                        // Applet RAM buffer CRC mismatch before erase: safe to resend RAM buffer once
+                        continue;
+                    }
+                    if st != 0 || dev_crc != want {
+                        return Err(EcoError::Uart(format!(
+                            "Sector 0x{addr:06X} verification mismatch (status={st}, crc=0x{dev_crc:08X} != 0x{want:08X}). Keep device powered on."
+                        )));
+                    }
+                    return Ok(());
+                }
+                None => {
+                    if self.inspect_sector_after_timeout(addr, data, want, "commit", on_progress)? {
+                        return Ok(());
+                    }
+                    if attempt == 1 {
+                        return Err(EcoError::Uart(format!(
+                            "Sector 0x{addr:06X} failed after timeout + 1 controlled retry. Stopping immediately."
+                        )));
+                    }
+                }
+            }
+        }
         Err(EcoError::Uart(format!(
-            "Sector 0x{addr:06X} failed after 3 retries. Keep device powered on and retry."
+            "Sector 0x{addr:06X} failed to verify."
         )))
+    }
+
+    pub fn hash_paradise_protected<F>(
+        &mut self,
+        cancel: &AtomicBool,
+        label: &str,
+        on_progress: &mut F,
+    ) -> Result<(ProtectedRegionHashes, Vec<u8>, Vec<u8>)>
+    where
+        F: FnMut(UartProgress),
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EcoError::Uart("Cancelled while hashing protected regions".into()));
+        }
+        on_progress(UartProgress {
+            phase: "protect_hash".into(),
+            done: 0,
+            total: 3,
+            message: format!("{label}: Boot/PRAM (0x000000–0x010FFF)..."),
+        });
+        let boot_pram = self.read_bytes(0, PRAM_END)?;
+        on_progress(UartProgress {
+            phase: "protect_hash".into(),
+            done: 1,
+            total: 3,
+            message: format!("{label}: DPD (0x110000–0x110FFF)..."),
+        });
+        let dpd = self.read_bytes(DPD_START, DPD_END - DPD_START)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(EcoError::Uart("Cancelled while hashing protected regions".into()));
+        }
+        on_progress(UartProgress {
+            phase: "protect_hash".into(),
+            done: 2,
+            total: 3,
+            message: format!("{label}: Saves (0xD29000–0xFFFFFF)..."),
+        });
+        let saves = self.read_bytes(SAVE_AREA_START, ROM_SIZE - SAVE_AREA_START)?;
+        let boot_pram_sha256 = sha256_hex(&boot_pram);
+        let dpd_sha256 = sha256_hex(&dpd);
+        let saves_sha256 = sha256_hex(&saves);
+        let unit_fingerprint = format!("{boot_pram_sha256}:{dpd_sha256}");
+        on_progress(UartProgress {
+            phase: "protect_hash".into(),
+            done: 3,
+            total: 3,
+            message: format!("{label}: SHA-256 verified."),
+        });
+        Ok((
+            ProtectedRegionHashes {
+                boot_pram_sha256,
+                dpd_sha256,
+                saves_sha256,
+                unit_fingerprint,
+            },
+            boot_pram,
+            dpd,
+        ))
+    }
+
+    pub fn preflight_paradise<F>(
+        &mut self,
+        rom: &[u8],
+        opts: &FlashOptions,
+        mode: FlashMode,
+        cancel: &AtomicBool,
+        mut on_progress: F,
+    ) -> Result<(PreflightPlan, Option<Vec<u8>>)>
+    where
+        F: FnMut(UartProgress),
+    {
+        validate_sonix_rom(rom)?;
+        self.ensure_ready()?;
+        if mode == FlashMode::Studio && (!opts.only_changed || !opts.verify_after) {
+            return Err(EcoError::Uart("Delta writes and verification are mandatory in Studio.".into()));
+        }
+        if mode == FlashMode::Studio && !opts.keep_saves {
+            return Err(EcoError::Uart(
+                "Save preservation is mandatory in Studio and cannot be disabled.".into(),
+            ));
+        }
+        let image_sha256 = sha256_hex(rom);
+        if let Some(ref exp) = opts.expected_image_sha256 {
+            if exp != &image_sha256 {
+                return Err(EcoError::Uart(
+                    "Image SHA-256 mismatch against expected build fingerprint. Rebuild before flashing.".into(),
+                ));
+            }
+        }
+        let layout = FlashLayout::detect(
+            &rom[..8],
+            &rom[ARC2_MAIN_OFFSET..ARC2_MAIN_OFFSET + 4],
+            &rom[MYLAB_BOOT_ARC2_OFFSET..MYLAB_BOOT_ARC2_OFFSET + 4],
+            &rom[MYLAB_MAIN_ARC2_OFFSET..MYLAB_MAIN_ARC2_OFFSET + 4],
+        )
+        .ok_or_else(|| EcoError::Uart("Unknown image layout.".into()))?;
+        if layout != FlashLayout::Paradise {
+            return Err(EcoError::Uart(
+                "Studio preflight supports Tamagotchi Paradise (Wave 1/2/3) only.".into(),
+            ));
+        }
+        let live_layout = FlashLayout::detect(
+            &self.read_bytes(0, 8)?,
+            &self.read_bytes(ARC2_MAIN_OFFSET, 4)?,
+            &self.read_bytes(MYLAB_BOOT_ARC2_OFFSET, 4)?,
+            &self.read_bytes(MYLAB_MAIN_ARC2_OFFSET, 4)?,
+        );
+        if live_layout != Some(FlashLayout::Paradise) {
+            return Err(EcoError::Uart(
+                "Connected device has an unknown or mismatched flash layout. Refusing to write.".into(),
+            ));
+        }
+        let archive = parse_arc2(&rom[..SAVE_AREA_START], ARC2_MAIN_OFFSET)?;
+        if !archive.checksum_ok() || archive.sections.len() < 3 {
+            return Err(EcoError::Uart("The image resource archive is invalid.".into()));
+        }
+        let dev_family = edition_family(self.info.edition_id);
+        let image_family = detect_rom_edition_id(rom).map_or(0, edition_family);
+        if image_family == 0 || dev_family == 0 || dev_family != image_family {
+            return Err(EcoError::Uart(
+                "Refusing to write: connected device edition family does not match candidate image.".into(),
+            ));
+        }
+
+        let live_boot_pram = self.read_bytes(0, PRAM_END)?;
+        if live_boot_pram != rom[0..PRAM_END] {
+            return Err(EcoError::Uart(
+                "Live Boot/PRAM (0x000000–0x010FFF) differs from candidate image. Use a dump from this device.".into(),
+            ));
+        }
+        let live_dpd = self.read_bytes(DPD_START, DPD_END - DPD_START)?;
+        if live_dpd != rom[DPD_START..DPD_END] {
+            return Err(EcoError::Uart(
+                "Live DPD (0x110000–0x110FFF) differs from candidate image. Use a dump from this device.".into(),
+            ));
+        }
+        let boot_pram_sha256 = sha256_hex(&live_boot_pram);
+        let dpd_sha256 = sha256_hex(&live_dpd);
+        let unit_fingerprint = format!("{boot_pram_sha256}:{dpd_sha256}");
+
+        let (backup_sha256, backup_bytes, saves_sha256) = {
+            on_progress(UartProgress {
+                phase: "backup".into(),
+                done: 0,
+                total: ROM_SIZE,
+                message: "Capturing mandatory 16 MiB pre-flash live backup...".into(),
+            });
+            let bk = self.dump(cancel, &mut on_progress)?;
+            validate_sonix_rom(&bk)?;
+            if sha256_hex(&bk[0..PRAM_END]) != boot_pram_sha256
+                || sha256_hex(&bk[DPD_START..DPD_END]) != dpd_sha256
+            {
+                return Err(EcoError::Uart(
+                    "Mandatory pre-flash backup Boot/PRAM or DPD hash mismatched live preflight read.".into(),
+                ));
+            }
+            let bsha = sha256_hex(&bk);
+            let ssha = sha256_hex(&bk[SAVE_AREA_START..ROM_SIZE]);
+            (bsha, Some(bk), ssha)
+        };
+
+        let protected = FlashLayout::Paradise.protected();
+        let scan_end = SAVE_AREA_START;
+        let order = studio_order(backup_bytes.as_deref().unwrap(), rom);
+        for &s in &order {
+            if protected.iter().any(|&(a, b)| (a..b).contains(&s)) || s >= SAVE_AREA_START {
+                return Err(EcoError::Uart(format!(
+                    "Safety violation: protected sector 0x{s:06X} appeared in write schedule!"
+                )));
+            }
+        }
+        let sectors_skipped = (scan_end / SECTOR).saturating_sub(order.len());
+        let written_ranges = format_sector_ranges(&order);
+        let plan = PreflightPlan {
+            device: self.info.clone(),
+            image_sha256,
+            unit_fingerprint: unit_fingerprint.clone(),
+            backup_sha256,
+            only_changed: opts.only_changed,
+            keep_saves: true,
+            sectors_to_write: order.len(),
+            written_ranges,
+            order,
+            sectors_skipped,
+            protected_scheduled: 0,
+            protected_before: ProtectedRegionHashes {
+                boot_pram_sha256,
+                dpd_sha256,
+                saves_sha256,
+                unit_fingerprint,
+            },
+        };
+        Ok((plan, backup_bytes))
     }
 
     pub fn flash<F>(
@@ -1270,16 +1666,36 @@ impl ParadiseDevice {
         validate_sonix_rom(rom)?;
         self.ensure_ready()?;
         let t0 = Instant::now();
-
         let image = rom;
+        let image_sha256 = sha256_hex(image);
+
+        if let Some(ref exp) = opts.expected_image_sha256 {
+            if exp != &image_sha256 {
+                return Err(EcoError::Uart(
+                    "Stale image: candidate SHA-256 does not match preflight build fingerprint.".into(),
+                ));
+            }
+        }
+        if mode == FlashMode::Studio && (!opts.only_changed || !opts.verify_after) {
+            return Err(EcoError::Uart("Delta writes and verification are mandatory in Studio.".into()));
+        }
+        if mode == FlashMode::Studio && !opts.keep_saves {
+            return Err(EcoError::Uart(
+                "Save preservation is mandatory in Studio and cannot be disabled.".into(),
+            ));
+        }
+
         let image_layout = FlashLayout::detect(
             &image[..8],
             &image[ARC2_MAIN_OFFSET..ARC2_MAIN_OFFSET + 4],
             &image[MYLAB_BOOT_ARC2_OFFSET..MYLAB_BOOT_ARC2_OFFSET + 4],
             &image[MYLAB_MAIN_ARC2_OFFSET..MYLAB_MAIN_ARC2_OFFSET + 4],
         );
-        let (scan_end, protected) = if mode == FlashMode::Recovery && !opts.keep_saves {
-            (ROM_SIZE, &[][..])
+        let mut protected_before: Option<ProtectedRegionHashes> = None;
+        let backup_sha256 = opts.existing_backup_sha256.clone().unwrap_or_default();
+
+        let (scan_end, protected, is_paradise_protected_audit) = if mode == FlashMode::Recovery && !opts.keep_saves {
+            (ROM_SIZE, &[][..], false)
         } else {
             let layout = image_layout.ok_or_else(|| EcoError::Uart("Unknown image layout.".into()))?;
             let live_layout = FlashLayout::detect(
@@ -1308,26 +1724,65 @@ impl ParadiseDevice {
                 }
             }
             let protected = if mode == FlashMode::Recovery { &[][..] } else { layout.protected() };
-            for &(start, end) in protected {
-                for off in (start..end).step_by(BLOCK64) {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(EcoError::Uart("Cancelled before writing".into()));
+            if layout == FlashLayout::Paradise && mode != FlashMode::Recovery {
+                let (pre_hashes, live_bp, live_dpd) =
+                    self.hash_paradise_protected(cancel, "Pre-write protected check", &mut on_progress)?;
+                if live_bp != image[0..PRAM_END] {
+                    return Err(EcoError::Uart(
+                        "Live Boot/PRAM (0x000000–0x010FFF) differs from candidate image. Use a dump from this device.".into(),
+                    ));
+                }
+                if live_dpd != image[DPD_START..DPD_END] {
+                    return Err(EcoError::Uart(
+                        "Live DPD (0x110000–0x110FFF) differs from candidate image. Use a dump from this device.".into(),
+                    ));
+                }
+                if mode == FlashMode::Studio {
+                    if opts.existing_backup_fingerprint.as_deref() != Some(pre_hashes.unit_fingerprint.as_str())
+                        || backup_sha256.is_empty()
+                    {
+                        return Err(EcoError::Uart(
+                            "Studio requires a verified 16 MiB pre-flash backup matching this exact device before writing.".into(),
+                        ));
                     }
-                    let len = BLOCK64.min(end - off);
-                    if self.read_bytes(off, len)? != image[off..off + len] {
-                        return Err(EcoError::Uart(format!(
-                            "Live boot or loader bytes differ near 0x{off:06X}. Use a dump from this device."
-                        )));
+                }
+                protected_before = Some(pre_hashes);
+            } else {
+                for &(start, end) in protected {
+                    for off in (start..end).step_by(BLOCK64) {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(EcoError::Uart("Cancelled before writing".into()));
+                        }
+                        let len = BLOCK64.min(end - off);
+                        if self.read_bytes(off, len)? != image[off..off + len] {
+                            return Err(EcoError::Uart(format!(
+                                "Live boot or loader bytes differ near 0x{off:06X}. Use a dump from this device."
+                            )));
+                        }
                     }
                 }
             }
-            (if opts.keep_saves { layout.save_start() } else { ROM_SIZE }, protected)
+            (
+                if opts.keep_saves { layout.save_start() } else { ROM_SIZE },
+                protected,
+                layout == FlashLayout::Paradise && mode != FlashMode::Recovery,
+            )
         };
         let sectors_kept_saves = (ROM_SIZE - scan_end) / SECTOR;
         let first_user = image_layout.map_or(ARC2_MAIN_OFFSET, FlashLayout::archive_start);
 
+        let studio_live = if mode == FlashMode::Studio {
+            let live = self.dump(cancel, &mut on_progress)?;
+            if sha256_hex(&live) != backup_sha256 {
+                return Err(EcoError::Uart("Device contents changed after preflight. No writes allowed.".into()));
+            }
+            Some(live)
+        } else {
+            None
+        };
         let mut changed_sectors = Vec::new();
-        for off in (0..scan_end).step_by(BLOCK64) {
+        let compare_end = if studio_live.is_some() { 0 } else { scan_end };
+        for off in (0..compare_end).step_by(BLOCK64) {
             if cancel.load(Ordering::Relaxed) {
                 return Err(EcoError::Uart("Cancelled before writing".into()));
             }
@@ -1367,8 +1822,8 @@ impl ParadiseDevice {
                 total: scan_end,
                 message: format!(
                     "Comparing flash CRCs ({}/{})...",
-                    (off + block_len) / BLOCK64,
-                    scan_end / BLOCK64
+                    (off + block_len).div_ceil(BLOCK64),
+                    scan_end.div_ceil(BLOCK64)
                 ),
             });
         }
@@ -1386,26 +1841,53 @@ impl ParadiseDevice {
             order.push(0);
         }
 
+        if let Some(live) = &studio_live {
+            order = studio_order(live, image);
+        }
+
+        // Final boundary assertion before ANY write begins
+        for &s in &order {
+            if protected.iter().any(|&(a, b)| (a..b).contains(&s)) || s >= scan_end {
+                return Err(EcoError::Uart(format!(
+                    "Safety violation: protected sector 0x{s:06X} cannot be scheduled."
+                )));
+            }
+        }
+
         let total_sectors = scan_end / SECTOR;
         let sectors_skipped = total_sectors.saturating_sub(order.len());
+        let written_ranges = format_sector_ranges(&order);
 
         if order.is_empty() {
             self.link.require_reply(CMD_WRITE_FINISH, &[], 10)?;
             return Ok(FlashReport {
                 device: self.info.clone(),
+                image_sha256,
+                backup_sha256,
                 sectors_written: 0,
+                written_ranges,
                 sectors_skipped,
                 sectors_kept_saves,
                 verified_blocks: 0,
+                verified_written_sectors: 0,
+                protected_after: protected_before.clone(),
+                protected_before,
+                protected_hashes_verified: is_paradise_protected_audit,
+                write_verified: true,
+                boot_and_save_verified: false,
                 elapsed_ms: t0.elapsed().as_millis() as u64,
             });
         }
 
         // Prepare writer state
         let st = self.write_state()?;
-        let tested = st.payload.len() >= 16
-            && u32::from_le_bytes([st.payload[12], st.payload[13], st.payload[14], st.payload[15]])
-                != 0;
+        if st.payload.len() < 16 {
+            return Err(EcoError::Uart(format!(
+                "Invalid CMD_WRITE_STATE payload length ({}) before write.",
+                st.payload.len()
+            )));
+        }
+        let tested = u32::from_le_bytes([st.payload[12], st.payload[13], st.payload[14], st.payload[15]]) != 0;
         if !tested {
             on_progress(UartProgress {
                 phase: "prepare".into(),
@@ -1415,25 +1897,27 @@ impl ParadiseDevice {
             });
             let reply = self.link.require_reply(CMD_WRITE_TEST, &[], 15)?;
             if reply.payload != 0u32.to_le_bytes() {
-                return Err(EcoError::Uart("Applet flash self-test failed.".into()));
+                return Err(EcoError::Uart("Applet flash self-test failed (nothing written).".into()));
             }
         }
 
-        // The applet receives the input image fingerprint for the write session.
         let mut begin = [0u8; 36];
-        let digest = Sha256::digest(&image);
+        let digest = Sha256::digest(image);
         begin[0..32].copy_from_slice(&digest);
-        begin[32..36].copy_from_slice(&crc32_slice(&image).to_le_bytes());
+        begin[32..36].copy_from_slice(&crc32_slice(image).to_le_bytes());
         self.link.require_reply(CMD_WRITE_BEGIN, &begin, 15)?;
 
         let total_write = order.len();
         for (i, &s) in order.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
-                return Err(EcoError::Uart(
-                    "Write cancelled! Keep device powered on and flash again.".into(),
-                ));
+                return Err(EcoError::Uart(format!(
+                    "Write cancelled after {i}/{total_write} sectors! Keep device powered on; inspect flash before next write."
+                )));
             }
-            self.put_sector(s, &image[s..s + SECTOR], true)?;
+            self.put_sector(s, &image[s..s + SECTOR], true, &mut on_progress)?;
+            if mode == FlashMode::Studio && self.read_bytes(s, SECTOR)? != image[s..s + SECTOR] {
+                return Err(EcoError::Uart(format!("Immediate readback mismatch at 0x{s:06X}. Keep power on.")));
+            }
             on_progress(UartProgress {
                 phase: "write".into(),
                 done: i + 1,
@@ -1448,6 +1932,7 @@ impl ParadiseDevice {
         }
 
         let mut verified_blocks = 0usize;
+        let mut verified_written_sectors = 0usize;
         if opts.verify_after {
             for off in (0..scan_end).step_by(BLOCK64) {
                 let block_len = BLOCK64.min(scan_end - off);
@@ -1459,7 +1944,7 @@ impl ParadiseDevice {
                             .map(|i| off + i * SECTOR)
                             .unwrap_or(off);
                         return Err(EcoError::Uart(format!(
-                            "Post-flash CRC verification failed at 0x{bad:06X}! Keep device powered on and retry."
+                            "Post-flash CRC verification failed at 0x{bad:06X}! Keep device powered on; do not boot."
                         )));
                     }
                 } else {
@@ -1467,7 +1952,7 @@ impl ParadiseDevice {
                     let got = self.crc(off, block_len)?;
                     if got != want {
                         return Err(EcoError::Uart(format!(
-                            "Post-flash CRC verification failed at 0x{off:06X}! Keep device powered on and retry."
+                            "Post-flash CRC verification failed at 0x{off:06X}! Keep device powered on; do not boot."
                         )));
                     }
                 }
@@ -1479,23 +1964,100 @@ impl ParadiseDevice {
                     message: format!(
                         "Verifying CRCs ({}/{})...",
                         verified_blocks,
-                        scan_end / BLOCK64
+                        scan_end.div_ceil(BLOCK64)
+                    ),
+                });
+            }
+
+            // Independent full byte-for-byte readback of every written sector
+            for (i, &s) in order.iter().enumerate() {
+                let rb = self.read_bytes(s, SECTOR)?;
+                if rb != image[s..s + SECTOR] {
+                    return Err(EcoError::Uart(format!(
+                        "Post-flash sector readback mismatch at 0x{s:06X}! Keep device powered on; do not boot."
+                    )));
+                }
+                verified_written_sectors += 1;
+                on_progress(UartProgress {
+                    phase: "readback".into(),
+                    done: i + 1,
+                    total: total_write,
+                    message: format!(
+                        "Reading back written sectors ({}/{})...",
+                        verified_written_sectors,
+                        total_write
                     ),
                 });
             }
         }
 
+        let mut protected_after = None;
+        let mut protected_hashes_verified = false;
+        if is_paradise_protected_audit {
+            let (post_hashes, _, _) =
+                self.hash_paradise_protected(cancel, "Post-write protected verification", &mut on_progress)?;
+            let pre = protected_before.as_ref().expect("captured before write");
+            if post_hashes.boot_pram_sha256 != pre.boot_pram_sha256 {
+                return Err(EcoError::Uart(
+                    "CRITICAL: Post-write Boot/PRAM SHA-256 changed! Do NOT power-cycle; restore backup.".into(),
+                ));
+            }
+            if post_hashes.dpd_sha256 != pre.dpd_sha256 {
+                return Err(EcoError::Uart(
+                    "CRITICAL: Post-write DPD SHA-256 changed! Do NOT power-cycle; restore backup.".into(),
+                ));
+            }
+            if opts.keep_saves && post_hashes.saves_sha256 != pre.saves_sha256 {
+                return Err(EcoError::Uart(
+                    "CRITICAL: Post-write Saves (0xD29000–0xFFFFFF) SHA-256 changed! Do NOT power-cycle; restore backup.".into(),
+                ));
+            }
+            protected_after = Some(post_hashes);
+            protected_hashes_verified = true;
+        }
+
+        if let Some(live) = studio_live {
+            let final_bytes = self.dump(cancel, &mut on_progress)?;
+            if final_bytes[..scan_end] != image[..scan_end] || final_bytes[scan_end..] != live[scan_end..] {
+                return Err(EcoError::Uart("Full readback mismatch. Keep power on.".into()));
+            }
+        }
         self.link.require_reply(CMD_WRITE_FINISH, &[], 15)?;
 
         Ok(FlashReport {
             device: self.info.clone(),
+            image_sha256,
+            backup_sha256,
             sectors_written: total_write,
+            written_ranges,
             sectors_skipped,
             sectors_kept_saves,
             verified_blocks,
+            verified_written_sectors,
+            protected_before,
+            protected_after,
+            protected_hashes_verified,
+            write_verified: opts.verify_after,
+            boot_and_save_verified: false,
             elapsed_ms: t0.elapsed().as_millis() as u64,
         })
     }
+}
+
+/// Convenience helper: connect and preflight + mandatory backup on Paradise.
+pub fn preflight_from_port<F>(
+    port_name: &str,
+    rom: &[u8],
+    opts: &FlashOptions,
+    mode: FlashMode,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<(PreflightPlan, Option<Vec<u8>>)>
+where
+    F: FnMut(UartProgress),
+{
+    let mut dev = ParadiseDevice::connect(port_name, cancel, &mut on_progress)?;
+    dev.preflight_paradise(rom, opts, mode, cancel, &mut on_progress)
 }
 
 /// Convenience helper: connect and dump full 16 MiB ROM.
@@ -1599,5 +2161,365 @@ mod tests {
         let (_, _, xor_mask) = derive_link_values();
         let w0 = u32::from_le_bytes([pdlo[0], pdlo[1], pdlo[2], pdlo[3]]) ^ xor_mask;
         assert_eq!(&w0.to_le_bytes(), b"PDLO");
+    }
+
+    /* ---- Hardened UART Mock Failure-Injection Tests ---- */
+
+    #[derive(Clone)]
+    struct MockFaults {
+        drop_write_sector_ack_after_commit: bool,
+        drop_write_sector_ack_without_commit: bool,
+        disconnect_on_write_sector: bool,
+        bad_ack_status: Option<u16>,
+        bad_ack_payload_len: bool,
+        corrupt_saves_after_write: bool,
+    }
+
+    impl Default for MockFaults {
+        fn default() -> Self {
+            Self {
+                drop_write_sector_ack_after_commit: false,
+                drop_write_sector_ack_without_commit: false,
+                disconnect_on_write_sector: false,
+                bad_ack_status: None,
+                bad_ack_payload_len: false,
+                corrupt_saves_after_write: false,
+            }
+        }
+    }
+
+    struct MockPauTransport {
+        flash: Vec<u8>,
+        rx_q: VecDeque<u8>,
+        tx_asm: Vec<u8>,
+        stage_buf: Vec<u8>,
+        faults: MockFaults,
+        fault_fired: bool,
+        disconnected: bool,
+        write_sector_calls: usize,
+        write_commit_calls: usize,
+        written_addrs: Vec<usize>,
+    }
+
+    impl MockPauTransport {
+        fn new(flash: Vec<u8>, faults: MockFaults) -> Self {
+            Self {
+                flash,
+                rx_q: VecDeque::new(),
+                tx_asm: Vec::new(),
+                stage_buf: vec![0xFFu8; SECTOR],
+                faults,
+                fault_fired: false,
+                disconnected: false,
+                write_sector_calls: 0,
+                write_commit_calls: 0,
+                written_addrs: Vec::new(),
+            }
+        }
+
+        fn push_reply(&mut self, session: u32, cmd: u8, seq: u32, off: u32, status: u16, payload: &[u8]) {
+            let mut raw = vec![0u8; 28 + payload.len()];
+            raw[0..8].copy_from_slice(&[0x50, 0x41, 0x55, 0x31, 1, 1, cmd, 0]);
+            raw[8..12].copy_from_slice(&session.to_le_bytes());
+            raw[12..16].copy_from_slice(&seq.to_le_bytes());
+            raw[16..20].copy_from_slice(&off.to_le_bytes());
+            raw[20..22].copy_from_slice(&(payload.len() as u16).to_le_bytes());
+            raw[22..24].copy_from_slice(&status.to_le_bytes());
+            raw[24..24 + payload.len()].copy_from_slice(payload);
+            let crc = crc32_slice(&raw[..24 + payload.len()]);
+            raw[24 + payload.len()..28 + payload.len()].copy_from_slice(&crc.to_le_bytes());
+            for b in cobs_encode(&raw) {
+                self.rx_q.push_back(b);
+            }
+        }
+
+        fn handle_frame(&mut self, dec: &[u8]) {
+            if self.disconnected || dec.len() < 28 || &dec[..6] != b"PAU1\x01\x01" {
+                return;
+            }
+            let session = u32::from_le_bytes([dec[8], dec[9], dec[10], dec[11]]);
+            let Some(f) = parse_pau_frame(dec) else { return; };
+            let off = f.off as usize;
+            match f.cmd {
+                CMD_HELLO => {
+                    let mut p = [0u8; 44];
+                    p[8] = 8; // Neon Planets
+                    p[9] = 3; // Wave 3
+                    p[10..12].copy_from_slice(&4096u16.to_le_bytes());
+                    p[24..28].copy_from_slice(&0x0018_405Eu32.to_le_bytes());
+                    p[32..36].copy_from_slice(&(ROM_SIZE as u32).to_le_bytes());
+                    p[40..44].copy_from_slice(&(CAP_FAST_WRITE | CAP_BATCH_READ).to_le_bytes());
+                    self.push_reply(session, CMD_HELLO, f.seq, 0, 0, &p);
+                }
+                CMD_READ => {
+                    let len = u32::from_le_bytes([f.payload[0], f.payload[1], f.payload[2], f.payload[3]]) as usize;
+                    let slice = self.flash[off..off + len].to_vec();
+                    self.push_reply(session, CMD_READ, f.seq, f.off, 0, &slice);
+                }
+                CMD_BATCH_READ => {
+                    for i in 0..16 {
+                        let s = off + i * SECTOR;
+                        let slice = self.flash[s..s + SECTOR].to_vec();
+                        self.push_reply(session, CMD_BATCH_READ, f.seq, s as u32, 0, &slice);
+                    }
+                    self.push_reply(session, CMD_BATCH_READ, f.seq, f.off, 0, &[]);
+                }
+                CMD_CRC => {
+                    let len = u32::from_le_bytes([f.payload[0], f.payload[1], f.payload[2], f.payload[3]]) as usize;
+                    let c = crc32_slice(&self.flash[off..off + len]);
+                    self.push_reply(session, CMD_CRC, f.seq, f.off, 0, &c.to_le_bytes());
+                }
+                CMD_COMPARE_SECTORS => {
+                    let mut mask = 0u16;
+                    for i in 0..16 {
+                        let want = u32::from_le_bytes([
+                            f.payload[i * 4],
+                            f.payload[i * 4 + 1],
+                            f.payload[i * 4 + 2],
+                            f.payload[i * 4 + 3],
+                        ]);
+                        let s = off + i * SECTOR;
+                        if crc32_slice(&self.flash[s..s + SECTOR]) != want {
+                            mask |= 1u16 << i;
+                        }
+                    }
+                    self.push_reply(session, CMD_COMPARE_SECTORS, f.seq, f.off, 0, &mask.to_le_bytes());
+                }
+                CMD_WRITE_STATE => {
+                    let mut p = [0u8; 16];
+                    p[12..16].copy_from_slice(&1u32.to_le_bytes());
+                    self.push_reply(session, CMD_WRITE_STATE, f.seq, 0, 0, &p);
+                }
+                CMD_WRITE_TEST => {
+                    self.push_reply(session, CMD_WRITE_TEST, f.seq, 0, 0, &0u32.to_le_bytes());
+                }
+                CMD_WRITE_BEGIN | CMD_WRITE_FINISH => {
+                    self.push_reply(session, f.cmd, f.seq, f.off, 0, &[]);
+                }
+                CMD_WRITE_DATA => {
+                    let rel = off & (SECTOR - 1);
+                    self.stage_buf[rel..rel + f.payload.len()].copy_from_slice(&f.payload);
+                    self.push_reply(session, CMD_WRITE_DATA, f.seq, f.off, 0, &[]);
+                }
+                CMD_WRITE_COMMIT => {
+                    self.write_commit_calls += 1;
+                    self.written_addrs.push(off);
+                    self.flash[off..off + SECTOR].copy_from_slice(&self.stage_buf);
+                    let c = crc32_slice(&self.flash[off..off + SECTOR]);
+                    let mut p = [0u8; 8];
+                    p[0..4].copy_from_slice(&c.to_le_bytes());
+                    self.push_reply(session, CMD_WRITE_COMMIT, f.seq, f.off, 0, &p);
+                }
+                CMD_WRITE_SECTOR => {
+                    self.write_sector_calls += 1;
+                    if self.faults.disconnect_on_write_sector && !self.fault_fired {
+                        self.fault_fired = true;
+                        self.disconnected = true;
+                        return;
+                    }
+                    if let Some(st) = self.faults.bad_ack_status {
+                        self.push_reply(session, CMD_WRITE_SECTOR, f.seq, f.off, st, &[]);
+                        return;
+                    }
+                    if self.faults.bad_ack_payload_len {
+                        self.push_reply(session, CMD_WRITE_SECTOR, f.seq, f.off, 0, &[0, 0, 0, 0]);
+                        return;
+                    }
+                    if self.faults.drop_write_sector_ack_without_commit && !self.fault_fired {
+                        self.fault_fired = true;
+                        return; // timeout WITHOUT writing flash
+                    }
+                    self.written_addrs.push(off);
+                    self.flash[off..off + SECTOR].copy_from_slice(&f.payload[..SECTOR]);
+                    if self.faults.corrupt_saves_after_write && !self.fault_fired {
+                        self.fault_fired = true;
+                        self.flash[SAVE_AREA_START + 0x10] ^= 0xFF;
+                    }
+                    if self.faults.drop_write_sector_ack_after_commit && !self.fault_fired {
+                        self.fault_fired = true;
+                        return; // timeout AFTER flash already committed!
+                    }
+                    let c = crc32_slice(&self.flash[off..off + SECTOR]);
+                    let mut p = [0u8; 8];
+                    p[0..4].copy_from_slice(&c.to_le_bytes());
+                    self.push_reply(session, CMD_WRITE_SECTOR, f.seq, f.off, 0, &p);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    impl Read for MockPauTransport {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.rx_q.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "mock timeout"));
+            }
+            let n = buf.len().min(self.rx_q.len());
+            for slot in &mut buf[..n] {
+                *slot = self.rx_q.pop_front().unwrap();
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for MockPauTransport {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            for &b in buf {
+                if b == 0 {
+                    if !self.tx_asm.is_empty() {
+                        let dec = cobs_decode(&self.tx_asm);
+                        self.tx_asm.clear();
+                        self.handle_frame(&dec);
+                    }
+                } else {
+                    self.tx_asm.push(b);
+                }
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    impl SerialTransport for MockPauTransport {
+        fn set_baud_rate(&mut self, _baud: u32) -> std::io::Result<()> { Ok(()) }
+        fn clear_all(&mut self) { self.rx_q.clear(); }
+    }
+
+    fn synthetic_neon_rom(xip_byte: u8, save_seed: u8) -> Vec<u8> {
+        let mut rom = vec![0xFFu8; ROM_SIZE];
+        rom[0..8].copy_from_slice(b"SONIXDEV");
+        rom[0x1000] = 0xAA; // PRAM marker
+        rom[0x110000] = 0xBB; // DPD marker
+        rom[0x11000] = xip_byte;
+        rom[0x12000] = xip_byte.wrapping_add(1);
+        // Minimal valid 3-section ARC2 at 0x111000
+        let arc = crate::arc2::build_arc2(&[(0, &[1, 2, 3, 4]), (1, &[5, 6, 7, 8]), (2, &[9, 10, 11, 12])]);
+        rom[ARC2_MAIN_OFFSET..ARC2_MAIN_OFFSET + arc.len()].copy_from_slice(&arc);
+        // Neon edition footer at 0xD85000
+        rom[0xD85000..0xD85004].copy_from_slice(&7u32.to_le_bytes());
+        let k = 0x9943_1749u32.wrapping_sub(7);
+        rom[0xD85FF8..0xD85FFC].copy_from_slice(&k.to_le_bytes());
+        rom[0xD85FFC..0xD86000].copy_from_slice(&(!k).to_le_bytes());
+        rom[SAVE_AREA_START + 0x10] = save_seed;
+        rom
+    }
+
+    fn mock_device(flash: Vec<u8>, faults: MockFaults) -> ParadiseDevice {
+        let mut link = SerialLink::from_transport(Box::new(MockPauTransport::new(flash, faults)));
+        let info = ParadiseDevice::try_hello(&mut link, Duration::from_secs(2), true)
+            .unwrap()
+            .unwrap();
+        ParadiseDevice { link, info }
+    }
+
+    #[test]
+    fn mock_studio_preflight_backup_flash_and_protected_hashes() {
+        let live = synthetic_neon_rom(0x11, 0x77);
+        let cand = synthetic_neon_rom(0x22, 0x99); // Different save_seed in candidate must NOT touch live saves!
+        let mut dev = mock_device(live.clone(), MockFaults::default());
+        let cancel = AtomicBool::new(false);
+        let opts = FlashOptions {
+            only_changed: true,
+            keep_saves: true,
+            verify_after: true,
+            expected_image_sha256: Some(sha256_hex(&cand)),
+            existing_backup_fingerprint: None,
+            existing_backup_sha256: None,
+        };
+        let (plan, backup) = dev
+            .preflight_paradise(&cand, &opts, FlashMode::Studio, &cancel, |_| {})
+            .expect("preflight ok");
+        let backup = backup.expect("mandatory full 16 MiB backup captured");
+        assert_eq!(backup, live);
+        assert_eq!(plan.sectors_to_write, 2);
+        assert_eq!(plan.protected_scheduled, 0);
+        assert_eq!(plan.order, vec![0x11000, 0x12000]);
+
+        let flash_opts = FlashOptions {
+            existing_backup_fingerprint: Some(plan.unit_fingerprint.clone()),
+            existing_backup_sha256: Some(plan.backup_sha256.clone()),
+            ..opts
+        };
+        let rep = dev
+            .flash_in_mode(&cand, flash_opts, FlashMode::Studio, &cancel, |_| {})
+            .expect("flash ok");
+        assert!(rep.write_verified);
+        assert!(!rep.boot_and_save_verified);
+        assert!(rep.protected_hashes_verified);
+        assert_eq!(rep.sectors_written, 2);
+        assert_eq!(rep.verified_written_sectors, 2);
+        assert_eq!(rep.protected_before, rep.protected_after);
+    }
+
+    #[test]
+    fn mock_studio_rejects_disabled_keep_saves_and_stale_hash_and_mismatched_boot() {
+        let live = synthetic_neon_rom(0x11, 0x77);
+        let cand = synthetic_neon_rom(0x22, 0x77);
+        let cancel = AtomicBool::new(false);
+
+        let mut dev = mock_device(live.clone(), MockFaults::default());
+        let err = dev
+            .flash_in_mode(
+                &cand,
+                FlashOptions { keep_saves: false, ..Default::default() },
+                FlashMode::Studio,
+                &cancel,
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("mandatory"));
+
+        let err2 = dev
+            .flash_in_mode(
+                &cand,
+                FlashOptions {
+                    expected_image_sha256: Some("0000deadbeef".into()),
+                    ..Default::default()
+                },
+                FlashMode::Studio,
+                &cancel,
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(err2.to_string().contains("Stale"));
+
+        let mut bad_boot = cand.clone();
+        bad_boot[0x1000] ^= 0xFF;
+        let err3 = dev
+            .preflight_paradise(&bad_boot, &FlashOptions::default(), FlashMode::Studio, &cancel, |_| {})
+            .unwrap_err();
+        assert!(err3.to_string().contains("Boot/PRAM"));
+    }
+
+    #[test]
+    fn mock_detects_bad_ack_and_protected_save_tampering() {
+        let live = synthetic_neon_rom(0x11, 0x77);
+        let cand = synthetic_neon_rom(0x22, 0x77);
+        let cancel = AtomicBool::new(false);
+
+        // Bad ACK status
+        let mut dev_bad = mock_device(
+            live.clone(),
+            MockFaults { bad_ack_status: Some(7), ..Default::default() },
+        );
+        let err = dev_bad.flash(&cand, FlashOptions::default(), &cancel, |_| {}).unwrap_err();
+        assert!(err.to_string().contains("status 7"));
+
+        // Bad ACK payload length
+        let mut dev_len = mock_device(
+            live.clone(),
+            MockFaults { bad_ack_payload_len: true, ..Default::default() },
+        );
+        let err2 = dev_len.flash(&cand, FlashOptions::default(), &cancel, |_| {}).unwrap_err();
+        assert!(err2.to_string().contains("len=4"));
+
+        // Post-write save tampering detected by independent post-write SHA-256!
+        let mut dev_tamper = mock_device(
+            live,
+            MockFaults { corrupt_saves_after_write: true, ..Default::default() },
+        );
+        let err3 = dev_tamper.flash(&cand, FlashOptions::default(), &cancel, |_| {}).unwrap_err();
+        assert!(err3.to_string().contains("Post-write Saves"));
     }
 }

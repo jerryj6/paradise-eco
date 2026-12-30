@@ -722,6 +722,70 @@ input[type="checkbox"][switch]:disabled {
   color: var(--danger);
 }
 
+.resolved-box,
+.preflight-box {
+  border: 2px solid var(--rim);
+  border-radius: 12px;
+  padding: 9px 11px;
+  background: #F9FCFF;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.resolved-head,
+.preflight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 900;
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.resolved-lock {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink);
+  background: #EAFBF3;
+  color: #094D33;
+}
+
+.resolved-lock.stale {
+  background: #FFF6CC;
+  color: #7A5800;
+}
+
+.resolved-body {
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 700;
+  color: var(--ink-muted);
+  white-space: pre-line;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.preflight-details {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.42;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.locked-switch {
+  opacity: 0.92;
+  cursor: default;
+}
+
 .action-stack {
   display: flex;
   flex-direction: column;
@@ -946,4 +1010,30 @@ progress {
     align-items: center;
     gap: 6px;
   }
+}
+
+.max-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  background: #eef9f3;
+  font-size: .86rem;
+  line-height: 1.45;
+}
+.max-choice span { flex: 1 1 220px; }
+.max-choice .btn-pill { width: auto; }
+#verify-row:not([hidden]) { display: grid; gap: 8px; margin-top: 12px; font-weight: 700; }
+#verify-backup { max-width: 100%; min-width: 0; }
+.resolved-body, .status-banner, .uart-log, .preflight-details { overflow-wrap: anywhere; }
+.resolved-head, .preflight-head { flex-wrap: wrap; }
+@media (max-width: 540px) {
+  .col, .bandai-card, .dropzone, .brand, .rom-row > * { min-width: 0; }
+  .brand h1 { flex-wrap: wrap; }
+  .opt-savings { grid-auto-flow: row; white-space: normal; }
+  .dialog-actions { flex-direction: column; }
+  .dialog-actions .btn-pill { flex: auto; }
 }

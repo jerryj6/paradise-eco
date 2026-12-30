@@ -18,10 +18,11 @@
 2. Load your own 16 MiB Paradise or MyLab dump. Studio can also read a connected unit in download mode through a 3.3 V USB-UART adapter. Browser UART requires Chrome or Edge with Web Serial.
 3. Choose your languages and build a `.bin`. Export it for Paramix Studio or ParaLab, or use Studio to flash a supported Paradise unit. MyLab builds can be exported from Studio.
 
-The default Space Compactor leaves the power code and stock font glyphs in place. Dropped language slots use the primary kept language. Studio estimates available flash space for the loaded dump and settings.
+Studio initially preserves the existing archive and language slots. Select a preset or individual changes before building. Dropped language slots use the primary kept language. Studio estimates available flash space for the loaded dump and settings.
 
 | Profile | Behavior |
 |---|---|
+| **Max Mods** | Enables Safe-Max v3, the ECO menu and all eight Paradise QoL options. Preserves existing assets, fonts and language slots, including any prior compression. |
 | **Space Compactor** | Compacts the resource archive and leaves firmware code in place. |
 | **Stock Visuals** | Enables the Power Engine with stock visual timing and brightness policy. |
 | **Safe-Max v3** | Enables the Power Engine, fine brightness and volume, and on-device ECO controls. Available ECO controls depend on the hardware wave. |
@@ -53,7 +54,9 @@ Every Paradise Quality-of-Life mod can be toggled on or off individually before 
 
 - Normal direct flashing compares the image's boot and loader regions with the connected device, then excludes those sectors from the write plan. Use your own device's dump as the input.
 - Keep Saves excludes sectors from `0xD29000` on Paradise and `0xCA0000` on MyLab through the end of flash. On Paradise it also requires a recognized, matching edition family.
-- Delta flashing compares sector CRCs. After writing, the flasher verifies the scanned region in blocks up to 64 KiB. Keep the device powered and connected until verification finishes.
+- In Web Studio, use **Dump Live via UART**, choose a preset, then run **Preflight & Backup**. Save the full 16 MiB download and reopen it in step 2. Studio checks its SHA-256. If live data has changed, take a fresh dump and rebuild.
+- Check the sector counts before choosing **Flash Verified Plan**. Max Mods should show zero asset sectors. Studio rereads the whole chip before writing, checks each changed sector immediately, verifies protected regions and compares the full final image. Keep power and USB connected throughout.
+- A successful readback confirms the bytes. Boot, Continue and save persistence still need a physical test. An interrupted erase or an incompatible firmware image may require external recovery. Keep the original backup separately.
 - The embedded Paramix Studio v1.7.7 RAM flasher starts at 460800 baud, can negotiate 921600 baud with compatible adapters, and uses batched 64 KiB reads, 16-sector CRC comparisons, and single-exchange sector writes when the applet reports support. Older applet capabilities fall back to the checked two-step write path.
 - The CLI exposes `flash --recovery` for intentionally restoring protected boot sectors from a trusted device backup. Use `--overwrite-saves` only when you intend to replace saves. Direct MyLab flashing has been exercised on virtual UART. Physical MyLab flashing remains unverified.
 
