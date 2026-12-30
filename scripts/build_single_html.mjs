@@ -14,7 +14,7 @@ const webDir = path.join(root, 'web');
 const fwDir = path.join(root, 'firmware');
 const distDir = path.join(root, 'dist');
 
-const pkgVersion = '1.6.1';
+const pkgVersion = '1.7.0';
 const htmlRaw = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
 const cssRaw = fs.readFileSync(path.join(webDir, 'styles.css'), 'utf8');
 const engineRaw = fs.readFileSync(path.join(webDir, 'engine-web.js'), 'utf8');

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::arc2::{
     build_arc2, compact_sec1, parse_arc2, parse_sec0_subtables, strip_dead_sec0_tables, wr_u16,
-    wr_u32,
+    wr_u32, LossySpritePreset,
 };
 use crate::locale::{build_pruned_locale, parse_font_tables, ALL_LANG_CODES};
 use crate::rom::{
@@ -119,6 +119,8 @@ pub struct PatchOptions {
     pub compact_arc2: bool,
     #[serde(default)]
     pub wave3_lz4_all_sprites: bool,
+    #[serde(default)]
+    pub lossy_preset: LossySpritePreset,
     pub prune_dead_glyphs: bool,
     pub keep_languages: Vec<String>,
     #[serde(default)]
@@ -189,6 +191,7 @@ impl Default for PatchOptions {
             fine_ui_eco: false,
             compact_arc2: true,
             wave3_lz4_all_sprites: false,
+            lossy_preset: LossySpritePreset::Off,
             prune_dead_glyphs: false,
             keep_languages: ALL_LANG_CODES.iter().map(|s| s.to_string()).collect(),
             qol_wake_catchup_fix: false,
@@ -219,6 +222,8 @@ pub struct PatchReport {
     pub sec1_lz4_bytes_saved: usize,
     pub sec1_dedup_bytes_saved: usize,
     pub sec1_font_bytes_saved: usize,
+    pub sec1_bitdrop_bytes_saved: usize,
+    pub sec1_lossy_bytes_saved: usize,
     pub sec2_lang_bytes_saved: usize,
     pub total_space_saved_bytes: isize,
     pub free_flash_before_saves: usize,
@@ -1183,18 +1188,33 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         opts.prune_dead_glyphs,
     )?;
 
+    let effective_lossy = if opts.compact_arc2 { opts.lossy_preset } else { LossySpritePreset::Off };
     let (new_sec1, sec1_stats) = compact_sec1(
         orig_sec0,
         orig_sec1,
         opts.compact_arc2,
         opts.wave3_lz4_all_sprites,
+        effective_lossy,
         &font_keep_sets,
     )?;
 
     if sec1_stats.lz4_bytes_saved > 0 {
         hooks_applied.push(format!(
-            "Wave-3 native 0x08 LZ4 sprite compaction (+{} KB; eye lengths preserved)",
+            "Optimal DP-LZ4 sprite compaction (+{} KB)",
             (sec1_stats.lz4_bytes_saved + 512) / 1024
+        ));
+    }
+    if sec1_stats.bitdrop_bytes_saved > 0 {
+        hooks_applied.push(format!(
+            "Lossless palette bit-depth reduction 8->4 / 4->2 bpp (+{} KB)",
+            (sec1_stats.bitdrop_bytes_saved + 512) / 1024
+        ));
+    }
+    if sec1_stats.lossy_bytes_saved > 0 {
+        hooks_applied.push(format!(
+            "Per-sprite R-D perceptual quantization [{}] (+{} KB; character palettes lossless)",
+            effective_lossy.label(),
+            (sec1_stats.lossy_bytes_saved + 512) / 1024
         ));
     }
 
@@ -1295,6 +1315,8 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         sec1_lz4_bytes_saved: sec1_stats.lz4_bytes_saved,
         sec1_dedup_bytes_saved: sec1_stats.dedup_bytes_saved,
         sec1_font_bytes_saved: sec1_stats.font_pruned_bytes,
+        sec1_bitdrop_bytes_saved: sec1_stats.bitdrop_bytes_saved,
+        sec1_lossy_bytes_saved: sec1_stats.lossy_bytes_saved,
         sec2_lang_bytes_saved: loc_stats.sec2_bytes_saved,
         total_space_saved_bytes,
         free_flash_before_saves: save_start.saturating_sub(new_arc_end),

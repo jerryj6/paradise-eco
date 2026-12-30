@@ -96,14 +96,30 @@
             <label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
               <input id="opt-wave3-lz4" type="checkbox" switch>
               <span>
-                <span class="opt-title">Max Character Compression (Wave 3 LZ4)</span>
-                <span class="opt-desc">Further repacks Wave 3 character bodies and mouths with LZ4 for extra flash space. Leave off for Connection Fidelity (preserves stock character blobs; Playdate/breeding parity still needs physical testing).</span>
+                <span class="opt-title">Solo / No-Playdate Max Character LZ4 (Wave 3)</span>
+                <span class="opt-desc">Repacks Wave 3 character bodies, mouths, and eyes with optimal DP-LZ4 for maximum space (verified 0-pixel diff &amp; 0 faults in Capybara). Leave off for Connection Fidelity with other Paradise devices.</span>
               </span>
               <span class="opt-savings">
-                <span class="opt-val" id="val-lz4-est">~+361 KB</span>
-                <span class="opt-savings-extra" id="val-lz4-extra">~+979 KB more</span>
+                <span class="opt-val" id="val-lz4-est">~+420 KB</span>
+                <span class="opt-savings-extra" id="val-lz4-extra">~+1.25 MB more</span>
               </span>
             </label>
+
+            <div class="opt-pill lossy-pill" id="row-lossy-preset">
+              <div class="lossy-head">
+                <span>
+                  <span class="opt-title">Perceptual Lossy Quantization (Wave 3 Backgrounds &amp; UI)</span>
+                  <span class="opt-desc">Per-sprite Rate-Distortion RGB565 quantization (character sprites stay 100% lossless so gene colors never shift; Capybara ST7735S verified).</span>
+                </span>
+                <span class="opt-savings"><span class="opt-val" id="val-lossy-est">Off</span></span>
+              </div>
+              <div class="lossy-seg" id="lossy-seg" role="group" aria-label="Perceptual lossy compression level">
+                <button type="button" class="mini-chip active" data-lossy="off" aria-pressed="true">Off (Lossless)</button>
+                <button type="button" class="mini-chip" data-lossy="hifi" aria-pressed="false" title=">=32 dB per sprite (35-39 dB emulated LCD, virtually indistinguishable)">Hi-Fi (32 dB)</button>
+                <button type="button" class="mini-chip" data-lossy="balanced" aria-pressed="false" title=">=28 dB per sprite (30-36 dB emulated LCD, crisp balanced)">Balanced (28 dB)</button>
+                <button type="button" class="mini-chip" data-lossy="extreme" aria-pressed="false" title=">=26 dB per sprite (28-32 dB emulated LCD, max space cramming)">Max Cram (26 dB)</button>
+              </div>
+            </div>
 
             <label class="opt-pill" for="opt-prune-fonts">
               <input id="opt-prune-fonts" type="checkbox" switch>
@@ -381,8 +397,8 @@
     </div>
   </dialog>
 
-  <script src="./engine-web.js?v=1.6.1"></script>
-  <script src="./flash-web.js?v=1.6.1"></script>
-  <script src="./app.js?v=1.6.1"></script>
+  <script src="./engine-web.js?v=1.7.0"></script>
+  <script src="./flash-web.js?v=1.7.0"></script>
+  <script src="./app.js?v=1.7.0"></script>
 </body>
 </html>

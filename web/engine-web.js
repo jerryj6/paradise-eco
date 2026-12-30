@@ -754,6 +754,23 @@
     return Uint8Array.from(out);
   }
 
+  const LOSSY_MSE_LIMIT_X1000 = {
+    off: 0,
+    hifi: 41029,
+    balanced: 103063,
+    extreme: 163344,
+  };
+
+  function normalizeLossyPreset(v) {
+    const s = String(v || 'off').toLowerCase();
+    return s === 'hifi' || s === 'balanced' || s === 'extreme' ? s : 'off';
+  }
+
+  function lz4LenExtra(v) {
+    return v < 15 ? 0 : 1 + Math.floor((v - 15) / 255);
+  }
+
+  // Exact O(n) backward-DP optimal-parse LZ4 block encoder (100% byte-identical to Rust arc2.rs)
   function encodeLz4HC(src, xorKey) {
     const n = src.length;
     const out = [];
@@ -783,58 +800,467 @@
       for (let k = 0; k < res.length; k++) res[k] ^= xorKey;
       return res;
     }
-    const head = new Map();
+
     const mend = n - 5;
-    const findBest = (pos) => {
-      const key = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0;
-      const list = head.get(key);
-      let bestLen = 0, bestOff = 0;
-      if (list) {
-        const start = Math.max(0, list.length - 64);
+    const lim = n - 12;
+    const head = new Map();
+    const bestMl = new Uint16Array(n);
+    const bestOff = new Uint16Array(n);
+
+    for (let i = 0; i < n - 3; i++) {
+      const key = (src[i] | (src[i + 1] << 8) | (src[i + 2] << 16) | (src[i + 3] << 24)) >>> 0;
+      let list = head.get(key);
+      if (i < lim && list) {
+        const start = Math.max(0, list.length - 256);
+        let bml = 0, boff = 0;
         for (let q = list.length - 1; q >= start; q--) {
           const c = list[q];
-          const off = pos - c;
+          const off = i - c;
           if (off > 0xFFFF) break;
-          if (bestLen >= 4 && src[c + bestLen] !== src[pos + bestLen]) continue;
+          if (bml >= 4 && src[c + bml] !== src[i + bml]) continue;
           let ml = 0;
-          while (pos + ml < mend && src[c + ml] === src[pos + ml]) ml++;
-          if (ml >= 4 && ml > bestLen) {
-            bestLen = ml;
-            bestOff = off;
-            if (pos + ml >= mend) break;
+          while (i + ml < mend && src[c + ml] === src[i + ml]) ml++;
+          if (ml >= 4 && ml > bml) {
+            bml = ml;
+            boff = off;
+            if (i + ml >= mend) break;
           }
         }
+        bestMl[i] = bml > 0xFFFF ? 0xFFFF : bml;
+        bestOff[i] = boff;
       }
-      return [bestLen, bestOff];
-    };
-    const insert = (pos) => {
-      const key = (src[pos] | (src[pos + 1] << 8) | (src[pos + 2] << 16) | (src[pos + 3] << 24)) >>> 0;
-      let list = head.get(key);
-      if (!list) { list = []; head.set(key, list); }
-      list.push(pos);
-    };
-
-    let i = 0, anchor = 0;
-    const lim = n - 12;
-    while (i < lim) {
-      const [ml, off] = findBest(i);
-      insert(i);
-      if (ml < 4) { i++; continue; }
-      if (i + 1 < lim) {
-        const [ml2] = findBest(i + 1);
-        if (ml2 > ml + 1) { i++; continue; }
-      }
-      emit(anchor, i, off, ml);
-      const end = i + ml;
-      const limEnd = end < lim ? end : lim;
-      for (let k = i + 1; k < limEnd; k++) insert(k);
-      i = end;
-      anchor = i;
+      if (!list) { list = [i]; head.set(key, list); }
+      else list.push(i);
     }
-    emit(anchor, n, 0, 0);
+
+    const INF = 0x3FFFFFFF;
+    const dp = new Int32Array(n + 1).fill(INF);
+    const cont = new Int32Array(n + 1).fill(INF);
+    const chDp = new Uint16Array(n + 1);
+    const chCt = new Uint16Array(n + 1);
+    dp[n] = 0;
+    cont[n] = 0;
+
+    for (let i = n - 1; i >= 0; i--) {
+      let bmCost = INF, bmMl = 0;
+      const mlMax = bestMl[i];
+      if (mlMax >= 4 && i < lim) {
+        const top = mlMax < 19 ? mlMax : 19;
+        for (let ml = 4; ml <= top; ml++) {
+          if (i + ml > mend) break;
+          const mc = 2 + lz4LenExtra(ml - 4) + dp[i + ml];
+          if (mc < bmCost) { bmCost = mc; bmMl = ml; }
+        }
+        if (mlMax > 20 && i + (mlMax - 1) <= mend) {
+          const ml = mlMax - 1;
+          const mc = 2 + lz4LenExtra(ml - 4) + dp[i + ml];
+          if (mc < bmCost) { bmCost = mc; bmMl = ml; }
+        }
+        if (mlMax > 19 && i + mlMax <= mend) {
+          const mc = 2 + lz4LenExtra(mlMax - 4) + dp[i + mlMax];
+          if (mc < bmCost) { bmCost = mc; bmMl = mlMax; }
+        }
+      }
+      const cLit = 1 + cont[i + 1];
+      if (bmCost < cLit) { cont[i] = bmCost; chCt[i] = bmMl; }
+      else { cont[i] = cLit; chCt[i] = 0; }
+      const dM = 1 + bmCost;
+      const dL = 2 + cont[i + 1];
+      if (dM <= dL) { dp[i] = dM; chDp[i] = bmMl; }
+      else { dp[i] = dL; chDp[i] = 0; }
+    }
+
+    let i = 0;
+    while (i < n) {
+      const v = chDp[i];
+      if (v >= 4) {
+        emit(i, i, bestOff[i], v);
+        i += v;
+      } else {
+        const ls = i;
+        i++;
+        let emitted = false;
+        while (i < n) {
+          const cv = chCt[i];
+          if (cv >= 4) {
+            emit(ls, i, bestOff[i], cv);
+            i += cv;
+            emitted = true;
+            break;
+          }
+          i++;
+        }
+        if (!emitted) emit(ls, n, 0, 0);
+      }
+    }
+
     const res = Uint8Array.from(out);
     for (let k = 0; k < res.length; k++) res[k] ^= xorKey;
     return res;
+  }
+
+  function rgb565ToRgb8Int(c) {
+    const r5 = (c >> 11) & 31, g6 = (c >> 5) & 63, b5 = c & 31;
+    return [(r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)];
+  }
+
+  function rgb8IntToRgb565(rgb) {
+    const cr = rgb[0] < 0 ? 0 : (rgb[0] > 255 ? 255 : rgb[0]);
+    const cg = rgb[1] < 0 ? 0 : (rgb[1] > 255 ? 255 : rgb[1]);
+    const cb = rgb[2] < 0 ? 0 : (rgb[2] > 255 ? 255 : rgb[2]);
+    const r5 = Math.floor((cr * 31 + 127) / 255);
+    const g6 = Math.floor((cg * 63 + 127) / 255);
+    const b5 = Math.floor((cb * 31 + 127) / 255);
+    return (r5 << 11) | (g6 << 5) | b5;
+  }
+
+  function percDist2(a, b) {
+    const dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+    return 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+  }
+
+  function rgbSse3(a, b) {
+    const dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+    return dr * dr + dg * dg + db * db;
+  }
+
+  function weightedKmeansInt(palRgb, weights, k, iters) {
+    const pts = [], wts = [];
+    const c0u16 = rgb8IntToRgb565(palRgb[0]);
+    for (let idx = 1; idx < palRgb.length; idx++) {
+      if (weights[idx] > 0) { pts.push(palRgb[idx]); wts.push(weights[idx]); }
+    }
+    const kRem = Math.max(0, k - 1);
+    if (pts.length <= kRem) {
+      const out = new Uint16Array(k);
+      out[0] = c0u16;
+      for (let i = 0; i < pts.length; i++) out[i + 1] = rgb8IntToRgb565(pts[i]);
+      return out;
+    }
+    const centers = [];
+    let bestIdx = 0, bestW = 0;
+    for (let idx = 0; idx < wts.length; idx++) {
+      if (wts[idx] > bestW) { bestW = wts[idx]; bestIdx = idx; }
+    }
+    centers.push([pts[bestIdx][0], pts[bestIdx][1], pts[bestIdx][2]]);
+
+    for (let ci = 1; ci < kRem; ci++) {
+      let farIdx = 0;
+      let farScore = 0n;
+      for (let idx = 0; idx < pts.length; idx++) {
+        let minD2 = 0x7FFFFFFF;
+        for (let j = 0; j < centers.length; j++) {
+          const d2 = percDist2(pts[idx], centers[j]);
+          if (d2 < minD2) minD2 = d2;
+        }
+        const score = BigInt(minD2) * BigInt(wts[idx]);
+        if (score > farScore) { farScore = score; farIdx = idx; }
+      }
+      centers.push([pts[farIdx][0], pts[farIdx][1], pts[farIdx][2]]);
+    }
+
+    const assign = new Int32Array(pts.length);
+    for (let it = 0; it < iters; it++) {
+      for (let idx = 0; idx < pts.length; idx++) {
+        let bestJ = 0, bestD2 = 0x7FFFFFFF;
+        for (let j = 0; j < centers.length; j++) {
+          const d2 = percDist2(pts[idx], centers[j]);
+          if (d2 < bestD2) { bestD2 = d2; bestJ = j; }
+        }
+        assign[idx] = bestJ;
+      }
+      let moved = false;
+      for (let j = 0; j < kRem; j++) {
+        let sr = 0, sg = 0, sb = 0, sw = 0;
+        for (let idx = 0; idx < pts.length; idx++) {
+          if (assign[idx] === j) {
+            const w = wts[idx];
+            sr += pts[idx][0] * w;
+            sg += pts[idx][1] * w;
+            sb += pts[idx][2] * w;
+            sw += w;
+          }
+        }
+        if (sw > 0) {
+          const half = Math.floor(sw / 2);
+          const nr = Math.floor((sr + half) / sw);
+          const ng = Math.floor((sg + half) / sw);
+          const nb = Math.floor((sb + half) / sw);
+          if (nr !== centers[j][0] || ng !== centers[j][1] || nb !== centers[j][2]) {
+            centers[j][0] = nr; centers[j][1] = ng; centers[j][2] = nb;
+            moved = true;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+
+    const out = new Uint16Array(k);
+    out[0] = c0u16;
+    for (let j = 0; j < centers.length; j++) out[j + 1] = rgb8IntToRgb565(centers[j]);
+    return out;
+  }
+
+  function repackLz4Frames(blob, newB5, newPalU16, rawFrames) {
+    const fr = rawFrames.length;
+    const ftblSz = fr * 8;
+    const origDoff = rd32(blob, 20);
+    const newDoff = newPalU16 ? 24 + newPalU16.length * 2 : origDoff;
+
+    const ftbl = new Uint8Array(ftblSz);
+    const chunks = [];
+    let payLen = 0;
+    const seen = new BytesMap();
+
+    for (let f = 0; f < fr; f++) {
+      const enc = encodeLz4HC(rawFrames[f], 0x53);
+      const hit = seen.get(enc);
+      if (hit) {
+        wr32(ftbl, f * 8, hit[0]);
+        wr32(ftbl, f * 8 + 4, hit[1]);
+      } else {
+        const rel = ftblSz + payLen;
+        const pad = (4 - (enc.length & 3)) & 3;
+        const aligned = enc.length + pad;
+        const padded = new Uint8Array(aligned);
+        padded.set(enc);
+        chunks.push(padded);
+        payLen += aligned;
+        seen.set(enc, [rel, enc.length]);
+        wr32(ftbl, f * 8, rel);
+        wr32(ftbl, f * 8 + 4, enc.length);
+      }
+    }
+
+    const rawTotal = newDoff + ftblSz + payLen;
+    const szHdr = (rawTotal + 3) & ~3;
+    const out = new Uint8Array(szHdr);
+    if (newPalU16) {
+      out.set(blob.subarray(0, 24), 0);
+      wr32(out, 20, newDoff);
+      for (let k = 0; k < newPalU16.length; k++) wr16(out, 24 + k * 2, newPalU16[k]);
+    } else {
+      out.set(blob.subarray(0, origDoff), 0);
+    }
+    wr32(out, 0, szHdr);
+    out[4] = (blob[4] & ~0x20) | 0x08;
+    out[5] = newB5;
+    out.set(ftbl, newDoff);
+    let pos = newDoff + ftblSz;
+    for (const c of chunks) { out.set(c, pos); pos += c.length; }
+    return out;
+  }
+
+  function reencodeLz4SpriteOpt(blob) {
+    if (blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
+    const fr = rd16(blob, 6);
+    const datOff = rd32(blob, 20);
+    if (datOff + fr * 8 > blob.length || fr === 0) return blob;
+    const raws = new Array(fr);
+    const cache = new Map();
+    for (let f = 0; f < fr; f++) {
+      const foffRaw = rd32(blob, datOff + f * 8);
+      if ((foffRaw & 0x80000000) !== 0) return blob;
+      const foff = foffRaw, flen = rd32(blob, datOff + f * 8 + 4);
+      if (datOff + foff + flen > blob.length) return blob;
+      const key = `${foff}:${flen}`;
+      let raw = cache.get(key);
+      if (!raw) {
+        raw = decodeLz4Block(blob.subarray(datOff + foff, datOff + foff + flen), 0x53);
+        cache.set(key, raw);
+      }
+      raws[f] = raw;
+    }
+    const cand = repackLz4Frames(blob, blob[5], null, raws);
+    return cand.length < blob.length ? cand : blob;
+  }
+
+  function tryLosslessBitdepthDrop(blob) {
+    if (blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
+    const b5 = blob[5];
+    if (b5 !== 2 && b5 !== 3) return blob;
+    const fr = rd16(blob, 6);
+    const datOff = rd32(blob, 20);
+    const expectedPal = b5 === 3 ? 256 : 16;
+    if (datOff !== 24 + expectedPal * 2 || datOff + fr * 8 > blob.length || fr === 0) return blob;
+    const palU16 = new Uint16Array(expectedPal);
+    for (let k = 0; k < expectedPal; k++) palU16[k] = rd16(blob, 24 + k * 2);
+    const raws = new Array(fr);
+    for (let f = 0; f < fr; f++) {
+      const foffRaw = rd32(blob, datOff + f * 8);
+      if ((foffRaw & 0x80000000) !== 0) return blob;
+      const foff = foffRaw, flen = rd32(blob, datOff + f * 8 + 4);
+      if (datOff + foff + flen > blob.length) return blob;
+      raws[f] = decodeLz4Block(blob.subarray(datOff + foff, datOff + foff + flen), 0x53);
+    }
+
+    if (b5 === 3) {
+      const used = new Uint8Array(256);
+      let ucnt = 0;
+      for (let f = 0; f < fr; f++) {
+        const r = raws[f];
+        for (let i = 0; i < r.length; i++) {
+          const v = r[i];
+          if (!used[v]) { used[v] = 1; if (++ucnt > 16) return blob; }
+        }
+      }
+      const usedS = [0];
+      for (let c = 1; c < 256; c++) if (used[c]) usedS.push(c);
+      if (usedS.length > 16) return blob;
+      const cmap = new Uint8Array(256);
+      const npal = new Uint16Array(16);
+      for (let i = 0; i < usedS.length; i++) { cmap[usedS[i]] = i; npal[i] = palU16[usedS[i]]; }
+      const nraws = new Array(fr);
+      for (let f = 0; f < fr; f++) {
+        const r = raws[f];
+        const packed = new Uint8Array((r.length + 1) >> 1);
+        for (let i = 0, p = 0; i < r.length; i += 2, p++) {
+          const lo = cmap[r[i]];
+          const hi = i + 1 < r.length ? cmap[r[i + 1]] : 0;
+          packed[p] = lo | (hi << 4);
+        }
+        nraws[f] = packed;
+      }
+      const cand = repackLz4Frames(blob, 2, npal, nraws);
+      return cand.length < blob.length ? cand : blob;
+    }
+
+    // b5 === 2 (4bpp -> 2bpp)
+    const used = new Uint8Array(16);
+    let ucnt = 0;
+    for (let f = 0; f < fr; f++) {
+      const r = raws[f];
+      for (let i = 0; i < r.length; i++) {
+        const lo = r[i] & 0xF, hi = r[i] >> 4;
+        if (!used[lo]) { used[lo] = 1; ucnt++; }
+        if (!used[hi]) { used[hi] = 1; ucnt++; }
+        if (ucnt > 4) return blob;
+      }
+    }
+    const usedS = [0];
+    for (let c = 1; c < 16; c++) if (used[c]) usedS.push(c);
+    if (usedS.length > 4) return blob;
+    const cmap = new Uint8Array(16);
+    const npal = new Uint16Array(4);
+    for (let i = 0; i < usedS.length; i++) { cmap[usedS[i]] = i; npal[i] = palU16[usedS[i]]; }
+    const nraws = new Array(fr);
+    for (let f = 0; f < fr; f++) {
+      const r = raws[f];
+      const packed = new Uint8Array(r.length >> 1);
+      for (let i = 0, p = 0; i + 1 < r.length; i += 2, p++) {
+        const p0 = cmap[r[i] & 0xF], p1 = cmap[r[i] >> 4];
+        const p2 = cmap[r[i + 1] & 0xF], p3 = cmap[r[i + 1] >> 4];
+        packed[p] = p0 | (p1 << 2) | (p2 << 4) | (p3 << 6);
+      }
+      nraws[f] = packed;
+    }
+    const cand = repackLz4Frames(blob, 1, npal, nraws);
+    return cand.length < blob.length ? cand : blob;
+  }
+
+  function tryRdLossySprite(blob, preset) {
+    const mseLimit = LOSSY_MSE_LIMIT_X1000[preset] || 0;
+    if (!mseLimit || blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
+    const b5 = blob[5];
+    if (b5 !== 2 && b5 !== 3) return blob;
+    if (b5 === 3 && blob.length <= 4096) return blob;
+    const fr = rd16(blob, 6);
+    const datOff = rd32(blob, 20);
+    const expectedPal = b5 === 3 ? 256 : 16;
+    if (datOff !== 24 + expectedPal * 2 || datOff + fr * 8 > blob.length || fr === 0) return blob;
+
+    const palRgb = new Array(expectedPal);
+    for (let k = 0; k < expectedPal; k++) palRgb[k] = rgb565ToRgb8Int(rd16(blob, 24 + k * 2));
+
+    const raws = new Array(fr);
+    const hist = new Array(expectedPal).fill(0);
+    let totalPx = 0;
+    for (let f = 0; f < fr; f++) {
+      const foffRaw = rd32(blob, datOff + f * 8);
+      if ((foffRaw & 0x80000000) !== 0) return blob;
+      const foff = foffRaw, flen = rd32(blob, datOff + f * 8 + 4);
+      if (datOff + foff + flen > blob.length) return blob;
+      const raw = decodeLz4Block(blob.subarray(datOff + foff, datOff + foff + flen), 0x53);
+      if (b5 === 3) {
+        for (let i = 0; i < raw.length; i++) hist[raw[i]]++;
+        totalPx += raw.length;
+      } else {
+        for (let i = 0; i < raw.length; i++) {
+          hist[raw[i] & 0xF]++;
+          hist[raw[i] >> 4]++;
+        }
+        totalPx += raw.length * 2;
+      }
+      raws[f] = raw;
+    }
+
+    const pxChannels = BigInt(totalPx * 3);
+    const limitBig = BigInt(mseLimit);
+    const cands = b5 === 3
+      ? [[16, 2], [24, 3], [32, 3], [48, 3], [64, 3], [96, 3]]
+      : [[4, 1], [6, 2], [8, 2], [10, 2], [12, 2]];
+    const iters = b5 === 3 ? 10 : 6;
+
+    let best = blob;
+    for (const [k, nb5] of cands) {
+      const npalK = weightedKmeansInt(palRgb, hist, k, iters);
+      const npalRgb = new Array(npalK.length);
+      for (let j = 0; j < npalK.length; j++) npalRgb[j] = rgb565ToRgb8Int(npalK[j]);
+      const lut = new Uint8Array(expectedPal);
+      let sse = 0n;
+      for (let idx = 1; idx < expectedPal; idx++) {
+        if (!hist[idx]) continue;
+        let bestJ = 0, bestD2 = 0x7FFFFFFF;
+        for (let j = 0; j < npalRgb.length; j++) {
+          const d2 = percDist2(palRgb[idx], npalRgb[j]);
+          if (d2 < bestD2) { bestD2 = d2; bestJ = j; }
+        }
+        lut[idx] = bestJ;
+        sse += BigInt(hist[idx]) * BigInt(rgbSse3(palRgb[idx], npalRgb[bestJ]));
+      }
+      if (sse * 1000n > pxChannels * limitBig) continue;
+
+      const targetPalLen = nb5 === 1 ? 4 : (nb5 === 2 ? 16 : 256);
+      const npalFull = new Uint16Array(targetPalLen);
+      npalFull.set(npalK, 0);
+
+      const nraws = new Array(fr);
+      if (b5 === 3 && nb5 === 3) {
+        for (let f = 0; f < fr; f++) {
+          const r = raws[f], out = new Uint8Array(r.length);
+          for (let i = 0; i < r.length; i++) out[i] = lut[r[i]];
+          nraws[f] = out;
+        }
+      } else if (b5 === 3 && nb5 === 2) {
+        for (let f = 0; f < fr; f++) {
+          const r = raws[f], out = new Uint8Array((r.length + 1) >> 1);
+          for (let i = 0, p = 0; i < r.length; i += 2, p++) {
+            const lo = lut[r[i]], hi = i + 1 < r.length ? lut[r[i + 1]] : 0;
+            out[p] = lo | (hi << 4);
+          }
+          nraws[f] = out;
+        }
+      } else if (b5 === 2 && nb5 === 2) {
+        for (let f = 0; f < fr; f++) {
+          const r = raws[f], out = new Uint8Array(r.length);
+          for (let i = 0; i < r.length; i++) out[i] = lut[r[i] & 0xF] | (lut[r[i] >> 4] << 4);
+          nraws[f] = out;
+        }
+      } else {
+        for (let f = 0; f < fr; f++) {
+          const r = raws[f], out = new Uint8Array(r.length >> 1);
+          for (let i = 0, p = 0; i + 1 < r.length; i += 2, p++) {
+            const p0 = lut[r[i] & 0xF], p1 = lut[r[i] >> 4];
+            const p2 = lut[r[i + 1] & 0xF], p3 = lut[r[i + 1] >> 4];
+            out[p] = p0 | (p1 << 2) | (p2 << 4) | (p3 << 6);
+          }
+          nraws[f] = out;
+        }
+      }
+      const cand = repackLz4Frames(blob, nb5, npalFull, nraws);
+      if (cand.length < best.length) best = cand;
+    }
+    return best;
   }
 
   // Layer type 1 is eyes. Frame table 18 selects spans of composite layers in table 15.
@@ -1046,7 +1472,7 @@
     return groups;
   }
 
-  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, fontKeepSets) {
+  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, lossyPreset, fontKeepSets) {
     const offs = readSpriteOffsets(sec1);
     const nSpr = offs.length;
     const firstOff = nSpr * 4;
@@ -1058,26 +1484,27 @@
     }
 
     const sec1HasLz4 = sortedUniq.some((o) => (nextMap.get(o) - o) >= 5 && (sec1[o + 4] & 0x08) !== 0);
-    const { charSids, eyeSids } = detectCharacterGroups(sec0, sec1, offs, nextMap);
+    const { charSids } = detectCharacterGroups(sec0, sec1, offs, nextMap);
+    const effLossy = enableRleDedup ? normalizeLossyPreset(lossyPreset) : 'off';
     if ((enableRleDedup || fontKeepSets.size) && !enableWave3Lz4Chars) checkFidelityArchive(sec1, offs, nextMap, charSids);
     if (!enableRleDedup && !fontKeepSets.size) {
-      return { sec1, stats: { sprite_count: nSpr, dedup_bytes_saved: 0, rle_bytes_saved: 0, lz4_bytes_saved: 0, font_pruned_bytes: 0 } };
+      return { sec1, stats: { sprite_count: nSpr, dedup_bytes_saved: 0, rle_bytes_saved: 0, lz4_bytes_saved: 0, font_pruned_bytes: 0, bitdrop_bytes_saved: 0, lossy_bytes_saved: 0 } };
     }
 
     const newBlobs = [];
     const origOffToNewOff = new Map();
     const blobDedup = new BytesMap();
     let curOff = firstOff;
-    let dedupBytesSaved = 0, rleBytesSaved = 0, lz4BytesSaved = 0, fontPrunedBytes = 0;
+    let dedupBytesSaved = 0, rleBytesSaved = 0, lz4BytesSaved = 0, fontPrunedBytes = 0, bitdropBytesSaved = 0, lossyBytesSaved = 0;
 
     for (const origOff of sortedUniq) {
       const origEnd = nextMap.get(origOff);
       let working = sec1.subarray(origOff, origEnd);
       const sids = offToSids.get(origOff);
-      const isEye = sids.some((sid) => eyeSids.has(sid));
       const isChar = sids.some((sid) => charSids.has(sid));
-      const preserve = isEye || (isChar && !enableWave3Lz4Chars);
       const keep = isChar ? null : collectFontFrames(sids, fontKeepSets);
+      const isFont = !isChar && (Boolean(keep) || (working.length >= 24 && rd16(working, 6) > 200));
+      const preserve = isChar && !enableWave3Lz4Chars;
       if (keep) {
         const pruned = pruneFontSpriteFrames(working, keep);
         if (pruned.length < working.length) {
@@ -1089,10 +1516,12 @@
       if (enableRleDedup && !preserve) {
         const isW3 = working.length >= 5 && (working[4] & 0x08) !== 0;
         if (isW3) {
-          const opt = dedupLz4Sprite(working);
-          if (opt.length < working.length) {
-            lz4BytesSaved += working.length - opt.length;
-            working = opt;
+          const d = dedupLz4Sprite(working);
+          const opt = !isFont ? reencodeLz4SpriteOpt(d) : d;
+          const chosen = opt.length < d.length ? opt : d;
+          if (chosen.length < working.length) {
+            lz4BytesSaved += working.length - chosen.length;
+            working = chosen;
           }
         } else if (working.length >= 5 && (working[4] & 0x20) !== 0) {
           const rleOpt = optimizeStandardSprite(working);
@@ -1111,6 +1540,21 @@
           } else {
             rleBytesSaved += rleGain;
             working = best;
+          }
+        }
+
+        if (sec1HasLz4 && !isChar && !isFont && working.length >= 24 && (working[4] & 0x08) !== 0) {
+          const bd = tryLosslessBitdepthDrop(working);
+          if (bd.length < working.length) {
+            bitdropBytesSaved += working.length - bd.length;
+            working = bd;
+          }
+          if (effLossy !== 'off') {
+            const lo = tryRdLossySprite(working, effLossy);
+            if (lo.length < working.length) {
+              lossyBytesSaved += working.length - lo.length;
+              working = lo;
+            }
           }
         }
       }
@@ -1140,7 +1584,15 @@
     for (const b of newBlobs) { out.set(b, pos); pos += b.length; }
     return {
       sec1: out,
-      stats: { sprite_count: nSpr, dedup_bytes_saved: dedupBytesSaved, rle_bytes_saved: rleBytesSaved, lz4_bytes_saved: lz4BytesSaved, font_pruned_bytes: fontPrunedBytes },
+      stats: {
+        sprite_count: nSpr,
+        dedup_bytes_saved: dedupBytesSaved,
+        rle_bytes_saved: rleBytesSaved,
+        lz4_bytes_saved: lz4BytesSaved,
+        font_pruned_bytes: fontPrunedBytes,
+        bitdrop_bytes_saved: bitdropBytesSaved,
+        lossy_bytes_saved: lossyBytesSaved,
+      },
     };
   }
 
@@ -2682,12 +3134,19 @@
       ? stripDeadSec0Tables(origArc.sections[0].data)
       : { sec0: origArc.sections[0].data.slice(), saved: 0 };
     const enableW3Lz4Chars = opts.wave3_lz4_all_sprites === true;
+    const lossyPreset = opts.compact_arc2 ? normalizeLossyPreset(opts.lossy_preset) : 'off';
     const { newSec2, fontKeepSets, stats: locStats } = buildPrunedLocale(newSec0, origArc.sections[2].data, opts.keep_languages, opts.prune_dead_glyphs);
     const { sec1: newSec1, stats: sec1Stats } = compactSec1(
-      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, fontKeepSets,
+      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, lossyPreset, fontKeepSets,
     );
     if (sec1Stats.lz4_bytes_saved > 0) {
-      hooksApplied.push(`Wave-3 native 0x08 LZ4 sprite compaction (+${Math.round(sec1Stats.lz4_bytes_saved / 1024)} KB; eye lengths preserved)`);
+      hooksApplied.push(`Optimal DP-LZ4 sprite compaction (+${Math.round(sec1Stats.lz4_bytes_saved / 1024)} KB)`);
+    }
+    if (sec1Stats.bitdrop_bytes_saved > 0) {
+      hooksApplied.push(`Lossless palette bit-depth reduction 8->4 / 4->2 bpp (+${Math.round(sec1Stats.bitdrop_bytes_saved / 1024)} KB)`);
+    }
+    if (sec1Stats.lossy_bytes_saved > 0) {
+      hooksApplied.push(`Per-sprite R-D perceptual quantization [${lossyPreset}] (+${Math.round(sec1Stats.lossy_bytes_saved / 1024)} KB; character palettes lossless)`);
     }
 
     const rebuiltSecs = [
@@ -2886,15 +3345,17 @@
         const origEnd = nextMap.get(origOff);
         const sids = offToSids.get(origOff);
         const raw = origSec1.subarray(origOff, origEnd);
-        const isEye = sids.some((sid) => eyeSids.has(sid));
         const isChar = sids.some((sid) => charSids.has(sid));
+        const isFont = !isChar && raw.length >= 24 && rd16(raw, 6) > 200;
         let packed = raw;
-        if (!isEye && raw.length >= 5) {
+        if (raw.length >= 5) {
           if ((raw[4] & 0x08) !== 0) {
             const deduped = dedupLz4Sprite(raw);
-            if (deduped.length < raw.length) {
-              maxLz4[idx] = raw.length - deduped.length;
-              packed = deduped;
+            const opt = !isFont ? reencodeLz4SpriteOpt(deduped) : deduped;
+            const chosen = opt.length < deduped.length ? opt : deduped;
+            if (chosen.length < raw.length) {
+              maxLz4[idx] = raw.length - chosen.length;
+              packed = chosen;
             }
           } else if ((raw[4] & 0x20) !== 0) {
             const rle = optimizeStandardSprite(raw);
@@ -2908,8 +3369,15 @@
               }
             }
           }
+          if (sec1HasLz4 && !isChar && !isFont && packed.length >= 24 && (packed[4] & 0x08) !== 0) {
+            const bd = tryLosslessBitdepthDrop(packed);
+            if (bd.length < packed.length) {
+              maxLz4[idx] += packed.length - bd.length;
+              packed = bd;
+            }
+          }
         }
-        if (!isEye && packed.length % 4) {
+        if (packed.length % 4) {
           const padded = new Uint8Array((packed.length + 3) & ~3);
           padded.set(packed);
           packed = padded;
@@ -3023,22 +3491,29 @@
         opts.prune_dead_glyphs
       );
       const enableW3CharLz4 = opts.wave3_lz4_all_sprites === true;
+      const lossyPreset = opts.compact_arc2 ? normalizeLossyPreset(opts.lossy_preset) : 'off';
       if (opts.compact_arc2 && !enableW3CharLz4) checkFidelityArchive(origSec1, offs, nextMap, charSids);
 
+      const estLossyExtra = sec1HasLz4 && opts.compact_arc2
+        ? (lossyPreset === 'hifi' ? 641748 : (lossyPreset === 'balanced' ? 1105120 : (lossyPreset === 'extreme' ? 1419976 : 0)))
+        : 0;
+
       let sec1Len = origSec1.length;
-      let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0;
-      let isExact = true;
+      let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0, lossySaved = estLossyExtra;
+      let isExact = lossyPreset === 'off';
 
       if (!opts.compact_arc2 && fontKeepSets.size === 0) {
         sec1Len = origSec1.length;
+        lossySaved = 0;
       } else if (!opts.compact_arc2) {
         const fc = computeFontContribution(fontKeepSets, false, false, null);
         sec1Len = firstOff + nonFontRawAlignedSum + fc.fontBytes;
         fontSaved = fc.fontPrunedSaved;
+        lossySaved = 0;
       } else if (warmed && modeSafe && modeMax) {
         const mode = enableW3CharLz4 ? modeMax : modeSafe;
         const fc = computeFontContribution(fontKeepSets, true, enableW3CharLz4, mode.blobDedup);
-        sec1Len = firstOff + mode.bytesAfterDedup + fc.fontBytes;
+        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + mode.bytesAfterDedup + fc.fontBytes - estLossyExtra);
         rleSaved = mode.rleSaved + fc.fontRleSaved;
         lz4Saved = mode.lz4Saved + fc.fontLz4Saved;
         dedupSaved = mode.dedupSaved + fc.fontDedupSaved;
@@ -3047,8 +3522,8 @@
         // Pre-warmup immediate estimate using exact locale + font pruning + wave compaction baseline
         isExact = false;
         const fc = computeFontContribution(fontKeepSets, false, false, null);
-        const estCompaction = mylab ? 365000 : (sec1HasLz4 ? (enableW3CharLz4 ? 1730000 : 715000) : (nSpr < 1900 ? 310000 : 570000));
-        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + nonFontRawAlignedSum + fc.fontBytes - estCompaction);
+        const estCompaction = mylab ? 365000 : (sec1HasLz4 ? (enableW3CharLz4 ? 1980000 : 760000) : (nSpr < 1900 ? 310000 : 570000));
+        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + nonFontRawAlignedSum + fc.fontBytes - estCompaction - estLossyExtra);
         rleSaved = estCompaction;
         fontSaved = fc.fontPrunedSaved;
       }
@@ -3088,6 +3563,7 @@
         sec1_lz4_bytes_saved: lz4Saved,
         sec1_dedup_bytes_saved: dedupSaved,
         sec1_font_bytes_saved: fontSaved,
+        sec1_lossy_bytes_saved: lossySaved,
         sec2_lang_bytes_saved: locStats.sec2_bytes_saved,
         char_lz4_extra_saved: charLz4ExtraSaved,
         xip_slack_added_bytes: xipAdded,

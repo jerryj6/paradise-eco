@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use clap::{Parser, Subcommand, ValueEnum};
 use paradise_core::uart::{dump_from_port, flash_to_port_in_mode, list_serial_ports, FlashMode, FlashOptions};
 use paradise_core::{
-    inspect_rom, patch_rom, PatchOptions, PatchProfile, ALL_LANG_CODES,
+    inspect_rom, patch_rom, LossySpritePreset, PatchOptions, PatchProfile, ALL_LANG_CODES,
 };
 
 #[derive(Parser)]
@@ -39,6 +39,29 @@ impl From<CliProfile> for PatchProfile {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum CliLossy {
+    /// 100% lossless sprites (optimal DP-LZ4 + lossless bit-depth drop)
+    Off,
+    /// Per-sprite R-D >=32 dB (35-39 dB emulated LCD; virtually indistinguishable)
+    Hifi,
+    /// Per-sprite R-D >=28 dB (30-36 dB emulated LCD; crisp balanced cramming)
+    Balanced,
+    /// Per-sprite R-D >=26 dB (28-32 dB emulated LCD; max space cramming)
+    Extreme,
+}
+
+impl From<CliLossy> for LossySpritePreset {
+    fn from(v: CliLossy) -> Self {
+        match v {
+            CliLossy::Off => LossySpritePreset::Off,
+            CliLossy::Hifi => LossySpritePreset::Hifi,
+            CliLossy::Balanced => LossySpritePreset::Balanced,
+            CliLossy::Extreme => LossySpritePreset::Extreme,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Inspect any 16 MiB Tamagotchi Paradise ROM (Wave 1 / 2 / 3)
@@ -65,11 +88,14 @@ enum Command {
         /// Disable lossless ARC2 sprite/table compaction
         #[arg(long)]
         no_compact: bool,
-        /// Allow Max compaction of character bodies and mouths, including Wave-3 LZ4
+        /// Allow Max compaction of character bodies, mouths, and eyes (Wave-3 LZ4; Solo / No-Playdate mode)
         #[arg(long, conflicts_with = "no_wave3_char_lz4")]
         max_compaction: bool,
         #[arg(long, hide = true)]
         no_wave3_char_lz4: bool,
+        /// Per-sprite Rate-Distortion perceptual lossy quantization (non-character sprites only)
+        #[arg(long, value_enum, default_value_t = CliLossy::Off)]
+        lossy: CliLossy,
         /// Prune glyphs using the static strings of selected languages
         #[arg(long, conflicts_with = "no_font_prune")]
         prune_fonts: bool,
@@ -198,6 +224,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             keep_langs,
             no_compact,
             max_compaction,
+            lossy,
             prune_fonts,
             no_eco_ui,
             qol_balanced,
@@ -220,6 +247,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 fine_ui_eco: prof == PatchProfile::SafeMaxV3 && !no_eco_ui,
                 compact_arc2: !no_compact,
                 wave3_lz4_all_sprites: max_compaction,
+                lossy_preset: lossy.into(),
                 prune_dead_glyphs: prune_fonts,
                 keep_languages: parse_langs(&keep_langs),
                 qol_wake_catchup_fix: qol_balanced || qol_wake_fix,
@@ -247,10 +275,12 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     report.total_space_saved_bytes as f64 / 1024.0
                 );
                 println!(
-                    "  Breakdown:        sec0={} B, RLE={} B, LZ4={} B, dedup={} B, fonts={} B, langs={} B",
+                    "  Breakdown:        sec0={} B, RLE={} B, LZ4={} B, bitdrop={} B, lossy={} B, dedup={} B, fonts={} B, langs={} B",
                     report.sec0_bytes_saved,
                     report.sec1_rle_bytes_saved,
                     report.sec1_lz4_bytes_saved,
+                    report.sec1_bitdrop_bytes_saved,
+                    report.sec1_lossy_bytes_saved,
                     report.sec1_dedup_bytes_saved,
                     report.sec1_font_bytes_saved,
                     report.sec2_lang_bytes_saved

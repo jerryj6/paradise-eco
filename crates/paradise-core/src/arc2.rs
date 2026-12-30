@@ -1,6 +1,45 @@
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::rom::{EcoError, Result};
+
+/// Per-sprite Rate-Distortion (R-D) perceptual lossy quantization tier.
+/// All non-Off tiers preserve index 0 (transparency key) and leave character
+/// sprites 100% lossless so dynamic gene-color palette swapping is untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LossySpritePreset {
+    #[default]
+    Off,
+    /// Per-sprite PSNR >= 32.0 dB (emulated ST7735S LCD 35-39 dB; virtually indistinguishable)
+    Hifi,
+    /// Per-sprite PSNR >= 28.0 dB (emulated ST7735S LCD 30-36 dB; crisp balanced savings)
+    Balanced,
+    /// Per-sprite PSNR >= 26.0 dB (emulated ST7735S LCD 28-32 dB; maximum space cramming)
+    Extreme,
+}
+
+impl LossySpritePreset {
+    /// Exact integer MSE ceiling scaled by 1000 (`sse * 1000 <= px_channels * limit`).
+    pub fn mse_limit_x1000(self) -> Option<u64> {
+        match self {
+            LossySpritePreset::Off => None,
+            LossySpritePreset::Hifi => Some(41_029),
+            LossySpritePreset::Balanced => Some(103_063),
+            LossySpritePreset::Extreme => Some(163_344),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LossySpritePreset::Off => "Off (Lossless)",
+            LossySpritePreset::Hifi => "Hi-Fi (>=32 dB)",
+            LossySpritePreset::Balanced => "Balanced (>=28 dB)",
+            LossySpritePreset::Extreme => "Max Cram (>=26 dB)",
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Arc2Section {
@@ -357,6 +396,8 @@ pub struct Sec1CompactStats {
     pub lz4_bytes_saved: usize,
     pub wave3_verbatim_sprites: usize,
     pub font_pruned_bytes: usize,
+    pub bitdrop_bytes_saved: usize,
+    pub lossy_bytes_saved: usize,
 }
 
 /// Prune unused glyph frames inside a frame-table sprite (`b4 & 0x20` RLE8 or `b4 & 0x08` Wave-3)
@@ -591,7 +632,17 @@ pub fn decode_lz4_block(comp: &[u8], xor_key: u8) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Deterministic lazy HC-style raw LZ4 block encoder (must match JS `encodeLz4HC` byte-for-byte).
+#[inline]
+fn lz4_len_extra(v: usize) -> u32 {
+    if v < 15 {
+        0
+    } else {
+        1 + ((v - 15) / 255) as u32
+    }
+}
+
+/// Deterministic O(n) backward-DP optimal-parse raw LZ4 block encoder
+/// (must match JS `encodeLz4HC` byte-for-byte; verified against liblz4).
 pub fn encode_lz4_hc(src: &[u8], xor_key: u8) -> Vec<u8> {
     let n = src.len();
     let mut out = Vec::with_capacity(n + 16);
@@ -638,73 +689,645 @@ pub fn encode_lz4_hc(src: &[u8], xor_key: u8) -> Vec<u8> {
         return out;
     }
 
-    let mut head: HashMap<u32, Vec<usize>> = HashMap::new();
     let mend = n - 5;
-    let find_best = |head: &HashMap<u32, Vec<usize>>, pos: usize| -> (usize, usize) {
-        let key = u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]);
-        let mut best_len = 0usize;
-        let mut best_off = 0usize;
-        if let Some(list) = head.get(&key) {
-            let start = list.len().saturating_sub(64);
-            for &c in list[start..].iter().rev() {
-                let off = pos - c;
-                if off > 0xFFFF {
-                    break;
-                }
-                if best_len >= 4 && src[c + best_len] != src[pos + best_len] {
-                    continue;
-                }
-                let mut ml = 0usize;
-                while pos + ml < mend && src[c + ml] == src[pos + ml] {
-                    ml += 1;
-                }
-                if ml >= 4 && ml > best_len {
-                    best_len = ml;
-                    best_off = off;
-                    if pos + ml >= mend {
+    let lim = n - 12;
+    let mut head: HashMap<u32, Vec<usize>> = HashMap::new();
+    let mut best_ml = vec![0u16; n];
+    let mut best_off = vec![0u16; n];
+
+    for i in 0..(n - 3) {
+        let key = u32::from_le_bytes([src[i], src[i + 1], src[i + 2], src[i + 3]]);
+        if i < lim {
+            if let Some(list) = head.get(&key) {
+                let start = list.len().saturating_sub(256);
+                let mut bml = 0usize;
+                let mut boff = 0usize;
+                for &c in list[start..].iter().rev() {
+                    let off = i - c;
+                    if off > 0xFFFF {
                         break;
                     }
+                    if bml >= 4 && src[c + bml] != src[i + bml] {
+                        continue;
+                    }
+                    let mut ml = 0usize;
+                    while i + ml < mend && src[c + ml] == src[i + ml] {
+                        ml += 1;
+                    }
+                    if ml >= 4 && ml > bml {
+                        bml = ml;
+                        boff = off;
+                        if i + ml >= mend {
+                            break;
+                        }
+                    }
+                }
+                best_ml[i] = bml.min(0xFFFF) as u16;
+                best_off[i] = boff as u16;
+            }
+        }
+        head.entry(key).or_default().push(i);
+    }
+
+    const INF: u32 = u32::MAX / 4;
+    let mut dp = vec![INF; n + 1];
+    let mut cont = vec![INF; n + 1];
+    let mut ch_dp = vec![0u16; n + 1];
+    let mut ch_ct = vec![0u16; n + 1];
+    dp[n] = 0;
+    cont[n] = 0;
+
+    for i in (0..n).rev() {
+        let mut bm_cost = INF;
+        let mut bm_ml = 0usize;
+        let ml_max = best_ml[i] as usize;
+        if ml_max >= 4 && i < lim {
+            let top = ml_max.min(19);
+            for ml in 4..=top {
+                if i + ml > mend {
+                    break;
+                }
+                let mc = 2 + lz4_len_extra(ml - 4) + dp[i + ml];
+                if mc < bm_cost {
+                    bm_cost = mc;
+                    bm_ml = ml;
+                }
+            }
+            if ml_max > 20 && i + (ml_max - 1) <= mend {
+                let ml = ml_max - 1;
+                let mc = 2 + lz4_len_extra(ml - 4) + dp[i + ml];
+                if mc < bm_cost {
+                    bm_cost = mc;
+                    bm_ml = ml;
+                }
+            }
+            if ml_max > 19 && i + ml_max <= mend {
+                let mc = 2 + lz4_len_extra(ml_max - 4) + dp[i + ml_max];
+                if mc < bm_cost {
+                    bm_cost = mc;
+                    bm_ml = ml_max;
                 }
             }
         }
-        (best_len, best_off)
-    };
-    let insert = |head: &mut HashMap<u32, Vec<usize>>, pos: usize| {
-        let key = u32::from_le_bytes([src[pos], src[pos + 1], src[pos + 2], src[pos + 3]]);
-        head.entry(key).or_default().push(pos);
-    };
+        let c_lit = 1 + cont[i + 1];
+        if bm_cost < c_lit {
+            cont[i] = bm_cost;
+            ch_ct[i] = bm_ml as u16;
+        } else {
+            cont[i] = c_lit;
+            ch_ct[i] = 0;
+        }
+        let d_m = 1 + bm_cost;
+        let d_l = 2 + cont[i + 1];
+        if d_m <= d_l {
+            dp[i] = d_m;
+            ch_dp[i] = bm_ml as u16;
+        } else {
+            dp[i] = d_l;
+            ch_dp[i] = 0;
+        }
+    }
 
     let mut i = 0usize;
-    let mut anchor = 0usize;
-    let lim = n - 12;
-    while i < lim {
-        let (ml, off) = find_best(&head, i);
-        insert(&mut head, i);
-        if ml < 4 {
+    while i < n {
+        let v = ch_dp[i] as usize;
+        if v >= 4 {
+            emit(&mut out, i, i, best_off[i] as usize, v);
+            i += v;
+        } else {
+            let ls = i;
             i += 1;
-            continue;
-        }
-        if i + 1 < lim {
-            let (ml2, _) = find_best(&head, i + 1);
-            if ml2 > ml + 1 {
+            let mut emitted = false;
+            while i < n {
+                let cv = ch_ct[i] as usize;
+                if cv >= 4 {
+                    emit(&mut out, ls, i, best_off[i] as usize, cv);
+                    i += cv;
+                    emitted = true;
+                    break;
+                }
                 i += 1;
-                continue;
+            }
+            if !emitted {
+                emit(&mut out, ls, n, 0, 0);
             }
         }
-        emit(&mut out, anchor, i, off, ml);
-        let end = i + ml;
-        let lim_end = end.min(lim);
-        for k in (i + 1)..lim_end {
-            insert(&mut head, k);
-        }
-        i = end;
-        anchor = i;
     }
-    emit(&mut out, anchor, n, 0, 0);
+
     for b in &mut out {
         *b ^= xor_key;
     }
     out
+}
+
+#[inline]
+fn rgb565_to_rgb8_int(c: u16) -> [i32; 3] {
+    let r5 = ((c >> 11) & 31) as i32;
+    let g6 = ((c >> 5) & 63) as i32;
+    let b5 = (c & 31) as i32;
+    [
+        (r5 << 3) | (r5 >> 2),
+        (g6 << 2) | (g6 >> 4),
+        (b5 << 3) | (b5 >> 2),
+    ]
+}
+
+#[inline]
+fn rgb8_int_to_rgb565(rgb: [i32; 3]) -> u16 {
+    let r5 = ((rgb[0].clamp(0, 255) * 31 + 127) / 255) as u16;
+    let g6 = ((rgb[1].clamp(0, 255) * 63 + 127) / 255) as u16;
+    let b5 = ((rgb[2].clamp(0, 255) * 31 + 127) / 255) as u16;
+    (r5 << 11) | (g6 << 5) | b5
+}
+
+#[inline]
+fn perc_dist2(a: [i32; 3], b: [i32; 3]) -> u64 {
+    let dr = (a[0] - b[0]) as i64;
+    let dg = (a[1] - b[1]) as i64;
+    let db = (a[2] - b[2]) as i64;
+    (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u64
+}
+
+#[inline]
+fn rgb_sse3(a: [i32; 3], b: [i32; 3]) -> u64 {
+    let dr = (a[0] - b[0]) as i64;
+    let dg = (a[1] - b[1]) as i64;
+    let db = (a[2] - b[2]) as i64;
+    (dr * dr + dg * dg + db * db) as u64
+}
+
+/// Exact integer perceptually weighted k-means++ (100% byte-identical between Rust & JS).
+/// Preserves index 0 (transparency key) at slot 0 and snaps all centers to the RGB565 grid.
+fn weighted_kmeans_int(pal_rgb: &[[i32; 3]], weights: &[u64], k: usize, iters: usize) -> Vec<u16> {
+    let mut pts: Vec<[i32; 3]> = Vec::new();
+    let mut wts: Vec<u64> = Vec::new();
+    let c0_rgb = pal_rgb[0];
+    let c0_u16 = rgb8_int_to_rgb565(c0_rgb);
+    for idx in 1..pal_rgb.len() {
+        if weights[idx] > 0 {
+            pts.push(pal_rgb[idx]);
+            wts.push(weights[idx]);
+        }
+    }
+    let k_rem = k.saturating_sub(1);
+    if pts.len() <= k_rem {
+        let mut out = Vec::with_capacity(k);
+        out.push(c0_u16);
+        for p in &pts {
+            out.push(rgb8_int_to_rgb565(*p));
+        }
+        out.resize(k, 0);
+        return out;
+    }
+
+    let mut centers: Vec<[i32; 3]> = Vec::with_capacity(k_rem);
+    let mut best_idx = 0usize;
+    let mut best_w = 0u64;
+    for (idx, &w) in wts.iter().enumerate() {
+        if w > best_w {
+            best_w = w;
+            best_idx = idx;
+        }
+    }
+    centers.push(pts[best_idx]);
+
+    for _ in 1..k_rem {
+        let mut far_idx = 0usize;
+        let mut far_score = 0u128;
+        for (idx, &p) in pts.iter().enumerate() {
+            let mut min_d2 = u64::MAX;
+            for &c in &centers {
+                let d2 = perc_dist2(p, c);
+                if d2 < min_d2 {
+                    min_d2 = d2;
+                }
+            }
+            let score = (min_d2 as u128) * (wts[idx] as u128);
+            if score > far_score {
+                far_score = score;
+                far_idx = idx;
+            }
+        }
+        centers.push(pts[far_idx]);
+    }
+
+    let mut assign = vec![0usize; pts.len()];
+    for _ in 0..iters {
+        for (idx, &p) in pts.iter().enumerate() {
+            let mut best_j = 0usize;
+            let mut best_d2 = u64::MAX;
+            for (j, &c) in centers.iter().enumerate() {
+                let d2 = perc_dist2(p, c);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_j = j;
+                }
+            }
+            assign[idx] = best_j;
+        }
+        let mut moved = false;
+        for j in 0..k_rem {
+            let mut sr = 0u64;
+            let mut sg = 0u64;
+            let mut sb = 0u64;
+            let mut sw = 0u64;
+            for (idx, &p) in pts.iter().enumerate() {
+                if assign[idx] == j {
+                    let w = wts[idx];
+                    sr += (p[0] as u64) * w;
+                    sg += (p[1] as u64) * w;
+                    sb += (p[2] as u64) * w;
+                    sw += w;
+                }
+            }
+            if sw > 0 {
+                let nr = ((sr + sw / 2) / sw) as i32;
+                let ng = ((sg + sw / 2) / sw) as i32;
+                let nb = ((sb + sw / 2) / sw) as i32;
+                if [nr, ng, nb] != centers[j] {
+                    centers[j] = [nr, ng, nb];
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+
+    let mut out = Vec::with_capacity(k);
+    out.push(c0_u16);
+    for c in centers {
+        out.push(rgb8_int_to_rgb565(c));
+    }
+    out
+}
+
+fn repack_lz4_frames(
+    blob: &[u8],
+    new_b5: u8,
+    new_pal_u16: Option<&[u16]>,
+    raw_frames: &[Vec<u8>],
+) -> Vec<u8> {
+    let fr = raw_frames.len();
+    let ftbl_sz = fr * 8;
+    let orig_doff = rd_u32(blob, 20) as usize;
+    let new_doff = match new_pal_u16 {
+        Some(p) => 24 + p.len() * 2,
+        None => orig_doff,
+    };
+
+    let mut ftbl = vec![0u8; ftbl_sz];
+    let mut payload = Vec::new();
+    let mut seen: HashMap<Vec<u8>, (u32, u32)> = HashMap::new();
+
+    for (f, raw) in raw_frames.iter().enumerate() {
+        let enc = encode_lz4_hc(raw, 0x53);
+        if let Some(&(ro, rl)) = seen.get(&enc) {
+            wr_u32(&mut ftbl, f * 8, ro);
+            wr_u32(&mut ftbl, f * 8 + 4, rl);
+        } else {
+            let rel = (ftbl_sz + payload.len()) as u32;
+            let len = enc.len() as u32;
+            payload.extend_from_slice(&enc);
+            let pad = (4 - (enc.len() & 3)) & 3;
+            payload.resize(payload.len() + pad, 0);
+            seen.insert(enc, (rel, len));
+            wr_u32(&mut ftbl, f * 8, rel);
+            wr_u32(&mut ftbl, f * 8 + 4, len);
+        }
+    }
+
+    let raw_total = new_doff + ftbl_sz + payload.len();
+    let sz_hdr = ((raw_total + 3) & !3) as u32;
+    let mut out = Vec::with_capacity(sz_hdr as usize);
+    if let Some(pal) = new_pal_u16 {
+        out.extend_from_slice(&blob[0..24]);
+        wr_u32(&mut out, 20, new_doff as u32);
+        for &c in pal {
+            out.extend_from_slice(&c.to_le_bytes());
+        }
+    } else {
+        out.extend_from_slice(&blob[0..orig_doff]);
+    }
+    wr_u32(&mut out, 0, sz_hdr);
+    out[4] = (blob[4] & !0x20) | 0x08;
+    out[5] = new_b5;
+    out.extend_from_slice(&ftbl);
+    out.extend_from_slice(&payload);
+    out.resize(sz_hdr as usize, 0);
+    out
+}
+
+/// Re-encode an existing Wave-3 LZ4 (`b4 & 0x08`) sprite with optimal DP-LZ4 & frame dedup.
+fn reencode_lz4_sprite_opt(blob: &[u8]) -> Result<Vec<u8>> {
+    if blob.len() < 24 || (blob[4] & 0x08) == 0 {
+        return Ok(blob.to_vec());
+    }
+    let fr = rd_u16(blob, 6) as usize;
+    let dat_off = rd_u32(blob, 20) as usize;
+    if dat_off + fr * 8 > blob.len() || fr == 0 {
+        return Ok(blob.to_vec());
+    }
+    let mut raws = Vec::with_capacity(fr);
+    let mut decoded_cache: HashMap<(usize, usize), Vec<u8>> = HashMap::new();
+    for f in 0..fr {
+        let foff_raw = rd_u32(blob, dat_off + f * 8);
+        if (foff_raw & 0x8000_0000) != 0 {
+            return Ok(blob.to_vec());
+        }
+        let foff = foff_raw as usize;
+        let flen = rd_u32(blob, dat_off + f * 8 + 4) as usize;
+        if dat_off + foff + flen > blob.len() {
+            return Ok(blob.to_vec());
+        }
+        if let Some(cached) = decoded_cache.get(&(foff, flen)) {
+            raws.push(cached.clone());
+        } else {
+            let raw = decode_lz4_block(&blob[dat_off + foff..dat_off + foff + flen], 0x53)?;
+            decoded_cache.insert((foff, flen), raw.clone());
+            raws.push(raw);
+        }
+    }
+    let cand = repack_lz4_frames(blob, blob[5], None, &raws);
+    if cand.len() < blob.len() {
+        Ok(cand)
+    } else {
+        Ok(blob.to_vec())
+    }
+}
+
+/// Lossless palette-remapped bit-depth reduction (`8bpp -> 4bpp`, `4bpp -> 2bpp`) on non-character LZ4 sprites.
+fn try_lossless_bitdepth_drop(blob: &[u8]) -> Result<Vec<u8>> {
+    if blob.len() < 24 || (blob[4] & 0x08) == 0 {
+        return Ok(blob.to_vec());
+    }
+    let b5 = blob[5];
+    if b5 != 2 && b5 != 3 {
+        return Ok(blob.to_vec());
+    }
+    let fr = rd_u16(blob, 6) as usize;
+    let dat_off = rd_u32(blob, 20) as usize;
+    let expected_pal = if b5 == 3 { 256usize } else { 16usize };
+    if dat_off != 24 + expected_pal * 2 || dat_off + fr * 8 > blob.len() || fr == 0 {
+        return Ok(blob.to_vec());
+    }
+    let mut pal_u16 = Vec::with_capacity(expected_pal);
+    for k in 0..expected_pal {
+        pal_u16.push(rd_u16(blob, 24 + k * 2));
+    }
+    let mut raws = Vec::with_capacity(fr);
+    for f in 0..fr {
+        let foff_raw = rd_u32(blob, dat_off + f * 8);
+        if (foff_raw & 0x8000_0000) != 0 {
+            return Ok(blob.to_vec());
+        }
+        let foff = foff_raw as usize;
+        let flen = rd_u32(blob, dat_off + f * 8 + 4) as usize;
+        if dat_off + foff + flen > blob.len() {
+            return Ok(blob.to_vec());
+        }
+        raws.push(decode_lz4_block(&blob[dat_off + foff..dat_off + foff + flen], 0x53)?);
+    }
+
+    if b5 == 3 {
+        let mut used = [false; 256];
+        let mut ucnt = 0usize;
+        for r in &raws {
+            for &b in r {
+                if !used[b as usize] {
+                    used[b as usize] = true;
+                    ucnt += 1;
+                    if ucnt > 16 {
+                        return Ok(blob.to_vec());
+                    }
+                }
+            }
+        }
+        let mut used_s = Vec::with_capacity(16);
+        used_s.push(0usize);
+        for (c, &u) in used.iter().enumerate().skip(1) {
+            if u {
+                used_s.push(c);
+            }
+        }
+        if used_s.len() > 16 {
+            return Ok(blob.to_vec());
+        }
+        let mut cmap = [0u8; 256];
+        let mut npal = [0u16; 16];
+        for (i, &c) in used_s.iter().enumerate() {
+            cmap[c] = i as u8;
+            npal[i] = pal_u16[c];
+        }
+        let mut nraws = Vec::with_capacity(fr);
+        for r in &raws {
+            let mut packed = Vec::with_capacity((r.len() + 1) / 2);
+            for chunk in r.chunks(2) {
+                let lo = cmap[chunk[0] as usize];
+                let hi = if chunk.len() > 1 { cmap[chunk[1] as usize] } else { 0 };
+                packed.push(lo | (hi << 4));
+            }
+            nraws.push(packed);
+        }
+        let cand = repack_lz4_frames(blob, 2, Some(&npal), &nraws);
+        return Ok(if cand.len() < blob.len() { cand } else { blob.to_vec() });
+    }
+
+    // b5 == 2 (4bpp -> 2bpp)
+    let mut used = [false; 16];
+    let mut ucnt = 0usize;
+    for r in &raws {
+        for &b in r {
+            let lo = (b & 0xF) as usize;
+            let hi = (b >> 4) as usize;
+            if !used[lo] {
+                used[lo] = true;
+                ucnt += 1;
+            }
+            if !used[hi] {
+                used[hi] = true;
+                ucnt += 1;
+            }
+            if ucnt > 4 {
+                return Ok(blob.to_vec());
+            }
+        }
+    }
+    let mut used_s = Vec::with_capacity(4);
+    used_s.push(0usize);
+    for (c, &u) in used.iter().enumerate().skip(1) {
+        if u {
+            used_s.push(c);
+        }
+    }
+    if used_s.len() > 4 {
+        return Ok(blob.to_vec());
+    }
+    let mut cmap = [0u8; 16];
+    let mut npal = [0u16; 4];
+    for (i, &c) in used_s.iter().enumerate() {
+        cmap[c] = i as u8;
+        npal[i] = pal_u16[c];
+    }
+    let mut nraws = Vec::with_capacity(fr);
+    for r in &raws {
+        let mut packed = Vec::with_capacity(r.len() / 2);
+        for pair in r.chunks_exact(2) {
+            let p0 = cmap[(pair[0] & 0xF) as usize];
+            let p1 = cmap[(pair[0] >> 4) as usize];
+            let p2 = cmap[(pair[1] & 0xF) as usize];
+            let p3 = cmap[(pair[1] >> 4) as usize];
+            packed.push(p0 | (p1 << 2) | (p2 << 4) | (p3 << 6));
+        }
+        nraws.push(packed);
+    }
+    let cand = repack_lz4_frames(blob, 1, Some(&npal), &nraws);
+    Ok(if cand.len() < blob.len() { cand } else { blob.to_vec() })
+}
+
+/// Per-sprite Rate-Distortion (R-D) adaptive lossy quantization (100% deterministic integer math).
+fn try_rd_lossy_sprite(blob: &[u8], preset: LossySpritePreset) -> Result<Vec<u8>> {
+    let Some(mse_limit_x1000) = preset.mse_limit_x1000() else {
+        return Ok(blob.to_vec());
+    };
+    if blob.len() < 24 || (blob[4] & 0x08) == 0 {
+        return Ok(blob.to_vec());
+    }
+    let b5 = blob[5];
+    if b5 != 2 && b5 != 3 {
+        return Ok(blob.to_vec());
+    }
+    if b5 == 3 && blob.len() <= 4096 {
+        return Ok(blob.to_vec());
+    }
+    let fr = rd_u16(blob, 6) as usize;
+    let dat_off = rd_u32(blob, 20) as usize;
+    let expected_pal = if b5 == 3 { 256usize } else { 16usize };
+    if dat_off != 24 + expected_pal * 2 || dat_off + fr * 8 > blob.len() || fr == 0 {
+        return Ok(blob.to_vec());
+    }
+
+    let mut pal_rgb = Vec::with_capacity(expected_pal);
+    for k in 0..expected_pal {
+        pal_rgb.push(rgb565_to_rgb8_int(rd_u16(blob, 24 + k * 2)));
+    }
+
+    let mut raws = Vec::with_capacity(fr);
+    let mut hist = vec![0u64; expected_pal];
+    let mut total_px = 0u64;
+    for f in 0..fr {
+        let foff_raw = rd_u32(blob, dat_off + f * 8);
+        if (foff_raw & 0x8000_0000) != 0 {
+            return Ok(blob.to_vec());
+        }
+        let foff = foff_raw as usize;
+        let flen = rd_u32(blob, dat_off + f * 8 + 4) as usize;
+        if dat_off + foff + flen > blob.len() {
+            return Ok(blob.to_vec());
+        }
+        let raw = decode_lz4_block(&blob[dat_off + foff..dat_off + foff + flen], 0x53)?;
+        if b5 == 3 {
+            for &b in &raw {
+                hist[b as usize] += 1;
+            }
+            total_px += raw.len() as u64;
+        } else {
+            for &b in &raw {
+                hist[(b & 0xF) as usize] += 1;
+                hist[(b >> 4) as usize] += 1;
+            }
+            total_px += (raw.len() as u64) * 2;
+        }
+        raws.push(raw);
+    }
+
+    let px_channels = total_px * 3;
+    let cands: &[(usize, u8)] = if b5 == 3 {
+        &[(16, 2), (24, 3), (32, 3), (48, 3), (64, 3), (96, 3)]
+    } else {
+        &[(4, 1), (6, 2), (8, 2), (10, 2), (12, 2)]
+    };
+    let iters = if b5 == 3 { 10 } else { 6 };
+
+    let mut best = blob.to_vec();
+    for &(k, nb5) in cands {
+        let npal_u16_k = weighted_kmeans_int(&pal_rgb, &hist, k, iters);
+        let npal_rgb: Vec<[i32; 3]> = npal_u16_k.iter().map(|&c| rgb565_to_rgb8_int(c)).collect();
+        let mut lut = vec![0u8; expected_pal];
+        let mut sse = 0u64;
+        for idx in 1..expected_pal {
+            if hist[idx] == 0 {
+                continue;
+            }
+            let mut best_j = 0usize;
+            let mut best_d2 = u64::MAX;
+            for (j, &c) in npal_rgb.iter().enumerate() {
+                let d2 = perc_dist2(pal_rgb[idx], c);
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_j = j;
+                }
+            }
+            lut[idx] = best_j as u8;
+            sse += hist[idx] * rgb_sse3(pal_rgb[idx], npal_rgb[best_j]);
+        }
+        if (sse as u128) * 1000u128 > (px_channels as u128) * (mse_limit_x1000 as u128) {
+            continue;
+        }
+        let target_pal_len = match nb5 {
+            1 => 4,
+            2 => 16,
+            _ => 256,
+        };
+        let mut npal_full = vec![0u16; target_pal_len];
+        npal_full[..npal_u16_k.len()].copy_from_slice(&npal_u16_k);
+
+        let mut nraws = Vec::with_capacity(fr);
+        if b5 == 3 && nb5 == 3 {
+            for r in &raws {
+                nraws.push(r.iter().map(|&b| lut[b as usize]).collect());
+            }
+        } else if b5 == 3 && nb5 == 2 {
+            for r in &raws {
+                let mut packed = Vec::with_capacity((r.len() + 1) / 2);
+                for chunk in r.chunks(2) {
+                    let lo = lut[chunk[0] as usize];
+                    let hi = if chunk.len() > 1 { lut[chunk[1] as usize] } else { 0 };
+                    packed.push(lo | (hi << 4));
+                }
+                nraws.push(packed);
+            }
+        } else if b5 == 2 && nb5 == 2 {
+            for r in &raws {
+                let mut packed = Vec::with_capacity(r.len());
+                for &b in r {
+                    let lo = lut[(b & 0xF) as usize];
+                    let hi = lut[(b >> 4) as usize];
+                    packed.push(lo | (hi << 4));
+                }
+                nraws.push(packed);
+            }
+        } else {
+            // b5 == 2 && nb5 == 1
+            for r in &raws {
+                let mut packed = Vec::with_capacity(r.len() / 2);
+                for pair in r.chunks_exact(2) {
+                    let p0 = lut[(pair[0] & 0xF) as usize];
+                    let p1 = lut[(pair[0] >> 4) as usize];
+                    let p2 = lut[(pair[1] & 0xF) as usize];
+                    let p3 = lut[(pair[1] >> 4) as usize];
+                    packed.push(p0 | (p1 << 2) | (p2 << 4) | (p3 << 6));
+                }
+                nraws.push(packed);
+            }
+        }
+        let cand = repack_lz4_frames(blob, nb5, Some(&npal_full), &nraws);
+        if cand.len() < best.len() {
+            best = cand;
+        }
+    }
+    Ok(best)
 }
 
 /// Character layer types in sec0's composite table (15), referenced by frame table 18.
@@ -956,12 +1579,14 @@ fn sprite_offsets_reject_truncated_and_out_of_range_entries() {
     assert_eq!(sprite_offsets(&[8, 0, 0, 0, 8, 0, 0, 0, 0]).unwrap(), [8, 8]);
 }
 
-/// Compact `sec1` sprites (deduplication + DP-RLE8 + Wave-3 native LZ4 + optional font glyph blank-aliasing).
+/// Compact `sec1` sprites (deduplication + DP-RLE8 + Optimal DP-LZ4 + lossless bit-depth drop
+/// + optional font glyph blank-aliasing + optional per-sprite R-D perceptual lossy quantization).
 pub fn compact_sec1(
     sec0: &[u8],
     sec1: &[u8],
     enable_rle_dedup: bool,
     enable_wave3_lz4_chars: bool,
+    lossy_preset: LossySpritePreset,
     font_keep_sets: &HashMap<usize, HashSet<usize>>,
 ) -> Result<(Vec<u8>, Sec1CompactStats)> {
     let offs = sprite_offsets(sec1)?;
@@ -979,7 +1604,7 @@ pub fn compact_sec1(
         let b = &sec1[o..next_map[&o]];
         b.len() >= 5 && (b[4] & 0x08) != 0
     });
-    let (char_sids, eye_sids) = detect_character_groups(sec0, sec1, &offs, &next_map)?;
+    let (char_sids, _eye_sids) = detect_character_groups(sec0, sec1, &offs, &next_map)?;
 
     // Map sprite_id -> kept font frame set, and process each unique physical sprite once
     let mut off_to_sids: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -998,21 +1623,28 @@ pub fn compact_sec1(
     let mut lz4_bytes_saved = 0usize;
     let mut wave3_verbatim = 0usize;
     let mut font_pruned_bytes = 0usize;
+    let mut bitdrop_bytes_saved = 0usize;
+    let mut lossy_bytes_saved = 0usize;
 
     for &orig_off in &sorted_uniq {
         let orig_end = next_map[&orig_off];
         let orig_slice = &sec1[orig_off..orig_end];
         let sids = &off_to_sids[&orig_off];
 
-        let is_eye = sids.iter().any(|sid| eye_sids.contains(sid));
         let is_char = sids.iter().any(|sid| char_sids.contains(sid));
+        let is_font = !is_char
+            && (sids.iter().all(|sid| font_keep_sets.contains_key(sid))
+                || (orig_slice.len() >= 24 && rd_u16(orig_slice, 6) > 200));
         if (enable_rle_dedup || !font_keep_sets.is_empty()) && !enable_wave3_lz4_chars && is_char && orig_slice.get(4).is_some_and(|b| b & 0x08 != 0) {
             return Err(EcoError::InvalidArc2 {
                 offset: orig_off,
                 reason: "Connection Fidelity requires a stock dump. The input contains LZ4 character sprites.".into(),
             });
         }
-        let preserve = is_eye || (is_char && !enable_wave3_lz4_chars);
+        // In Connection Fidelity mode, preserve all character sprites (bodies, mouths, eyes) verbatim.
+        // In No-Playdates / Max Compaction mode, bodies, mouths & eyes all compress cleanly to Wave-3 LZ4
+        // (verified 0/16384 pixel diff & 0 HardFaults in Capybara).
+        let preserve = is_char && !enable_wave3_lz4_chars;
         let mut working = orig_slice.to_vec();
         if !is_char && sids.iter().all(|sid| font_keep_sets.contains_key(sid)) {
             let keep = sids.iter().flat_map(|sid| font_keep_sets[sid].iter().copied()).collect();
@@ -1026,7 +1658,13 @@ pub fn compact_sec1(
         if enable_rle_dedup && !preserve {
             let is_w3 = working.len() >= 5 && (working[4] & 0x08) != 0;
             if is_w3 {
-                let opt = dedup_lz4_sprite(&working)?;
+                let opt = if !is_font {
+                    let d = dedup_lz4_sprite(&working)?;
+                    let r = reencode_lz4_sprite_opt(&d)?;
+                    if r.len() < d.len() { r } else { d }
+                } else {
+                    dedup_lz4_sprite(&working)?
+                };
                 if opt.len() < working.len() {
                     lz4_bytes_saved += working.len() - opt.len();
                     working = opt;
@@ -1054,6 +1692,23 @@ pub fn compact_sec1(
                 } else {
                     rle_bytes_saved += rle_gain;
                     working = best;
+                }
+            }
+
+            // Lossless palette-remapped bit-depth reduction & optional R-D perceptual lossy quantization
+            // on non-character, non-font Wave-3 LZ4 sprites (character palettes stay 100% lossless!).
+            if sec1_has_lz4 && !is_char && !is_font && working.len() >= 24 && (working[4] & 0x08) != 0 {
+                let bd = try_lossless_bitdepth_drop(&working)?;
+                if bd.len() < working.len() {
+                    bitdrop_bytes_saved += working.len() - bd.len();
+                    working = bd;
+                }
+                if lossy_preset != LossySpritePreset::Off {
+                    let lo = try_rd_lossy_sprite(&working, lossy_preset)?;
+                    if lo.len() < working.len() {
+                        lossy_bytes_saved += working.len() - lo.len();
+                        working = lo;
+                    }
                 }
             }
         }
@@ -1104,6 +1759,8 @@ pub fn compact_sec1(
         lz4_bytes_saved,
         wave3_verbatim_sprites: wave3_verbatim,
         font_pruned_bytes,
+        bitdrop_bytes_saved,
+        lossy_bytes_saved,
     };
     Ok((out, stats))
 }

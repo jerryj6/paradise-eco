@@ -32,6 +32,7 @@
     fineUiEco: false,
     compactArc2: false,
     wave3Lz4All: false,
+    lossyPreset: 'off',
     pruneFonts: false,
     keepLangs: new Set(ALL_LANGS),
     qolWakeFix: false,
@@ -60,6 +61,9 @@
     optCompact: document.getElementById('opt-compact-arc2'),
     optWave3Lz4: document.getElementById('opt-wave3-lz4'),
     rowWave3Lz4: document.getElementById('row-wave3-lz4'),
+    rowLossyPreset: document.getElementById('row-lossy-preset'),
+    lossySeg: document.getElementById('lossy-seg'),
+    valLossyEst: document.getElementById('val-lossy-est'),
     optPruneFonts: document.getElementById('opt-prune-fonts'),
     qolCard: document.getElementById('qol-card'),
     qolMylabNote: document.getElementById('qol-mylab-note'),
@@ -207,6 +211,7 @@
       fine_ui_eco: Boolean(opts.fine_ui_eco),
       compact_arc2: Boolean(opts.compact_arc2),
       wave3_lz4_all_sprites: Boolean(opts.wave3_lz4_all_sprites),
+      lossy_preset: opts.lossy_preset || 'off',
       prune_dead_glyphs: Boolean(opts.prune_dead_glyphs),
       keep_languages: [...opts.keep_languages],
       qol_wake_catchup_fix: Boolean(opts.qol_wake_catchup_fix),
@@ -254,9 +259,10 @@
     const srcLine = state.inspection
       ? `Source:  ${state.romName} (${state.inspection.edition} · ${state.inspection.wave_label} · sha256 ${state.inspection.sha256.slice(0, 12)}…)`
       : 'Source:  No ROM loaded';
+    const LOSSY_NAMES = { off: 'Lossless', hifi: 'Hi-Fi (32 dB)', balanced: 'Balanced (28 dB)', extreme: 'Max Cram (26 dB)' };
     const charComp = !opts.compact_arc2
       ? 'No archive compression'
-      : (opts.wave3_lz4_all_sprites ? 'Max Character LZ4' : 'Connection Fidelity (stock char blobs)');
+      : `${opts.wave3_lz4_all_sprites ? 'Solo Max LZ4 (incl. eyes)' : 'Connection Fidelity (stock char blobs)'} · Quant=${LOSSY_NAMES[opts.lossy_preset || 'off'] || 'Lossless'}`;
     const qolLine = state.inspection?.wave === 'MyLab'
       ? 'QoL:     N/A (MyLab)'
       : `QoL:     WakeFix=${onOff(opts.qol_wake_catchup_fix)} · AutoSitter=${onOff(opts.qol_auto_sitter)} · DayPass=${onOff(opts.qol_sitter_day_pass)} · SleepIn=${onOff(opts.qol_wake_shift)}\n` +
@@ -376,6 +382,15 @@
     el.optFineUi.disabled = !state.powerCore;
     el.optWave3Lz4.disabled = !state.compactArc2;
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
+    if (el.rowLossyPreset) el.rowLossyPreset.classList.toggle('disabled', !state.compactArc2);
+    if (el.lossySeg) {
+      el.lossySeg.querySelectorAll('[data-lossy]').forEach((b) => {
+        const active = b.dataset.lossy === state.lossyPreset;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+        b.disabled = !state.compactArc2;
+      });
+    }
     document.querySelectorAll('[data-preset]').forEach((button) => {
       button.classList.toggle('active', !max && state.compactArc2 && button.dataset.preset === state.profile);
     });
@@ -408,6 +423,11 @@
         ? `${prefix}+${fmtSizeCompact(sp.char_lz4_extra_saved)} more`
         : '';
       el.valFontEst.textContent = state.pruneFonts ? `+${fmtSizeCompact(sp.sec1_font_bytes_saved)}` : 'Off';
+      if (el.valLossyEst) {
+        if (!lz4Supported) el.valLossyEst.textContent = 'Wave 3 only';
+        else if (!state.compactArc2 || state.lossyPreset === 'off') el.valLossyEst.textContent = 'Off';
+        else el.valLossyEst.textContent = `~+${fmtSizeCompact(sp.sec1_lossy_bytes_saved || 0)}`;
+      }
       el.langSavingsEst.innerHTML = `Reclaims <strong>+${fmtSizeCompact(sp.sec2_lang_bytes_saved + sp.sec1_font_bytes_saved)}</strong> (strings + glyphs)`;
 
       const reclaimedPos = Math.max(0, sp.arc2_reclaimed_bytes);
@@ -443,6 +463,10 @@
         ? `~+${fmtSizeCompact(est.lz4Extra)} more`
         : '';
       el.valFontEst.textContent = state.pruneFonts ? `~+${fmtSizeCompact(est.fontSaved)}` : 'Off';
+      if (el.valLossyEst) {
+        const estLossy = state.compactArc2 ? (state.lossyPreset === 'hifi' ? 641748 : (state.lossyPreset === 'balanced' ? 1105120 : (state.lossyPreset === 'extreme' ? 1419976 : 0))) : 0;
+        el.valLossyEst.textContent = estLossy > 0 ? `~+${fmtSizeCompact(estLossy)}` : 'Off';
+      }
       el.langSavingsEst.innerHTML = `Reclaims <strong>~+${fmtSizeCompact(est.langTextSaved + est.fontSaved)}</strong> (strings + glyphs)`;
 
       el.budgetTitle.textContent = `Flash space before saves (${fmtMiB(est.totalBudget)})`;
@@ -488,6 +512,7 @@
       fine_ui_eco: state.fineUiEco,
       compact_arc2: state.compactArc2,
       wave3_lz4_all_sprites: state.wave3Lz4All,
+      lossy_preset: state.compactArc2 ? state.lossyPreset : 'off',
       prune_dead_glyphs: state.pruneFonts,
       keep_languages: ALL_LANGS.filter((c) => state.keepLangs.has(c)),
       qol_wake_catchup_fix: !isMylab && state.qolWakeFix,
@@ -1070,6 +1095,7 @@
       state.fineUiEco = el.optFineUi.checked = true;
       state.compactArc2 = el.optCompact.checked = false;
       state.wave3Lz4All = el.optWave3Lz4.checked = false;
+      state.lossyPreset = 'off';
       state.pruneFonts = el.optPruneFonts.checked = false;
       state.keepLangs = new Set(ALL_LANGS);
       for (const key of maxFlags) state[key] = true;
@@ -1132,6 +1158,16 @@
     });
     el.optCompact.addEventListener('change', () => { state.compactArc2 = el.optCompact.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optWave3Lz4.addEventListener('change', () => { state.wave3Lz4All = el.optWave3Lz4.checked; invalidateBuildAndPreflight(); refreshUI(); });
+    if (el.lossySeg) {
+      el.lossySeg.querySelectorAll('[data-lossy]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!state.compactArc2) return;
+          state.lossyPreset = btn.dataset.lossy;
+          invalidateBuildAndPreflight();
+          refreshUI();
+        });
+      });
+    }
     el.optPruneFonts.addEventListener('change', () => { state.pruneFonts = el.optPruneFonts.checked; invalidateBuildAndPreflight(); refreshUI(); });
 
     // Quality of Life presets & individual toggles
