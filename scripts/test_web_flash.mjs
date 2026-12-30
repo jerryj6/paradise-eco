@@ -46,10 +46,11 @@ function makeMockIo(initialFlash, faults = {}) {
     closed: false,
     stats,
     flashMem,
-    sendReply(session, type, seq, off, status, payload = new Uint8Array(0)) {
+    sendReply(_session, type, seq, off, status, payload = new Uint8Array(0)) {
       const raw = new Uint8Array(28 + payload.length);
       raw.set([0x50, 0x41, 0x55, 0x31, 1, 1, type, 0]);
-      w32(raw, 8, session);
+      // Match real firmware/flashapp.bin (0x1A28): replies always write session=0.
+      w32(raw, 8, 0);
       w32(raw, 12, seq);
       w32(raw, 16, off >>> 0);
       raw[20] = payload.length & 255;
@@ -256,4 +257,21 @@ assert.equal(io.stats.writeSectorCalls,0);
 assert((await dev.flash(target,{plan:fixedPlan,diskBackup:live})).write_verified);
 assert.deepEqual(io.flashMem,target);
 assert.deepEqual(io.stats.writtenAddrs.slice(0,4),[0xb7000,0xb8000,0xb9000,0xba000]);
-console.log('PASS backup, protected ranges, dependency order and full readback');
+// Regression: Link.parse accepts real hardware session=0 replies and rejects mismatched non-zero sessions.
+{
+  const dummyIo = { onData: null, write: async () => {} };
+  const lnk = new flash.Link(dummyIo);
+  const mkFrame = (sess) => {
+    const raw = new Uint8Array(28);
+    raw.set([0x50, 0x41, 0x55, 0x31, 1, 1, CMD_HELLO, 0]);
+    const dv = new DataView(raw.buffer);
+    dv.setUint32(8, sess, true);
+    dv.setUint32(12, 1, true);
+    dv.setUint32(24, flash.crc32(raw, 0, 24), true);
+    return raw;
+  };
+  assert(lnk.parse(mkFrame(0)) !== null, 'Link.parse must accept real flashapp.bin session=0 replies');
+  assert(lnk.parse(mkFrame(lnk.session)) !== null, 'Link.parse accepts matching session');
+  assert.equal(lnk.parse(mkFrame(lnk.session ^ 0x12345678)), null, 'Link.parse must reject mismatched non-zero session');
+}
+console.log('PASS backup, protected ranges, dependency order, session=0 hardware replies and full readback');

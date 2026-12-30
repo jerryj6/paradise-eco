@@ -2217,10 +2217,11 @@ mod tests {
             }
         }
 
-        fn push_reply(&mut self, session: u32, cmd: u8, seq: u32, off: u32, status: u16, payload: &[u8]) {
+        fn push_reply(&mut self, _session: u32, cmd: u8, seq: u32, off: u32, status: u16, payload: &[u8]) {
             let mut raw = vec![0u8; 28 + payload.len()];
             raw[0..8].copy_from_slice(&[0x50, 0x41, 0x55, 0x31, 1, 1, cmd, 0]);
-            raw[8..12].copy_from_slice(&session.to_le_bytes());
+            // Match real firmware/flashapp.bin (0x1A28): replies always write session=0.
+            raw[8..12].copy_from_slice(&0u32.to_le_bytes());
             raw[12..16].copy_from_slice(&seq.to_le_bytes());
             raw[16..20].copy_from_slice(&off.to_le_bytes());
             raw[20..22].copy_from_slice(&(payload.len() as u16).to_le_bytes());

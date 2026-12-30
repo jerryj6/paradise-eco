@@ -321,7 +321,9 @@
     parse(d) {
       if (d.length < 28 || d[0] !== 0x50 || d[1] !== 0x41 || d[2] !== 0x55 || d[3] !== 0x31 || d[4] !== 1 || d[5] !== 1) return null;
       const plen = d[20] | (d[21] << 8);
-      if (u32(d, 8) !== this.session || d.length !== 28 + plen || u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) return null;
+      const sess = u32(d, 8);
+      // Real firmware/flashapp.bin (0x1A28) always sets reply session=0; reject only a mismatched non-zero session.
+      if ((sess !== 0 && sess !== this.session) || d.length !== 28 + plen || u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) return null;
       return { type: d[6], seq: u32(d, 12), off: u32(d, 16), status: d[22] | (d[23] << 8), payload: d.slice(24, 24 + plen) };
     }
     async until(test, ms, label) {
