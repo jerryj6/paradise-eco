@@ -247,7 +247,28 @@ await assert.rejects(wrong.flash(target,{plan:{...fixedPlan,order:[...fixedPlan.
 assert.equal(wrongIo.stats.writeSectorCalls,0);
 
 const {dev,io}=await device(live);
-await assert.rejects(dev.preflight(target,{source:target}),/input differs/);
+// Different-device source (Boot/PRAM or DPD mismatch) must be rejected
+const diffBootSource = target.slice();
+diffBootSource[0x100] ^= 1;
+await assert.rejects(dev.preflight(target,{source:diffBootSource}),/Boot\/PRAM or DPD mismatch/);
+const diffDpdSource = target.slice();
+diffDpdSource[0x110010] ^= 1;
+await assert.rejects(dev.preflight(target,{source:diffDpdSource}),/Boot\/PRAM or DPD mismatch/);
+
+// Same-device upgrade with newer live saves must preserve live saves & splice cleanly
+{
+  const liveWithNewerSave = live.slice();
+  liveWithNewerSave[0xD29010] ^= 0x5A;
+  const { dev: upDev, io: upIo } = await device(liveWithNewerSave);
+  const upPlan = await upDev.preflight(target, { source: live, knownBackup: liveWithNewerSave });
+  assert.equal(upPlan.reused_backup, true, 'knownBackup matching live CRC should skip re-dump');
+  assert.equal(upPlan.sectors_to_write, fixedPlan.order.length);
+  const upRes = await upDev.flash(target, { plan: upPlan, diskBackup: liveWithNewerSave });
+  assert(upRes.write_verified);
+  assert.equal(upRes.verified_blocks, 256);
+  assert.equal(upIo.flashMem[0xD29010], liveWithNewerSave[0xD29010], 'newer live save byte must remain untouched');
+}
+
 for (const addr of [0,0x110000,0xd29000]) {
   const bad=target.slice();
   bad[addr]^=1;

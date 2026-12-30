@@ -24,6 +24,14 @@
   const BAUD = 460800;
   const FAST_BAUD = 921600;
   const FAST_BAUD_DIV = 13;
+  const BAUD_TIERS = [
+    { baud: 2000000, div: 6 },
+    { baud: 1500000, div: 8 },
+    { baud: 921600, div: 13 },
+  ];
+  const FLASHAPP_EXPECTED_LEN = 32988;
+  const FLASHAPP_EXPECTED_SHA256 = 'e165dd52ca53a95058738f44e23ddbafe6a72575ba1dc45f4fbf9841daba0476';
+  let sessionBestBaud = null;
   const IMAGE_SIZE = 0x10000;
   const CHUNK = 0x1000;
 
@@ -87,7 +95,7 @@
       cachedFlashApp = decodeB64(EMBEDDED_FLASHAPP_B64);
       return cachedFlashApp;
     }
-    for (const url of ['./assets/flashapp.bin', '../firmware/flashapp.bin', './flashapp.bin']) {
+    for (const url of ['./assets/flashapp.bin?v=1.6.1', '../firmware/flashapp.bin', './flashapp.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -790,6 +798,31 @@
         dpd_bytes: dpd.bytes,
       };
     }
+    async verifyAllBlocksCrc(img, onProgress, shouldCancel, label = 'Verifying flash CRCs') {
+      const totalBlocks = FLASH_SIZE / BLOCK64;
+      for (let off = 0, idx = 0; off < FLASH_SIZE; off += BLOCK64, idx++) {
+        if (shouldCancel?.()) throw new Error('Cancelled during CRC verification.');
+        if (this.info.fast_write) {
+          const mask = await this.compareSectors(img, off);
+          if (mask) {
+            let bad = off;
+            for (let i = 0; i < 16; i++) if (mask & (1 << i)) { bad = off + i * SECTOR; break; }
+            return { ok: false, firstBadAddr: bad, checkedBlocks: idx };
+          }
+        } else if ((await this.crc(off, BLOCK64)) !== crc32(img, off, BLOCK64)) {
+          return { ok: false, firstBadAddr: off, checkedBlocks: idx };
+        }
+        if ((idx & 7) === 7 || idx + 1 === totalBlocks) {
+          onProgress?.({
+            phase: 'verify',
+            done: off + BLOCK64,
+            total: FLASH_SIZE,
+            message: `${label} (${idx + 1}/${totalBlocks} blocks)...`,
+          });
+        }
+      }
+      return { ok: true, firstBadAddr: null, checkedBlocks: totalBlocks };
+    }
     async preflight(rom, opts = {}, onProgress, shouldCancel) {
       if (rom.length !== FLASH_SIZE || String.fromCharCode(...rom.subarray(0, 8)) !== 'SONIXDEV') {
         throw new Error('Image must be a valid 16 MiB SONIXDEV Paradise ROM.');
@@ -833,39 +866,63 @@
       if (!bytesEqual(liveDpd, rom.subarray(0x110000, 0x111000))) {
         throw new Error('Live DPD bytes (0x110000–0x110FFF) differ from candidate image. Use a dump from THIS device.');
       }
+      if (opts.source) {
+        if (opts.source.length !== FLASH_SIZE ||
+            !bytesEqual(liveBootPram, opts.source.subarray(0x000000, 0x011000)) ||
+            !bytesEqual(liveDpd, opts.source.subarray(0x110000, 0x111000))) {
+          throw new Error('Loaded source ROM does not belong to this physical device (Boot/PRAM or DPD mismatch).');
+        }
+      }
       const bootPramSha = await sha256Hex(liveBootPram);
       const dpdSha = await sha256Hex(liveDpd);
       const unitFingerprint = `${bootPramSha}:${dpdSha}`;
 
-      // Mandatory full 16 MiB pre-flash live backup on every preflight
+      // Mandatory full 16 MiB live backup (fast-reuse via on-device 256-block CRC check if identical)
       let backupBytes = null;
-      let backupSha, savesSha;
-      {
+      let reusedBackup = false;
+      if (opts.knownBackup && opts.knownBackup.length === FLASH_SIZE && this.info.fast_write) {
+        onProgress?.({ phase: 'preflight', done: 1, total: 4, message: 'Checking if live flash matches current session backup (on-device CRC)...' });
+        const chk = await this.verifyAllBlocksCrc(opts.knownBackup, onProgress, shouldCancel, 'Checking session backup match');
+        if (chk.ok) {
+          backupBytes = new Uint8Array(opts.knownBackup);
+          reusedBackup = true;
+        }
+      }
+      if (!backupBytes) {
         onProgress?.({ phase: 'backup', done: 0, total: FLASH_SIZE, message: 'Capturing mandatory 16 MiB pre-flash live backup...' });
         backupBytes = await this.dump(onProgress, shouldCancel);
         if (backupBytes.length !== FLASH_SIZE || String.fromCharCode(...backupBytes.subarray(0, 8)) !== 'SONIXDEV') {
           throw new Error('Mandatory pre-flash backup failed validation (invalid header or size).');
         }
-        const bkBootSha = await sha256Hex(backupBytes.subarray(0x000000, 0x011000));
-        const bkDpdSha = await sha256Hex(backupBytes.subarray(0x110000, 0x111000));
-        if (bkBootSha !== bootPramSha || bkDpdSha !== dpdSha) {
-          throw new Error('Mandatory pre-flash backup Boot/PRAM or DPD hash did not match live preflight read. Refusing to continue.');
-        }
-        backupSha = await sha256Hex(backupBytes);
-        savesSha = await sha256Hex(backupBytes.subarray(SAVE_AREA_START, FLASH_SIZE));
       }
+      const bkBootSha = await sha256Hex(backupBytes.subarray(0x000000, 0x011000));
+      const bkDpdSha = await sha256Hex(backupBytes.subarray(0x110000, 0x111000));
+      if (bkBootSha !== bootPramSha || bkDpdSha !== dpdSha) {
+        throw new Error('Mandatory pre-flash backup Boot/PRAM or DPD hash did not match live preflight read. Refusing to continue.');
+      }
+      const backupSha = await sha256Hex(backupBytes);
+      const savesSha = await sha256Hex(backupBytes.subarray(SAVE_AREA_START, FLASH_SIZE));
+
+      // Always splice live Saves (0xD29000..0xFFFFFF) into the target image so upgrades from an earlier
+      // same-device stock dump preserve the latest live save data without ever scheduling save sectors.
+      const candidateSha = await sha256Hex(rom);
+      const targetRom = new Uint8Array(rom);
+      if (keepSaves) {
+        targetRom.set(backupBytes.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
+      }
+
       const scanEnd = keepSaves ? SAVE_AREA_START : FLASH_SIZE;
-      if (!opts.source || !bytesEqual(backupBytes, opts.source))
-        throw new Error('The input differs from live flash. Dump this device again and rebuild from that dump.');
-      const order = planSectors(backupBytes, rom);
-      rom = new Uint8Array(rom);
-      const imageSha = await sha256Hex(rom);
+      const order = planSectors(backupBytes, targetRom);
+      const imageSha = await sha256Hex(targetRom);
       return {
         device: { ...this.info },
+        candidate_sha256: candidateSha,
         image_sha256: imageSha,
+        target_rom: targetRom,
         unit_fingerprint: unitFingerprint,
         backup_sha256: backupSha,
         backup_bytes: backupBytes,
+        reused_backup: reusedBackup,
         only_changed: onlyChanged,
         keep_saves: keepSaves,
         order,
@@ -911,23 +968,33 @@
         throw new Error('Save preservation is mandatory in Studio and cannot be disabled.');
       }
 
-      rom = new Uint8Array(rom);
-      const imageSha = await sha256Hex(rom);
+      const candidateRom = new Uint8Array(rom);
+      const candidateSha = await sha256Hex(candidateRom);
       const plan = opts.plan;
-      if (!plan || plan.image_sha256 !== imageSha) throw new Error('Stale preflight plan or missing backup.');
+      const planMatchesCandidate = plan && (plan.candidate_sha256 === candidateSha || plan.image_sha256 === candidateSha);
+      if (!planMatchesCandidate) throw new Error('Stale preflight plan or missing backup.');
       if (!verifyAfter || !keepSaves || !plan.only_changed || !opts.diskBackup) throw new Error('Verified disk backup and delta verification required.');
       const disk = new Uint8Array(opts.diskBackup);
       if (disk.length !== FLASH_SIZE || await sha256Hex(disk) !== plan.backup_sha256)
         throw new Error('Backup file does not match preflight.');
       checkDevice(this.info);
-      const live = await this.dump(onProgress, shouldCancel);
-      if (!bytesEqual(live, disk)) throw new Error('Device contents changed after preflight. No writes allowed.');
       if (plan.device.jedec_id !== this.info.jedec_id || plan.device.edition_id !== this.info.edition_id)
         throw new Error('Device identity changed. Run preflight again.');
-      const order = planSectors(live, rom);
-      if (order.length !== plan.order.length || order.some((s,i) => s !== plan.order[i]))
+
+      const targetRom = plan.target_rom ? new Uint8Array(plan.target_rom) : new Uint8Array(candidateRom);
+      if (keepSaves) targetRom.set(disk.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
+      const imageSha = await sha256Hex(targetRom);
+      if (plan.image_sha256 !== imageSha) throw new Error('Stale preflight target hash. Run preflight again.');
+
+      // Fast on-device 256-block CRC check (~3s) confirms live flash has not changed since preflight backup
+      const preCheck = await this.verifyAllBlocksCrc(disk, onProgress, shouldCancel, 'Confirming live flash unchanged');
+      if (!preCheck.ok) {
+        throw new Error(`Device contents changed after preflight (mismatch at ${hexAddr(preCheck.firstBadAddr)}). No writes allowed.`);
+      }
+
+      const order = planSectors(disk, targetRom);
+      if (order.length !== plan.order.length || order.some((s, i) => s !== plan.order[i]))
         throw new Error('Sector order changed. Preflight again.');
-      const scanEnd = keepSaves ? SAVE_AREA_START : FLASH_SIZE;
       const sectorsSkipped = plan.sectors_skipped;
       const sectorsKeptSaves = keepSaves ? Math.floor((FLASH_SIZE - SAVE_AREA_START) / SECTOR) : 0;
 
@@ -972,8 +1039,8 @@
       }
 
       const begin = new Uint8Array(36);
-      begin.set(await sha256(rom), 0);
-      w32(begin, 32, crc32(rom));
+      begin.set(await sha256(targetRom), 0);
+      w32(begin, 32, crc32(targetRom));
       const beginRep = await this.link.request(CMD_WRITE_BEGIN, 0, begin, 15000);
       if (beginRep.status !== 0) throw new Error(`CMD_WRITE_BEGIN rejected (status ${beginRep.status}).`);
 
@@ -982,9 +1049,9 @@
           throw new Error(`Write cancelled after ${i}/${order.length} sectors! Keep device powered on; inspect flash state before next write.`);
         }
         const s = order[i];
-        const data = rom.slice(s, s + SECTOR);
+        const data = targetRom.slice(s, s + SECTOR);
         await this.putSector(s, data, true, onProgress);
-        if (!bytesEqual(await this.read(s, SECTOR),data))
+        if (!bytesEqual(await this.read(s, SECTOR), data))
           throw new Error('Immediate readback mismatch at ' + hexAddr(s) + '. Stop and keep power on.');
 
         onProgress?.({
@@ -998,32 +1065,18 @@
       let verifiedBlocks = 0;
       let verifiedWrittenSectors = 0;
       if (verifyAfter) {
-        for (let off = 0; off < scanEnd; off += BLOCK64) {
-          const blen = Math.min(BLOCK64, scanEnd - off);
-          if (this.info.fast_write && blen === BLOCK64) {
-            const mask = await this.compareSectors(rom, off);
-            if (mask) {
-              let bad = off;
-              for (let i = 0; i < 16; i++) if (mask & (1 << i)) { bad = off + i * SECTOR; break; }
-              throw new Error(`Post-flash CRC verification failed at ${hexAddr(bad)}! Keep device powered on; do not boot.`);
-            }
-          } else if ((await this.crc(off, blen)) !== crc32(rom, off, blen)) {
-            throw new Error(`Post-flash CRC verification failed at ${hexAddr(off)}! Keep device powered on; do not boot.`);
-          }
-          verifiedBlocks++;
-          onProgress?.({
-            phase: 'verify',
-            done: off + blen,
-            total: scanEnd,
-            message: `Verifying CRCs (${verifiedBlocks}/${Math.ceil(scanEnd / BLOCK64)})...`,
-          });
+        // Full 16 MiB (256 x 64 KiB) on-device CRC-32 verification (~3s)
+        const postCrc = await this.verifyAllBlocksCrc(targetRom, onProgress, shouldCancel, 'Verifying full 16 MiB CRCs');
+        if (!postCrc.ok) {
+          throw new Error(`Post-flash CRC verification failed at ${hexAddr(postCrc.firstBadAddr)}! Keep device powered on; do not boot.`);
         }
+        verifiedBlocks = postCrc.checkedBlocks;
 
         // Independent full byte-for-byte readback of every written sector
         for (let i = 0; i < order.length; i++) {
           const s = order[i];
           const rb = await this.read(s, SECTOR);
-          if (!bytesEqual(rb, rom.subarray(s, s + SECTOR))) {
+          if (!bytesEqual(rb, targetRom.subarray(s, s + SECTOR))) {
             throw new Error(`Post-flash sector readback mismatch at ${hexAddr(s)}! Keep device powered on; do not boot.`);
           }
           verifiedWrittenSectors++;
@@ -1048,8 +1101,6 @@
         throw new Error('CRITICAL: Post-write Saves (0xD29000–0xFFFFFF) SHA-256 changed! Do NOT power-cycle; restore backup immediately.');
       }
 
-      const finalBytes = await this.dump(onProgress, shouldCancel);
-      if (!bytesEqual(finalBytes, rom)) throw new Error('Full 16 MiB readback differs. Keep power on.');
       const finRep = await this.link.request(CMD_WRITE_FINISH, 0, undefined, 15000);
       if (finRep.status !== 0) throw new Error(`CMD_WRITE_FINISH rejected (status ${finRep.status}).`);
 
@@ -1086,50 +1137,69 @@
     return navigator.serial.requestPort();
   }
 
-  async function speedUp(link, dev, io) {
-    if (!io.setBaud || io.baud === FAST_BAUD || !dev.info || !(dev.info.capabilities & CAP_SET_BAUD)) return false;
-    try {
-      await link.request(CMD_SET_BAUD, 0, u32le(FAST_BAUD_DIV), 1500);
-    } catch (e) {
-      if (!(e instanceof TimeoutError)) throw e;
-      return false;
-    }
+  async function speedUp(link, dev, io, onProgress) {
+    if (!io.setBaud || !dev.info || !(dev.info.capabilities & CAP_SET_BAUD)) return false;
+    const tiers = sessionBestBaud
+      ? BAUD_TIERS.filter((t) => t.baud <= sessionBestBaud)
+      : BAUD_TIERS;
+    for (const tier of tiers) {
+      if (io.baud === tier.baud) {
+        dev.info.baud_rate = tier.baud;
+        sessionBestBaud = tier.baud;
+        return true;
+      }
+      onProgress?.({ phase: 'connect', done: 0, total: 1, message: `Negotiating ${tier.baud.toLocaleString()} baud...` });
+      try {
+        await link.request(CMD_SET_BAUD, 0, u32le(tier.div), 1500);
+      } catch (e) {
+        if (!(e instanceof TimeoutError)) continue;
+        return false;
+      }
 
-    await sleep(30);
-    let switched = false;
-    try {
-      await io.setBaud(FAST_BAUD);
-      switched = true;
-    } catch (_) {
-      try { await io.setBaud(BAUD); } catch (_) {}
-    }
-    link.clear();
+      await sleep(30);
+      let switched = false;
+      try {
+        await io.setBaud(tier.baud);
+        switched = true;
+      } catch (_) {
+        try { await io.setBaud(BAUD); } catch (_) {}
+      }
+      link.clear();
 
-    if (switched) {
-      for (let t = 0; t < 2; t++) {
+      if (switched) {
+        for (let t = 0; t < 2; t++) {
+          try {
+            await dev.hello(900);
+            dev.info.baud_rate = tier.baud;
+            sessionBestBaud = tier.baud;
+            return true;
+          } catch (e) {
+            if (!(e instanceof TimeoutError)) throw e;
+          }
+        }
+        try { await io.setBaud(BAUD); } catch (_) {}
+        link.clear();
+      }
+
+      // Wait for flashapp.bin's ~3s trial timer to revert back to 460800 before trying next lower tier
+      const end = Date.now() + 8000;
+      let recovered = false;
+      while (Date.now() < end) {
         try {
           await dev.hello(1200);
-          dev.info.baud_rate = FAST_BAUD;
-          return true;
+          dev.info.baud_rate = BAUD;
+          recovered = true;
+          break;
         } catch (e) {
           if (!(e instanceof TimeoutError)) throw e;
         }
       }
-      try { await io.setBaud(BAUD); } catch (_) {}
-      link.clear();
-    }
-
-    const end = Date.now() + 12000;
-    for (;;) {
-      try {
-        await dev.hello(1800);
-        dev.info.baud_rate = BAUD;
-        return false;
-      } catch (e) {
-        if (!(e instanceof TimeoutError)) throw e;
-        if (Date.now() > end) throw new Error('Flasher did not answer after fast-baud fallback. Power-cycle and retry.');
+      if (!recovered) {
+        throw new Error('Flasher did not answer after baud fallback. Power-cycle and retry.');
       }
     }
+    sessionBestBaud = BAUD;
+    return false;
   }
 
   async function connectWebSerial(onProgress, shouldCancel, selectedPort) {
@@ -1138,29 +1208,39 @@
     const link = new Link(io);
     const dev = new WebParadiseDevice(io, link);
     try {
-      onProgress?.({ phase: 'connect', done: 0, total: 1, message: 'Probing connected Paradise at 460800 baud...' });
-      try {
-        await dev.hello(2000);
-        await speedUp(link, dev, io);
-        return dev;
-      } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
-
-      // The applet may still be at 921600 baud from an earlier session.
-      let fastPortOpen = false;
-      try {
-        await io.setBaud(FAST_BAUD);
-        fastPortOpen = true;
-      } catch (_) {
-        // Adapters that reject the optional rate can still use the download screen.
+      // Probe if RAM flasher is already running (check cached fast baud first, then 460800, then fast tiers)
+      const probeOrder = [];
+      if (sessionBestBaud && sessionBestBaud !== BAUD) probeOrder.push(sessionBestBaud);
+      probeOrder.push(BAUD);
+      for (const t of BAUD_TIERS) {
+        if (!probeOrder.includes(t.baud)) probeOrder.push(t.baud);
       }
-      if (fastPortOpen) {
+
+      for (const rate of probeOrder) {
+        if (shouldCancel?.()) throw new Error('Cancelled.');
+        onProgress?.({ phase: 'connect', done: 0, total: 1, message: `Probing connected Paradise at ${rate.toLocaleString()} baud...` });
+        let opened = true;
+        if (io.baud !== rate) {
+          try {
+            await io.setBaud(rate);
+          } catch (_) {
+            opened = false;
+          }
+        }
+        if (!opened) continue;
         link.clear();
         try {
-          await dev.hello(1500);
-          dev.info.baud_rate = FAST_BAUD;
+          await dev.hello(rate === BAUD ? 1500 : 900);
+          dev.info.baud_rate = rate;
+          if (rate === BAUD) {
+            await speedUp(link, dev, io, onProgress);
+          } else {
+            sessionBestBaud = rate;
+          }
           return dev;
         } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
+
       await io.setBaud(BAUD);
       link.clear();
 
@@ -1182,19 +1262,19 @@
       }
       if (!ok) {
         if (io.rx === 0) {
-          throw new Error('No data received from USB-UART adapter. Put Paradise on the CONNECTION download screen and check TX/RX/GND wiring.');
+          throw new Error('No data received from USB-UART adapter. Open Planet -> CONNECTION -> DOWNLOAD on your Paradise and check TX/RX/GND wiring.');
         }
         throw new Error(`Received ${io.rx} unreadable bytes (${io.rxHead}). Check TX/RX swap and adapter driver.`);
       }
 
       const appBin = await loadFlashAppBinary();
-      if (appBin.length !== 33240 || await sha256Hex(appBin) !== '837c6eca7eab0627f872538d34758eb43d3c346d040da9cf3d3f44a3ebb468c2')
+      if (appBin.length !== FLASHAPP_EXPECTED_LEN || await sha256Hex(appBin) !== FLASHAPP_EXPECTED_SHA256)
         throw Error('Unexpected RAM flasher. Load cancelled.');
       const pdlo = buildPdlo(appBin);
       link.clear();
       await link.writeLine('PKT ' + pdlo.length);
       const ack = await link.waitLine(4000).catch(() => '');
-      if (!ack.startsWith('ACK')) throw new Error('Device did not ACK PKT header — check CONNECTION screen.');
+      if (!ack.startsWith('ACK')) throw new Error('Device did not ACK PKT header — confirm the Paradise is on the CONNECTION -> DOWNLOAD screen.');
 
       let idx = 0, guard = 0;
       while (idx * CHUNK < pdlo.length) {
@@ -1210,7 +1290,7 @@
             phase: 'load',
             done: Math.min(idx * CHUNK, pdlo.length),
             total: pdlo.length,
-            message: `Loading RAM flasher (${idx}/17)...`,
+            message: `Loading Paradise Eco RAM flasher (${idx}/17)...`,
           });
         } else if (r.startsWith('ENQ')) {
           const e = parseInt(r.slice(3), 10);
@@ -1226,7 +1306,7 @@
       for (let t = 0; t < 4; t++) {
         try {
           await dev.hello(4000);
-          await speedUp(link, dev, io);
+          await speedUp(link, dev, io, onProgress);
           return dev;
         } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
@@ -1239,6 +1319,7 @@
 
   root.ParadiseEcoFlash = {
     isSupported: () => typeof navigator !== 'undefined' && 'serial' in navigator,
+    resetSessionBaud: () => { sessionBestBaud = null; },
     connectWebSerial,
     requestWebSerialPort,
     planSectors, WebParadiseDevice,

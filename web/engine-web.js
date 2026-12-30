@@ -111,7 +111,7 @@
   const ECO_PAYLOAD_EXPECTED_LEN = 10376;
   const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
   const ECO_PAYLOAD_EXPECTED_VER = 10;
-  const ECO_PAYLOAD_EXPECTED_SHA256 = '3faf1a7e5168b8052600feba438d3ca33da835414f600fa0f3a1822105d1bd72';
+  const ECO_PAYLOAD_EXPECTED_SHA256 = 'b38262c45ac40179db996b7378dab094e4874f553de1234e038c752720f5d3a2';
 
   const QOL_F_WAKE_FIX = 1 << 0;
   const QOL_F_AUTO_SITTER = 1 << 1;
@@ -174,7 +174,7 @@
       return cachedPayload;
     }
     let lastIntegrityErr = null;
-    for (const url of ['./assets/eco_payload.bin?v=1.6.0', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    for (const url of ['./assets/eco_payload.bin?v=1.6.1', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {

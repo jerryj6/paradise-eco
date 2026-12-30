@@ -19,7 +19,11 @@ pub const FLASHAPP_BIN: &[u8] = include_bytes!("../../../firmware/flashapp.bin")
 
 pub const UART_BAUD: u32 = 460_800;
 pub const UART_FAST_BAUD: u32 = 921_600;
-const UART_FAST_BAUD_DIV: u32 = 13;
+const UART_BAUD_TIERS: &[(u32, u32)] = &[
+    (2_000_000, 6),
+    (1_500_000, 8),
+    (921_600, 13),
+];
 const SECTOR: usize = 0x1000;
 const BLOCK64: usize = 0x10000;
 const IMAGE_SIZE: usize = 0x10000;
@@ -814,50 +818,59 @@ impl ParadiseDevice {
     }
 
     fn negotiate_fast_baud(&mut self) -> Result<bool> {
-        if self.link.baud == UART_FAST_BAUD || (self.info.capabilities & CAP_SET_BAUD) == 0 {
+        if (self.info.capabilities & CAP_SET_BAUD) == 0 {
             return Ok(false);
         }
-        let Ok(Some(_)) = self.link.request(
-            CMD_SET_BAUD,
-            0,
-            &UART_FAST_BAUD_DIV.to_le_bytes(),
-            Duration::from_millis(1500),
-        ) else {
-            return Ok(false);
-        };
+        for &(baud, div) in UART_BAUD_TIERS {
+            if self.link.baud == baud {
+                self.info.baud_rate = baud;
+                return Ok(true);
+            }
+            let Ok(Some(_)) = self.link.request(
+                CMD_SET_BAUD,
+                0,
+                &div.to_le_bytes(),
+                Duration::from_millis(1500),
+            ) else {
+                continue;
+            };
 
-        std::thread::sleep(Duration::from_millis(30));
-        let switched = self.link.set_baud(UART_FAST_BAUD).is_ok();
-        self.link.clear();
-        if switched {
-            for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(30));
+            let switched = self.link.set_baud(baud).is_ok();
+            self.link.clear();
+            if switched {
+                for _ in 0..2 {
+                    if Self::try_hello(&mut self.link, Duration::from_millis(900), self.info.app_loaded)?
+                        .is_some()
+                    {
+                        self.info.baud_rate = baud;
+                        return Ok(true);
+                    }
+                }
+                let _ = self.link.set_baud(UART_BAUD);
+                self.link.clear();
+            } else {
+                let _ = self.link.set_baud(UART_BAUD);
+            }
+
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut recovered = false;
+            while Instant::now() < deadline {
                 if Self::try_hello(&mut self.link, Duration::from_millis(1200), self.info.app_loaded)?
                     .is_some()
                 {
-                    self.info.baud_rate = UART_FAST_BAUD;
-                    return Ok(true);
+                    self.info.baud_rate = UART_BAUD;
+                    recovered = true;
+                    break;
                 }
             }
-            let _ = self.link.set_baud(UART_BAUD);
-            self.link.clear();
-        } else {
-            let _ = self.link.set_baud(UART_BAUD);
-        }
-
-        let deadline = Instant::now() + Duration::from_secs(12);
-        loop {
-            if Self::try_hello(&mut self.link, Duration::from_millis(1800), self.info.app_loaded)?
-                .is_some()
-            {
-                self.info.baud_rate = UART_BAUD;
-                return Ok(false);
-            }
-            if Instant::now() >= deadline {
+            if !recovered {
                 return Err(EcoError::Uart(
                     "Flasher did not answer after fast-baud fallback. Power-cycle and retry.".into(),
                 ));
             }
         }
+        Ok(false)
     }
 
     fn finalize_connection(&mut self) -> Result<()> {
@@ -885,18 +898,20 @@ impl ParadiseDevice {
             return Ok(dev);
         }
 
-        // The applet can still be at the faster rate from an earlier session.
-        if link.set_baud(UART_FAST_BAUD).is_ok() {
-            link.clear();
-            if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(1500), false)? {
-                let mut dev = Self { link, info };
-                dev.info.baud_rate = UART_FAST_BAUD;
-                dev.detect_live_edition();
-                return Ok(dev);
+        // The applet can still be at a faster rate from an earlier session.
+        for &(baud, _) in UART_BAUD_TIERS {
+            if link.set_baud(baud).is_ok() {
+                link.clear();
+                if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(900), false)? {
+                    let mut dev = Self { link, info };
+                    dev.info.baud_rate = baud;
+                    dev.detect_live_edition();
+                    return Ok(dev);
+                }
             }
-            let _ = link.set_baud(UART_BAUD);
-            link.clear();
         }
+        let _ = link.set_baud(UART_BAUD);
+        link.clear();
 
         // 2. Probe Paradise download screen ("CONNECTION")
         let mut answered = false;
@@ -2155,7 +2170,7 @@ mod tests {
 
     #[test]
     fn pdlo_header_and_flashapp_embedded() {
-        assert_eq!(FLASHAPP_BIN.len(), 33_240);
+        assert_eq!(FLASHAPP_BIN.len(), 32_988);
         let pdlo = build_pdlo(FLASHAPP_BIN);
         assert_eq!(pdlo.len(), 16 + IMAGE_SIZE);
         let (_, _, xor_mask) = derive_link_values();

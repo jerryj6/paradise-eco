@@ -121,6 +121,10 @@
     dialogRunDump: document.getElementById('dialog-run-dump'),
     dialogRunPreflight: document.getElementById('dialog-run-preflight'),
     dialogRunFlash: document.getElementById('dialog-run-flash'),
+    uartStepper: document.getElementById('uart-stepper'),
+    step1: document.getElementById('step-1'),
+    step2: document.getElementById('step-2'),
+    step3: document.getElementById('step-3'),
   };
 
   /* ---- Live Flash Space & Hardware Settings ---- */
@@ -234,8 +238,9 @@
     if (!hasValidBuiltArtifact() || !state.preflightPlan) return false;
     const p = state.preflightPlan;
     const bk = state.liveBackups.get(p.unit_fingerprint);
+    const matchesArtifact = p.candidate_sha256 === state.builtArtifact.outputSha256 || p.image_sha256 === state.builtArtifact.outputSha256;
     return Boolean(
-      p.sectors_to_write > 0 && p.image_sha256 === state.builtArtifact.outputSha256 &&
+      p.sectors_to_write > 0 && matchesArtifact &&
       p.only_changed === el.uartOnlyChanged.checked &&
       p.backup_sha256 &&
       bk &&
@@ -275,19 +280,40 @@
     return fp ? (state.liveBackups.get(fp) || null) : null;
   }
 
+  function updateUartStepper() {
+    if (!el.uartStepper) return;
+    const canFlash = canFlashInStudio();
+    el.uartStepper.hidden = !canFlash;
+    if (!canFlash) return;
+    const plan = state.preflightPlan;
+    const bk = currentUnitBackup();
+    const s1Done = Boolean(plan);
+    const s2Done = Boolean(plan && (plan.sectors_to_write === 0 || (bk && bk.savedToDisk && bk.sha256 === plan.backup_sha256)));
+    const setCls = (node, stateName) => {
+      if (!node) return;
+      node.classList.toggle('done', stateName === 'done');
+      node.classList.toggle('active', stateName === 'active');
+    };
+    setCls(el.step1, s1Done ? 'done' : 'active');
+    setCls(el.step2, s2Done ? 'done' : (s1Done ? 'active' : ''));
+    setCls(el.step3, s2Done && plan.sectors_to_write > 0 ? 'active' : (s2Done ? 'done' : ''));
+  }
+
   function renderPreflightBox() {
     const plan = state.preflightPlan;
     const backup = currentUnitBackup();
-    document.getElementById('verify-row').hidden = !plan?.sectors_to_write || isTauri;
+    const needsVerify = Boolean(plan?.sectors_to_write && !isTauri && !(backup?.savedToDisk && backup?.sha256 === plan.backup_sha256));
+    document.getElementById('verify-row').hidden = !needsVerify;
     el.btnDownloadBackup.hidden = !backup;
+    updateUartStepper();
     if (!plan) {
       if (backup) {
-        const diskLabel = backup.savedToDisk ? 'Saved to disk' : 'Available to download';
+        const diskLabel = backup.savedToDisk ? 'Saved & verified on disk' : 'Captured in session';
         el.uartPreflightBox.hidden = false;
         el.uartPreflightDetails.textContent =
-          `Retained Pre-Flash Backup: ${backup.filename} (${diskLabel})\n` +
-          `Backup SHA-256:            ${backup.sha256}\n` +
-          `Preflight Plan:            Run "1. Preflight & Backup" for current build settings.`;
+          `Session Backup:    ${backup.filename} (${diskLabel})\n` +
+          `Backup SHA-256:    ${backup.sha256}\n` +
+          `Next Step:         Click "1. Preflight & Backup" to inspect live flash & compute exact delta sectors.`;
       } else {
         el.uartPreflightBox.hidden = true;
         el.uartPreflightDetails.textContent = '';
@@ -297,14 +323,18 @@
     const ranges = plan.written_ranges.length
       ? plan.written_ranges.map((r) => `${r.region} ${r.label}`).join(', ')
       : 'None (device already matches candidate image)';
+    const bkStatus = backup?.savedToDisk && backup?.sha256 === plan.backup_sha256
+      ? 'Verified on disk ✓'
+      : 'Awaiting Step 2 file confirmation';
+    const bkMode = plan.reused_backup ? ' (CRC-matched session backup, skipped re-dump)' : '';
     el.uartPreflightBox.hidden = false;
     el.uartPreflightDetails.textContent =
-      `Live Device:       ${plan.device.edition_name} (Wave ${plan.device.wave}, JEDEC 0x${(plan.device.jedec_id >>> 0).toString(16).toUpperCase()}, 16 MiB @ ${plan.device.baud_rate} baud)\n` +
-      `Candidate SHA-256: ${plan.image_sha256}\n` +
-      `Backup SHA-256:    ${plan.backup_sha256}\n` +
+      `Live Device:       ${plan.device.edition_name} (Wave ${plan.device.wave}, JEDEC 0x${(plan.device.jedec_id >>> 0).toString(16).toUpperCase()}, 16 MiB @ ${Number(plan.device.baud_rate).toLocaleString()} baud)\n` +
+      `Target SHA-256:    ${plan.image_sha256}\n` +
+      `Backup SHA-256:    ${plan.backup_sha256}${bkMode}\n` +
       `Protected Before:  Boot/PRAM ${plan.protected_before.boot_pram_sha256.slice(0, 16)}… | DPD ${plan.protected_before.dpd_sha256.slice(0, 16)}… | Saves ${plan.protected_before.saves_sha256.slice(0, 16)}…\n` +
       `Write Plan:        ${plan.sectors_to_write} writable sector(s), ${plan.sectors_skipped} skipped, ${plan.protected_scheduled} protected scheduled\n` +
-      `Backup file:       ${backup?.savedToDisk ? 'Verified' : 'Awaiting file verification'}\n` +
+      `Backup file:       ${bkStatus}\n` +
       (plan.order ? `Changes:           ${plan.order.filter(off => off < 0x110000).length} code sectors, ${plan.order.filter(off => off >= 0x111000).length} asset sectors\n` : '') +
       `Target Ranges:     ${ranges}`;
   }
@@ -863,8 +893,10 @@
           throw connErr;
         }
         try {
+          const existingBk = state.romUnitFingerprint ? state.liveBackups.get(state.romUnitFingerprint) : null;
           plan = await dev.preflight(artifact.patchedBytes, {
             source: state.romBytes,
+            knownBackup: existingBk?.bytes || null,
             studio: true,
             only_changed: onlyChanged,
             keep_saves: true,
@@ -876,14 +908,13 @@
       }
 
       let unitBk = state.liveBackups.get(plan.unit_fingerprint) || null;
-      if (capturedBackupBytes) {
+      const alreadyVerifiedSameBackup = Boolean(unitBk && unitBk.sha256 === plan.backup_sha256 && unitBk.savedToDisk);
+      if (capturedBackupBytes && !alreadyVerifiedSameBackup) {
         unitBk = await recordLiveBackup(capturedBackupBytes, plan.device.edition_name, false);
       }
       if (!unitBk || unitBk.sha256 !== plan.backup_sha256) {
         throw new Error('Verified 16 MiB pre-flash backup missing for this device. Re-run Preflight.');
       }
-      if (unitBk.sha256 !== state.inspection.sha256)
-        throw new Error('The live image changed. Load a fresh device dump and rebuild.');
       if (!unitBk.savedToDisk) {
         setUartLog('Saving mandatory 16 MiB pre-flash backup to disk before unlocking Flash...');
         const savedOk = await savePatchedRom(unitBk.bytes, unitBk.filename);
@@ -896,11 +927,14 @@
       state.preflightPlan = plan;
       renderPreflightBox();
       if (plan.sectors_to_write === 0) {
-        setUartLog('No sectors changed. No flash is necessary.', 'success');
+        setUartLog('No sectors changed — device already matches this build. No flash needed.', 'success');
         return;
       }
-      setUartLog(isTauri ? 'Backup verified. Review the sector plan before flashing.' :
-        'Preflight complete. Reopen the downloaded backup in step 2. If needed, use Save Pre-Flash Backup above.');
+      if (unitBk.savedToDisk) {
+        setUartLog(`Preflight complete (${plan.sectors_to_write} sector(s) to write @ ${Number(plan.device.baud_rate).toLocaleString()} baud). Ready for Step 3: Flash Verified Plan.`, 'success');
+      } else {
+        setUartLog(`Preflight complete (${plan.sectors_to_write} sector(s) to write @ ${Number(plan.device.baud_rate).toLocaleString()} baud). Step 2: select the downloaded PreFlashBackup_*.bin file above to unlock Flash.`);
+      }
     } catch (err) {
       state.preflightPlan = null;
       renderPreflightBox();
@@ -967,10 +1001,10 @@
       }
       const secs = (report.elapsed_ms / 1000).toFixed(1);
       const summary =
-        `✓ WRITE VERIFIED on ${report.device.edition_name} in ${secs}s ` +
+        `✓ WRITE VERIFIED on ${report.device.edition_name} in ${secs}s @ ${Number(report.device.baud_rate).toLocaleString()} baud ` +
         `(${report.sectors_written} written & read back byte-identical, ${report.verified_blocks} 64KB blocks CRC-verified; ` +
         `Boot/PRAM, DPD & Saves 0xD29000–0xFFFFFF pre/post SHA-256 hashes MATCHED). ` +
-        'NOT YET BOOT-VERIFIED: power-cycle device and choose CONTINUE to confirm boot and save load.';
+        'Hold C on your Paradise (or power-cycle) and choose CONTINUE to confirm boot and save load.';
       setUartLog(summary, 'success');
       setStatus(summary, 'success');
       // Invalidate old preflight plan after write completes so any future write re-preflights live flash
@@ -1195,6 +1229,7 @@
       navigator.serial.addEventListener('disconnect', (ev) => {
         if (!state.selectedSerialPort || ev.target === state.selectedSerialPort) {
           state.selectedSerialPort = null;
+          window.ParadiseEcoFlash?.resetSessionBaud?.();
           if (!state.uartBusy) {
             state.preflightPlan = null;
             renderPreflightBox();

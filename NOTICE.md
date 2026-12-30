@@ -4,11 +4,11 @@
 
 ## Upstream GPL-3.0 Components
 
-- **`firmware/flashapp.bin` and PAU1 / PDLO UART Flasher Protocol**
-  - Upstream project: [mameise/Paramix-Studio](https://github.com/mameise/Paramix-Studio) v1.7.7 (`flash/flashapp.bin`, `src/flash.js`)
-  - Author: mameise
+- **`firmware/flashapp.bin` (`firmware/flashapp_src/`) and PAU1 / PDLO UART Flasher Protocol**
+  - Upstream project: [mameise/Paramix-Studio](https://github.com/mameise/Paramix-Studio) v1.7.7 (`flash/src/`, `src/flash.js`)
+  - Author: mameise (modified for Paradise Eco: English on-device UI graphics & `.` decimal voltage formatting; full corresponding C/Python source included in `firmware/flashapp_src/` and `firmware/build_flashapp.sh`)
   - License: GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
-  - Role in Paradise Eco: Loaded solely into volatile device PRAM via the Tamagotchi Paradise `CONNECTION` download screen to dump 16 MiB SPI flash images and perform CRC-verified delta sector writes without risking Boot Header or Save corruption.
+  - Role in Paradise Eco: Loaded solely into volatile device PRAM via the Tamagotchi Paradise `CONNECTION → DOWNLOAD` screen to dump 16 MiB SPI flash images and perform CRC-verified delta sector writes without risking Boot Header or Save corruption.
 
 ## Clean-Room Components (Original)
 

@@ -297,7 +297,7 @@
   <!-- Native Modal Dialog for USB-UART Dump / Flash / Wiring Guide -->
   <dialog id="uart-dialog" closedby="any" aria-labelledby="uart-dialog-title">
     <div class="dialog-head">
-      <h1 id="uart-dialog-title">USB-UART Connection (460800/921600 baud)</h1>
+      <h1 id="uart-dialog-title">USB-UART Connection (Auto up to 2M baud)</h1>
       <form method="dialog">
         <button type="submit" value="close" class="dialog-close" aria-label="Close UART dialog">✕</button>
       </form>
@@ -305,13 +305,28 @@
 
     <div class="dialog-body">
       <div class="wiring-box">
-        <div class="wiring-title">3-Wire Top-Prong Connection Guide</div>
+        <div class="wiring-title">How to Connect Your Tamagotchi Paradise</div>
         <ol class="wiring-steps">
-          <li>Connect a 3.3V USB-UART adapter (CP2102 / FT232 / CH340) to the top 2-prong / GND pads: <strong>TX → RX</strong>, <strong>RX → TX</strong>, <strong>GND → GND</strong>.</li>
-          <li>On your Tamagotchi Paradise, hold <strong>A + B</strong> while resetting (or open <em>CONNECTION</em> download mode) until the download screen appears.</li>
-          <li>Select your serial port below. Paradise Eco loads the flasher into RAM. Keep the device powered and connected until verification finishes.</li>
+          <li>Wire your 3.3V USB-UART adapter (CH340 / FT232 / CP2102) to the top connector: <strong>TX → RX</strong>, <strong>RX → TX</strong>, <strong>GND → GND</strong>.</li>
+          <li>On your Paradise, go to the <strong>Planet / Tama Lab</strong> screen → press <strong>A</strong> → <strong>CONNECTION</strong> → <strong>DOWNLOAD</strong> (confirm so the Download screen stays open).</li>
+          <li>Follow the highlighted step below. Paradise Eco loads the English <em>Paradise Eco Flash Tool</em> into temporary RAM and negotiates up to <strong>2,000,000 baud</strong> automatically.</li>
         </ol>
       </div>
+
+      <ol class="uart-stepper" id="uart-stepper" aria-label="Flashing steps">
+        <li class="uart-step active" id="step-1">
+          <span class="step-num">1</span>
+          <span class="step-txt"><strong>Preflight &amp; Backup</strong><small>Verify unit &amp; save 16 MiB backup</small></span>
+        </li>
+        <li class="uart-step" id="step-2">
+          <span class="step-num">2</span>
+          <span class="step-txt"><strong>Confirm Backup File</strong><small>Select saved .bin to prove on disk</small></span>
+        </li>
+        <li class="uart-step" id="step-3">
+          <span class="step-num">3</span>
+          <span class="step-txt"><strong>Flash &amp; Verify</strong><small>Delta write + 16 MiB CRC &amp; save check</small></span>
+        </li>
+      </ol>
 
       <div id="native-port-row" class="port-row" hidden>
         <label for="serial-port-select" class="port-label">Serial Port</label>
@@ -339,7 +354,8 @@
           <button type="button" class="mini-chip" id="btn-download-backup" hidden>⬇ Save Pre-Flash Backup</button>
         </div>
         <pre class="preflight-details" id="uart-preflight-details"></pre>
-        <label id="verify-row" hidden>2. Reopen the 16 MiB backup you just saved to verify it.
+        <label id="verify-row" class="verify-callout" hidden>
+          <span><strong>Step 2 — Verify your saved backup:</strong> pick the 16 MiB <code>PreFlashBackup_*.bin</code> file you just downloaded to unlock Flash.</span>
           <input id="verify-backup" type="file" accept=".bin,application/octet-stream">
         </label>
       </div>
@@ -365,8 +381,8 @@
     </div>
   </dialog>
 
-  <script src="./engine-web.js?v=1.6.0"></script>
-  <script src="./flash-web.js?v=1.6.0.2"></script>
-  <script src="./app.js?v=1.6.0.1"></script>
+  <script src="./engine-web.js?v=1.6.1"></script>
+  <script src="./flash-web.js?v=1.6.1"></script>
+  <script src="./app.js?v=1.6.1"></script>
 </body>
 </html>

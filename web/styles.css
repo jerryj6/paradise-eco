@@ -875,6 +875,86 @@ dialog::backdrop {
   gap: 4px;
 }
 
+.uart-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.uart-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 2px solid #C6D6EA;
+  background: #F6F9FD;
+  color: var(--ink-muted);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.uart-step.active {
+  border-color: var(--ink);
+  background: #FFF7CC;
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
+}
+
+.uart-step.done {
+  border-color: var(--mint);
+  background: #EAFBF3;
+  color: #094D33;
+}
+
+.step-num {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 900;
+  border: 2px solid currentColor;
+  background: #FFF;
+}
+
+.uart-step.done .step-num {
+  background: var(--mint-bright);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.step-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.step-txt small {
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.verify-callout {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px dashed var(--pink-cursor);
+  background: #FFF4FA;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+@media (max-width: 540px) {
+  .uart-stepper { grid-template-columns: 1fr; }
+}
+
 .port-row {
   display: flex;
   flex-direction: column;
