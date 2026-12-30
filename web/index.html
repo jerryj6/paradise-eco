@@ -136,6 +136,7 @@
               <span>
                 <span class="opt-title">Morning Catch-Up Bug Fix</span>
                 <span class="opt-desc">Fixes a stock bug where sleeping past 10:00 AM without manually waking your Tama retroactively drains Hunger &amp; Happiness for 6:00–10:00 AM as if it was awake.</span>
+                <strong class="opt-desc" id="sitter-dependency" hidden>Required by Auto Sitter. Turn off Auto Sitter first to disable this fix.</strong>
               </span>
             </label>
 
@@ -143,7 +144,7 @@
               <input id="opt-qol-auto-sitter" type="checkbox" switch>
               <span>
                 <span class="opt-title">Auto Tama Sitter Menu</span>
-                <span class="opt-desc">Adds SITTER (OFF / 300G / FREE) in Settings → ECO. Automatically books Tama Sitter at morning wake (stage ≥ 3 &amp; healthy) so sleeping in prevents care misses. Switch modes anytime on-device.</span>
+                <span class="opt-desc">Enables Morning Catch-Up and adds SITTER (OFF / 300G / FREE) in Settings → ECO. Automatically books Tama Sitter at morning wake (stage ≥ 3 &amp; healthy) so sleeping in prevents care misses. Switch modes anytime on-device.</span>
               </span>
             </label>
 
@@ -366,6 +367,6 @@
 
   <script src="./engine-web.js?v=1.6.0"></script>
   <script src="./flash-web.js?v=1.6.0"></script>
-  <script src="./app.js?v=1.6.0"></script>
+  <script src="./app.js?v=1.6.0.1"></script>
 </body>
 </html>

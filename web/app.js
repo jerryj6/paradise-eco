@@ -496,7 +496,9 @@
     el.btnQolBalanced.disabled = Boolean(isMylab);
     el.btnQolOff.disabled = Boolean(isMylab);
 
+    el.optQolWakeFix.disabled = isMylab || state.qolAutoSitter;
     el.optQolWakeFix.checked = state.qolWakeFix;
+    document.getElementById('sitter-dependency').hidden = isMylab || !state.qolAutoSitter;
     el.optQolAutoSitter.checked = state.qolAutoSitter;
     el.optQolDayPass.checked = state.qolDayPass;
     el.optQolWakeShift.checked = state.qolWakeShift;
@@ -1127,7 +1129,10 @@
     el.optQolWakeFix.addEventListener('change', () => { state.qolWakeFix = el.optQolWakeFix.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optQolAutoSitter.addEventListener('change', () => {
       state.qolAutoSitter = el.optQolAutoSitter.checked;
-      if (state.qolAutoSitter) ensureFineUiForQol();
+      if (state.qolAutoSitter) {
+        state.qolWakeFix = true;
+        ensureFineUiForQol();
+      }
       invalidateBuildAndPreflight();
       refreshUI();
     });

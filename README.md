@@ -33,7 +33,7 @@ Studio initially preserves the existing archive and language slots. Select a pre
 
 ## Quality of Life (Paradise Wave 1, 2, 3)
 
-Every Paradise Quality-of-Life mod can be toggled on or off individually before flashing in Studio (or applied together with **Balanced Pack** / `--qol-balanced`). Menu-backed options are adjusted directly on the device inside Bandai's native **`SETTINGS -> ECO`** menu and persist across battery pulls and reboots.
+Studio enables Morning Catch-Up with Auto Sitter because bookings can fail without it. When using the CLI, pair `--qol-auto-sitter` with `--qol-wake-fix`. The **Recommended 7** preset and `--qol-balanced` include both. Menu-backed options are adjusted directly on the device inside Bandai's native **`SETTINGS -> ECO`** menu and persist across battery pulls and reboots.
 
 | Feature | CLI Flag | On-Device (`SETTINGS -> ECO`) | What It Does |
 |---|---|---|---|
