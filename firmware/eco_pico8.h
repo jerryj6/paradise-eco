@@ -1569,6 +1569,7 @@ typedef struct {
     int8_t   dial_dir;      /* -1 left, 0 none, +1 right */
     uint8_t  dial_hold;     /* frames to hold L/R momentum per detent */
     uint8_t  btn_latch;     /* live PICO-8 button mask */
+    uint8_t  first_cart;    /* top of the four-row launcher window */
     uint16_t prev_p0;
     uint16_t frame;
     uint8_t controls[7]; /* two dial directions, A, B, click, A+B, hold frames */
@@ -1663,11 +1664,11 @@ static void pico8_app_update(const EcoConfig *c, uint32_t *obj) {
     if (st->mode == 0u) {
         uint32_t n = (bk != 0) ? bk->cart_count : 0u;
         if (n > 0u) {
-            int32_t nav = dial + (trig_a ? 1 : 0);
-            if (nav != 0) {
-                int32_t ns = ((int32_t)st->sel_cart + nav) % (int32_t)n;
-                if (ns < 0) ns += (int32_t)n;
-                st->sel_cart = (uint8_t)ns;
+            const uint8_t next = app_scroll_index(st->sel_cart, n, dial, trig_a);
+            if (next != st->sel_cart) {
+                st->sel_cart = next;
+                if (next < st->first_cart) st->first_cart = next;
+                else if (next >= st->first_cart + 4) st->first_cart = (uint8_t)(next - 3);
                 sfx_play(0u, 100u);
             }
             if ((trig_b || trig_d) && st->vm_ptr != 0u) {
@@ -1686,11 +1687,9 @@ static void pico8_app_update(const EcoConfig *c, uint32_t *obj) {
 
     if (st->mode == 2u) {
         /* Pause menu: 0=RESUME, 1=CTRL MODE, 2=RESET CART, 3=SPLORE */
-        int32_t nav = dial + (trig_a ? 1 : 0);
-        if (nav != 0) {
-            int32_t ns = ((int32_t)st->pause_sel + nav) % 4;
-            if (ns < 0) ns += 4;
-            st->pause_sel = (uint8_t)ns;
+        const uint8_t next = app_scroll_index(st->pause_sel, 4u, dial, trig_a);
+        if (next != st->pause_sel) {
+            st->pause_sel = next;
             sfx_play(0u, 100u);
         }
         if (trig_b || trig_d) {
@@ -1779,7 +1778,7 @@ static void pico8_app_draw(const EcoConfig *c) {
     }
 
     uint32_t n = bk->cart_count;
-    uint32_t top = (st->sel_cart >= 4u) ? (st->sel_cart - 3u) : 0u;
+    uint32_t top = st->first_cart;
     for (uint32_t slot = 0u; slot < 4u && (top + slot) < n; ++slot) {
         uint32_t idx = top + slot;
         const P8CartHdr *ch = (const P8CartHdr *)(((const uint8_t *)bk) + bk->cart_offsets[idx]);
@@ -1798,8 +1797,13 @@ static void pico8_app_draw(const EcoConfig *c) {
                 }
             }
         }
-        eco_fb_text(fb, 24, y + 4, sel ? p8_rgb565(10u) : p8_rgb565(7u), 1u, ch->title);
-        eco_fb_text(fb, 24, y + 11, p8_rgb565(12u), 1u, "128X128 P8BC");
+        eco_fb_text(fb, 24, y + 7, sel ? p8_rgb565(10u) : p8_rgb565(7u), 1u, ch->title);
+    }
+    if (n > 4u) {
+        int32_t thumb = 88 * 4 / (int32_t)n;
+        int32_t y = 26 + (88 - thumb) * (int32_t)top / ((int32_t)n - 4);
+        eco_fb_rectfill(fb, 124, 26, 125, 113, p8_rgb565(5u));
+        eco_fb_rectfill(fb, 124, y, 125, y + thumb - 1, p8_rgb565(10u));
     }
     eco_fb_text(fb, 6, 118, p8_rgb565(6u), 1u, "DIAL:SEL B:PLAY C:EXIT");
 }

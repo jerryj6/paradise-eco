@@ -1,3 +1,4 @@
+#include "../eco_battery.h"
 #include "io.h"
 #ifndef ANZEIGE
 #define ANZEIGE 1
@@ -476,12 +477,12 @@ static u32 bat_mv(void){
   REG(0xE000E280u)=1u<<9;
   return n ? sum*3300u/(n*1024u) : 0u;
 }
-/* "2,84 V  80%" behind "Akku" (2 x AAA: 3.0 V full, 2.2 V the Paradise switches off) */
+/* Show measured voltage and the same percentage estimate as ECO settings. */
 static void bat_paint(void){
   bg_rows(BAT_TY, BAT_TY+GLYPH_H);
   u32 mv=bat_mv(); char t[16]; u32 k=0;
   if(!mv){ t[k++]='?'; t[k]=0; glyph_text(BAT_TX,BAT_TY,t,0x8C71u); return; }
-  u32 p = mv>=3000u ? 100u : mv<=2200u ? 0u : (mv-2200u)*100u/800u;
+  u32 p = eco_battery_percent((mv << 16u) / 1000u);
   t[k++]=(char)('0'+mv/1000u); t[k++]='.'; t[k++]=(char)('0'+(mv/100u)%10u); t[k++]=(char)('0'+(mv/10u)%10u);
   t[k++]=' '; t[k++]='V'; t[k++]=' '; t[k++]=' ';
   if(p>=100u) t[k++]='1'; if(p>=10u) t[k++]=(char)('0'+(p/10u)%10u); t[k++]=(char)('0'+p%10u); t[k++]='%'; t[k]=0;
@@ -648,6 +649,9 @@ static void handle(const u8* f, u32 flen){
     }
     reply_head(type,seq,off,0,0); send_frame(28);
 #if ANZEIGE && HALTBILD
+#ifdef FW_IDLE
+    if(!g_idle[0])
+#endif
     if(off+0x10000u >= FLASH_SIZE) draw_live(st_fertig, 1, 1);
 #endif
     return;
@@ -711,6 +715,9 @@ static void handle(const u8* f, u32 flen){
 #if ANZEIGE && HALTBILD
     /* Last block of the dump: set the display to "done", otherwise "reading..."
        would stay on screen (a dump has no finish command). */
+#ifdef FW_IDLE
+    if(!g_idle[0])
+#endif
     if(off + len >= FLASH_SIZE) draw_live(st_fertig, 1, 1);
 #endif
     return;
@@ -795,10 +802,11 @@ static void handle(const u8* f, u32 flen){
     send_frame(28+8); return;
   }
   if(type==12){ /* WRITE_FINISH */
+    reply_head(12,seq,off,0,0); send_frame(28);
 #if ANZEIGE && HALTBILD
     draw_live(st_fertig, 1, 1);
 #endif
-    u8* p=reply_head(12,seq,off,0,0); send_frame(28+0); return;
+    return;
   }
   if(type==14){ /* CLOCK_READ (1.3.0): the Paradise's seconds counter and RTC control -> 8 bytes */
     u8* p=reply_head(14,seq,off,0,8); wr32(p, REG(0x45000304u)); wr32(p+4, REG(0x45000200u));

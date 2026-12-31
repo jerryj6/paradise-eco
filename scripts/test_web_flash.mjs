@@ -28,6 +28,8 @@ function makeMockIo(initialFlash, faults = {}) {
   let asm = [];
   let faultFired = false;
   let disconnected = false;
+  let readFaults = 0;
+  let lateRead;
   const stats = {
     writeSectorCalls: 0,
     writeCommitCalls: 0,
@@ -83,6 +85,18 @@ function makeMockIo(initialFlash, faults = {}) {
       if (type === CMD_READ) {
         stats.readCalls++;
         const len = u32(pl, 0);
+        if (faults.interruptReadback && stats.writtenAddrs.includes(off)) return;
+        if (faults.retryReadback && stats.writtenAddrs.includes(off)) {
+          if (readFaults++ === 0) {
+            lateRead = () => io.sendReply(session, type, seq, off, 0, new Uint8Array(len));
+            queueMicrotask(() => io.onData?.(Uint8Array.of(15, 9, 11)));
+            return;
+          }
+          if (readFaults === 2) {
+            lateRead();
+            return io.sendReply(session, type, seq, off, 0, new Uint8Array(8));
+          }
+        }
         return io.sendReply(session, type, seq, off, 0, flashMem.subarray(off, off + len));
       }
       if (type === CMD_BATCH_READ) {
@@ -114,9 +128,11 @@ function makeMockIo(initialFlash, faults = {}) {
       if (type === CMD_WRITE_TEST) {
         return io.sendReply(session, type, seq, 0, 0, new Uint8Array(4));
       }
-      if (type === CMD_WRITE_BEGIN || type === CMD_WRITE_FINISH) {
-        return io.sendReply(session, type, seq, off, 0, new Uint8Array(0));
+      if (type === CMD_WRITE_FINISH) {
+        if (faults.lostFinish) return;
+        return io.sendReply(session, type, seq, off, faults.finishStatus ?? 0);
       }
+      if (type === CMD_WRITE_BEGIN) return io.sendReply(session, type, seq, off, 0);
       if (type === CMD_WRITE_DATA) {
         stats.writeDataCalls++;
         const rel = off & 0xFFF;
@@ -207,6 +223,13 @@ for(const base of [live,target]){
   io.flashMem[i]^=1;
  }
  assert.equal(io.stats.writeSectorCalls,0);
+ if (!plan.order.length) {
+  const report = await dev.flash(target, options);
+  assert.equal(report.finalization, 'acknowledged');
+  assert.equal(report.sectors_written, 0);
+  assert.equal(report.verified_blocks, 256);
+  assert.equal(io.stats.writeSectorCalls, 0);
+ }
  console.log('PASS stale plan, stale saves, archive, protected region, backup',plan.order.length);
 }
 for(const fault of ['timeoutAfterCommit','timeoutWithoutCommit','badAckStatus','badAckLen','disconnectOnWrite','corruptSavesAfterWrite','torn']){
@@ -303,3 +326,41 @@ assert.deepEqual(io.stats.writtenAddrs.slice(0,4),[0xb7000,0xb8000,0xb9000,0xba0
   assert.equal(lnk.parse(mkFrame(lnk.session ^ 0x12345678)), null, 'Link.parse must reject mismatched non-zero session');
 }
 console.log('PASS backup, protected ranges, dependency order, session=0 hardware replies and full readback');
+
+{
+  const {dev,io} = await device(live, { retryReadback: true, lostFinish: true });
+  const plan = await dev.preflight(target, {source: live});
+  const report = await dev.flash(target, {plan, diskBackup: live});
+  assert.equal(report.finalization, 'unconfirmed');
+  assert.equal(report.write_verified, true);
+  assert.equal(report.protected_hashes_verified, true);
+  assert.equal(report.verified_written_sectors, plan.order.length);
+  assert.deepEqual(io.stats.writtenAddrs, plan.order);
+  console.log('PASS partial and late replies and malformed length recover without rewrites; lost finish keeps verified result');
+}
+{
+  const {dev,io} = await device(live, { finishStatus: 7 });
+  const plan = await dev.preflight(target, {source: live});
+  const report = await dev.flash(target, {plan, diskBackup: live});
+  assert.equal(report.finalization, 'rejected');
+  assert.match(report.finalization_detail, /status 7/);
+  assert.equal(report.write_verified, true);
+  assert.deepEqual(io.stats.writtenAddrs, plan.order);
+  console.log('PASS explicit finish rejection is distinguishable from timeout');
+}
+{
+  const {dev,io} = await device(live, { interruptReadback: true });
+  const plan = await dev.preflight(target, {source: live});
+  await assert.rejects(dev.flash(target, {plan, diskBackup: live}), /Flash read error/);
+  assert.deepEqual(io.stats.writtenAddrs, plan.order.slice(0, 1));
+  const partial = io.flashMem.slice();
+  partial[0xd29010] ^= 0x61;
+  const resumed = await device(partial);
+  const fresh = await resumed.dev.preflight(target, {source: live, knownBackup: live});
+  assert.deepEqual(fresh.order, plan.order.slice(1));
+  const report = await resumed.dev.flash(target, {plan: fresh, diskBackup: partial});
+  assert.equal(report.finalization, 'acknowledged');
+  assert.deepEqual(resumed.io.stats.writtenAddrs, plan.order.slice(1));
+  assert.deepEqual(resumed.io.flashMem.subarray(0xd29000), partial.subarray(0xd29000));
+  console.log('PASS interrupted sector readback resumes from the live snapshot and preserves newer saves');
+}

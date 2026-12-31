@@ -6,7 +6,7 @@
   <title>Paradise Eco Studio</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.9.0">
+  <link rel="stylesheet" href="./styles.css?v=1.9.0-rc.1">
 </head>
 <body>
 <div class="app-shell">
@@ -14,16 +14,16 @@
 <div class="brand">
 <img alt="" aria-hidden="true" class="brand-logo" height="46" src="./assets/logo.svg" width="46">
 <div>
-<h1>Paradise Eco <span class="ver-pill">v1.9.0</span></h1>
+<h1>Paradise Eco <span class="brand-divider" aria-hidden="true"></span><span class="brand-studio">Studio</span></h1>
 </div>
 </div>
-<div class="header-pills">
+<div class="header-pills"><span class="ver-pill">v1.9.0-rc.1</span>
 <button class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide" type="button"><span id="runtime-badge-text">Connection help</span></button>
 </div>
 </header>
 <main class="studio-grid"><section aria-labelledby="step1-title" class="source">
 <div class="card-title">
-<h2 id="step1-title">Firmware file</h2>
+<h2 id="step1-title">Your Tama’s firmware</h2>
 </div>
 <div class="rom-row">
 <div aria-label="Open a 16 MiB Paradise or MyLab file" class="dropzone" id="dropzone" role="button" tabindex="0">
@@ -33,6 +33,7 @@
 <span class="rom-meta" id="rom-meta">Paradise or MyLab · 16 MiB</span>
 </div>
 <span class="wave-tag" id="wave-tag"></span>
+<span class="file-mark" aria-hidden="true">↗</span>
 </div>
 <button class="btn-pill uart-btn" id="btn-dump-uart" type="button">Read from Tama</button>
 </div>
@@ -41,7 +42,8 @@
 <button id="choose-stock" type="button">Choose original .bin</button>
 <input accept=".bin" hidden="" id="stock-file" type="file">
 </div>
-<p id="save-source">Already using Eco? Open your latest backup first. Studio will ask for the original file from that Tama.</p>
+<p id="save-source">Already using Eco? Start with your latest intact backup. Keep the original file from your Tama nearby.</p>
+<a class="build-jump" href="#build">View build ↓</a>
 </section><div class="workspace"><nav aria-label="Settings"><button aria-controls="power" aria-pressed="true" type="button">Power</button><button aria-controls="qol-card" aria-pressed="false" type="button">Care</button><button aria-controls="programs-card" aria-pressed="false" type="button">Programs</button><button aria-controls="storage" aria-pressed="false" type="button">Storage</button></nav><section aria-labelledby="step2-title" id="power">
 <div class="card-title">
 <h2 id="step2-title">Power and display</h2>
@@ -51,7 +53,7 @@
 <button class="mini-chip" data-preset="space_compactor" type="button">Storage only</button>
 </div>
 </div>
-<p>All three presets compress graphics. Choose Power and ECO to keep Programs and all care settings available.</p>
+<p>All three presets compress graphics. Power and ECO includes the on-device options for pet care and Programs.</p>
 <div class="max-choice">
 <button aria-pressed="false" class="mini-chip" id="btn-max-mods" type="button">All care options</button>
 <span>This turns on power saving, the ECO menu and all eight care options. It keeps all languages and original graphics. The sitter starts at 300 GP.</span>
@@ -288,7 +290,7 @@
 <span id="lang-summary">Preserving all existing language slots</span>
 <span id="lang-savings-est"></span>
 </div>
-</section></section></div><aside aria-label="Build" class="output-card"><h2>Build</h2>
+</section></section></div><aside aria-label="Build" class="output-card" id="build"><div class="output-head"><h2>Build</h2></div>
 <div class="meter-block" hidden="">
 <div class="meter-head">
 <span id="budget-title">Storage before saves</span>
@@ -318,7 +320,7 @@
 <div class="action-stack">
 <button class="btn-pill primary" disabled="" id="btn-build-save" type="button">Save new firmware</button>
 <button class="btn-pill flash-btn" disabled="" id="btn-flash-uart" type="button">Prepare device update</button>
-<div class="compat-line">Studio requires a verified backup before writing to your Tama.</div>
+<div class="compat-line">A device update starts with a verified backup.</div>
 </div>
 <details><summary>Build details</summary><div class="resolved-box" id="resolved-options-box">
 <div class="resolved-head">
@@ -391,9 +393,10 @@
 <span>Full device backup</span>
 <button class="mini-chip" hidden="" id="btn-download-backup" type="button">Save full backup</button>
 </div>
-<details><summary>Device and backup details</summary><pre class="preflight-details" id="uart-preflight-details"></pre><p>Studio protects boot data (0x000000–0x010FFF), device data (0x110000–0x110FFF) and saves (0xD29000–0xFFFFFF).</p></details>
+<details><summary>Device and backup details</summary><p id="reference-backup" hidden></p>
+<pre class="preflight-details" id="uart-preflight-details"></pre><p>Studio protects boot data (0x000000–0x010FFF), device data (0x110000–0x110FFF) and saves (0xD29000–0xFFFFFF).</p></details>
 <label class="verify-callout" hidden="" id="verify-row">
-<span>Select the 16 MiB PreFlashBackup_*.bin file you downloaded.</span>
+<span id="verify-backup-label">Select the 16 MiB file Studio just saved.</span>
 <input accept=".bin,application/octet-stream" id="verify-backup" type="file">
 </label>
 </div>
@@ -416,9 +419,9 @@
 </div>
 </dialog>
 <script src="./assets/p8-samples.js"></script>
-  <script src="./p8-compiler.js?v=1.9.0"></script>
-  <script src="./engine-web.js?v=1.9.0"></script>
-  <script src="./flash-web.js?v=1.9.0"></script>
-  <script src="./app.js?v=1.9.0"></script>
+  <script src="./p8-compiler.js?v=1.9.0-rc.1"></script>
+  <script src="./engine-web.js?v=1.9.0-rc.1"></script>
+  <script src="./flash-web.js?v=1.9.0-rc.1"></script>
+  <script src="./app.js?v=1.9.0-rc.1"></script>
 </body>
 </html>

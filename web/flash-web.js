@@ -30,8 +30,8 @@
     { baud: 1500000, div: 8 },
     { baud: 921600, div: 13 },
   ];
-  const FLASHAPP_EXPECTED_LEN = 32988;
-  const FLASHAPP_EXPECTED_SHA256 = 'e165dd52ca53a95058738f44e23ddbafe6a72575ba1dc45f4fbf9841daba0476';
+  const FLASHAPP_EXPECTED_LEN = 33068;
+  const FLASHAPP_EXPECTED_SHA256 = '7d482699cf2d6f0ee6cd7bcfc56b501a4a571d3d604e84e98d3e3325344949e1';
   let sessionBestBaud = null;
   const IMAGE_SIZE = 0x10000;
   const CHUNK = 0x1000;
@@ -96,7 +96,7 @@
       cachedFlashApp = decodeB64(EMBEDDED_FLASHAPP_B64);
       return cachedFlashApp;
     }
-    for (const url of ['./assets/flashapp.bin?v=1.6.1', '../firmware/flashapp.bin', './flashapp.bin']) {
+    for (const url of ['./assets/flashapp.bin?v=20261231-2', '../firmware/flashapp.bin', './flashapp.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -301,6 +301,8 @@
     constructor(msg) { super(msg); this.name = 'TimeoutError'; }
   }
 
+  class CommandRejectedError extends Error {}
+
   class Link {
     constructor(io) {
       this.io = io;
@@ -331,7 +333,10 @@
         if (b === 10) {
           const s = String.fromCharCode(...this.line).trim();
           this.line = [];
-          if (s) this.lines.push(s);
+          if (s) {
+            this.lines.push(s);
+            if (this.lines.length > 32) this.lines.shift();
+          }
         } else if (b !== 13) {
           if (this.line.length < 200 && b >= 32 && b < 127) this.line.push(b);
           else this.line = [];
@@ -343,7 +348,7 @@
       if (d.length < 28 || d[0] !== 0x50 || d[1] !== 0x41 || d[2] !== 0x55 || d[3] !== 0x31 || d[4] !== 1 || d[5] !== 1) return null;
       const plen = d[20] | (d[21] << 8);
       const sess = u32(d, 8);
-      // Real firmware/flashapp.bin (0x1A28) always sets reply session=0; reject only a mismatched non-zero session.
+      // Real firmware/RAM applet always sets reply session=0; reject only a mismatched non-zero session.
       if ((sess !== 0 && sess !== this.session) || d.length !== 28 + plen || u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) return null;
       return { type: d[6], seq: u32(d, 12), off: u32(d, 16), status: d[22] | (d[23] << 8), payload: d.slice(24, 24 + plen) };
     }
@@ -352,6 +357,7 @@
       for (;;) {
         const r = test();
         if (r) return r;
+        if (this.io.closed) throw new Error('Serial connection closed.');
         const left = end - Date.now();
         if (left <= 0) throw new TimeoutError(`No answer from device (${label})`);
         await new Promise((res) => {
@@ -382,7 +388,7 @@
         while (this.frames.length) {
           const f = this.frames.shift();
           if (f.type !== type || f.seq !== seq || f.off !== (off >>> 0)) continue;
-          if (f.status !== 0) throw new Error(`Flasher rejected command ${type} at 0x${off.toString(16)} (status ${f.status}).`);
+          if (f.status !== 0) throw new CommandRejectedError(`Flasher rejected command ${type} at 0x${off.toString(16)} (status ${f.status}).`);
           return f;
         }
         return null;
@@ -642,13 +648,23 @@
         }
         const take = Math.min(blk, len - o);
         let got = null;
-        for (let t = 0; t < 5 && !got; t++) {
+        const deadlines = [1500, 1500, 3000, 6000, 6000];
+        for (const [attempt, deadline] of deadlines.entries()) {
+          if (attempt) {
+            this.link.clear();
+            await this.io.write(Uint8Array.of(0));
+          }
           try {
-            const x = await this.link.request(CMD_READ, off + o, u32le(take));
-            if (x.payload.length === take && !x.status) got = x;
-          } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
+            const reply = await this.link.request(CMD_READ, off + o, u32le(take), deadline);
+            if (reply.payload.length === take) {
+              got = reply;
+              break;
+            }
+          } catch (e) {
+            if (!(e instanceof TimeoutError)) throw e;
+          }
         }
-        if (!got) throw new Error(`Flash read error at 0x${(off + o).toString(16)}`);
+        if (!got) throw new Error(`Flash read error at 0x${(off + o).toString(16)} after ${deadlines.length} attempts.`);
         out.set(got.payload.subarray(0, take), o);
         o += take;
       }
@@ -969,6 +985,19 @@
       }
       return img;
     }
+    async finishWrite(onProgress) {
+      onProgress?.({ phase: 'finish', done: 0, total: 1, message: 'Waiting for the device to finish.' });
+      try {
+        const reply = await this.link.request(CMD_WRITE_FINISH, 0, undefined, 15000);
+        if (reply.payload.length === 0) return { finalization: 'acknowledged' };
+        return { finalization: 'unconfirmed', finalization_detail: 'The finish reply was malformed.' };
+      } catch (e) {
+        return {
+          finalization: e instanceof CommandRejectedError ? 'rejected' : 'unconfirmed',
+          finalization_detail: e.message,
+        };
+      }
+    }
     async flash(rom, opts = {}, onProgress, shouldCancel) {
       if (rom.length !== FLASH_SIZE || String.fromCharCode(...rom.subarray(0, 8)) !== 'SONIXDEV') {
         throw new Error('Image must be a valid 16 MiB SONIXDEV Paradise ROM.');
@@ -1020,9 +1049,8 @@
       const sectorsKeptSaves = keepSaves ? Math.floor((FLASH_SIZE - SAVE_AREA_START) / SECTOR) : 0;
 
       if (!order.length) {
-        const fin = await this.link.request(CMD_WRITE_FINISH, 0, undefined, 10000);
-        if (fin.status !== 0) throw new Error(`CMD_WRITE_FINISH rejected (status ${fin.status}).`);
         return {
+          ...await this.finishWrite(onProgress),
           device: this.info,
           image_sha256: imageSha,
           backup_sha256: plan.backup_sha256,
@@ -1031,7 +1059,7 @@
           written_ranges: [],
           sectors_skipped: sectorsSkipped,
           sectors_kept_saves: sectorsKeptSaves,
-          verified_blocks: 0,
+          verified_blocks: preCheck.checkedBlocks,
           verified_written_sectors: 0,
           protected_before: plan.protected_before,
           protected_after: plan.protected_before,
@@ -1122,10 +1150,8 @@
         throw new Error('CRITICAL: Post-write Saves (0xD29000–0xFFFFFF) SHA-256 changed! Do NOT power-cycle; restore backup immediately.');
       }
 
-      const finRep = await this.link.request(CMD_WRITE_FINISH, 0, undefined, 15000);
-      if (finRep.status !== 0) throw new Error(`CMD_WRITE_FINISH rejected (status ${finRep.status}).`);
-
       return {
+        ...await this.finishWrite(onProgress),
         device: this.info,
         image_sha256: imageSha,
         backup_sha256: plan.backup_sha256,

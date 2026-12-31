@@ -4,6 +4,15 @@ The original measurements cover the build before cartridge mapping. See [cartrid
 
 **Software candidate for Neon Planets. Physical validation is open.** No device was connected or written. This audit used a private recovered Wave 3 image with a local save snapshot, the 44,596-byte ARM payload and the local Capybara release library. The emulator source was at a1551e1 with local CPU, battery ADC and display changes. Results apply to this setup. The measurements below refer to the earlier payload.
 
+
+## v1.9 release candidate
+
+The new payload passed the same 324 timeout configurations and dirty-strip checks. Directed tests kept the inactivity counter unchanged during sustained motion. A pending sleep request took priority over motion, and the panel recovered over two dim and wake cycles. The simulated dial crossed its counter boundary while browsing six cartridges. The list held its viewport when scrolling back and stopped at the ends. The vault renamed an account, reloaded it, and preserved the other account data. The simulated nighttime menu reached Download and returned to the planet after canceling.
+
+The virtual serial tests injected incomplete and late frames, a wrong reply length, interruptions, and a missing or rejected finish reply. On resume, the planner skipped the sector already written and kept the newer save bytes. A successful readback now has its own result if the device's final reply is missing. The RAM flasher sends its finish reply before drawing Done. During a write, reaching the last flash address no longer draws Done.
+
+Flash Tool and ECO Settings now use the same display estimate for a given voltage. Flash Tool still samples the battery ADC directly, while ECO Settings uses the stock voltage routine. Those sources need a matched-load comparison with an external meter. The release candidate still needs physical checks for UART finish and C exit, actual bedtime transfer, LCD brightness and wake, gameplay timing, and sound. The emulator results below record the earlier audit and its boundaries.
+
 ## Release checks
 
 The final 45,068-byte payload passed the mapped ARM probe. The boot trace recorded 124 register addresses, including 42 unknown addresses and one outside the map. See the [control tests and release checksums](cartridge-controls.md).

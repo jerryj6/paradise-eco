@@ -77,7 +77,7 @@ jobs:
           releaseName: "Paradise Eco ${{ github.ref_name }}"
           releaseBody: "Power optimizer, Quality-of-Life mods, selective multi-language space compactor & USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab."
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   publish-extras:
     needs: [build-offline-html, build-cli, build-desktop]
@@ -92,4 +92,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release upload "$RELEASE_TAG" artifacts/*/* --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          case "$RELEASE_TAG" in
+            *-*) gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false ;;
+            *) gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest ;;
+          esac

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-const html = fs.readFileSync('dist/ParadiseEco-v1.9.0.html','utf8');
+import { outFile } from './build_single_html.mjs';
+const html = fs.readFileSync(outFile, 'utf8');
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 assert.equal(scripts.length,5);
 globalThis.window = globalThis;

@@ -286,6 +286,14 @@ impl FlashLayout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlashFinalization {
+    Acknowledged,
+    Unconfirmed,
+    Rejected,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlashReport {
     pub device: DeviceInfo,
@@ -302,6 +310,8 @@ pub struct FlashReport {
     pub protected_hashes_verified: bool,
     pub write_verified: bool,
     pub boot_and_save_verified: bool,
+    pub finalization: FlashFinalization,
+    pub finalization_detail: Option<String>,
     pub elapsed_ms: u64,
 }
 
@@ -662,7 +672,7 @@ impl SerialLink {
         }
     }
 
-    fn request(
+    fn request_reply(
         &mut self,
         cmd: u8,
         off: u32,
@@ -677,12 +687,6 @@ impl SerialLink {
         loop {
             while let Some(f) = self.frames.pop_front() {
                 if f.cmd == cmd && f.seq == seq && f.off == off {
-                    if f.status != 0 {
-                        return Err(EcoError::Uart(format!(
-                            "Flasher rejected command {cmd} at 0x{off:06X} (status {}).",
-                            f.status
-                        )));
-                    }
                     return Ok(Some(f));
                 }
             }
@@ -690,6 +694,36 @@ impl SerialLink {
                 return Ok(None);
             }
             self.pump_once()?;
+        }
+    }
+
+    fn request(
+        &mut self,
+        cmd: u8,
+        off: u32,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> Result<Option<PauFrame>> {
+        let response = self.request_reply(cmd, off, payload, timeout)?;
+        if let Some(frame) = &response {
+            if frame.status != 0 {
+                return Err(EcoError::Uart(format!(
+                    "Flasher rejected command {cmd} at 0x{off:06X} (status {}).",
+                    frame.status
+                )));
+            }
+        }
+        Ok(response)
+    }
+
+    fn finish_write(&mut self) -> (FlashFinalization, Option<String>) {
+        use FlashFinalization::{Acknowledged, Rejected, Unconfirmed};
+        match self.request_reply(CMD_WRITE_FINISH, 0, &[], Duration::from_secs(15)) {
+            Ok(Some(reply)) if reply.status != 0 => (Rejected, Some(format!("Device status {}.", reply.status))),
+            Ok(Some(reply)) if reply.payload.is_empty() => (Acknowledged, None),
+            Ok(Some(_)) => (Unconfirmed, Some("The finish reply was malformed.".into())),
+            Ok(None) => (Unconfirmed, Some("The device did not reply to the finish command.".into())),
+            Err(err) => (Unconfirmed, Some(err.to_string())),
         }
     }
 
@@ -1175,21 +1209,26 @@ impl ParadiseDevice {
             }
             let take = blk.min(len - o);
             let mut got = None;
-            for _ in 0..5 {
+            let deadlines_ms = [1500, 1500, 3000, 6000, 6000];
+            for (attempt, deadline) in deadlines_ms.into_iter().enumerate() {
+                if attempt != 0 {
+                    self.link.clear();
+                    self.link.write_all(&[0])?;
+                }
                 if let Some(f) = self.link.request(
                     CMD_READ,
                     (off + o) as u32,
                     &(take as u32).to_le_bytes(),
-                    Duration::from_secs(6),
+                    Duration::from_millis(deadline),
                 )? {
-                    if f.payload.len() == take && f.status == 0 {
+                    if f.payload.len() == take {
                         got = Some(f.payload);
                         break;
                     }
                 }
             }
             let payload = got.ok_or_else(|| {
-                EcoError::Uart(format!("Flash read failed at 0x{:06X}", off + o))
+                EcoError::Uart(format!("Flash read failed at 0x{:06X} after {} attempts.", off + o, deadlines_ms.len()))
             })?;
             out[o..o + take].copy_from_slice(&payload[..take]);
             o += take;
@@ -1898,7 +1937,13 @@ impl ParadiseDevice {
         let written_ranges = format_sector_ranges(&order);
 
         if order.is_empty() {
-            self.link.require_reply(CMD_WRITE_FINISH, &[], 10)?;
+            on_progress(UartProgress {
+                phase: "finish".into(),
+                done: 0,
+                total: 1,
+                message: "Waiting for the device to finish.".into(),
+            });
+            let (finalization, finalization_detail) = self.link.finish_write();
             return Ok(FlashReport {
                 device: self.info.clone(),
                 image_sha256,
@@ -1914,6 +1959,8 @@ impl ParadiseDevice {
                 protected_hashes_verified: is_paradise_protected_audit,
                 write_verified: true,
                 boot_and_save_verified: false,
+                finalization,
+                finalization_detail,
                 elapsed_ms: t0.elapsed().as_millis() as u64,
             });
         }
@@ -2061,7 +2108,13 @@ impl ParadiseDevice {
                 return Err(EcoError::Uart("Full readback mismatch. Keep power on.".into()));
             }
         }
-        self.link.require_reply(CMD_WRITE_FINISH, &[], 15)?;
+        on_progress(UartProgress {
+            phase: "finish".into(),
+            done: 0,
+            total: 1,
+            message: "Waiting for the device to finish.".into(),
+        });
+        let (finalization, finalization_detail) = self.link.finish_write();
 
         Ok(FlashReport {
             device: self.info.clone(),
@@ -2078,6 +2131,8 @@ impl ParadiseDevice {
             protected_hashes_verified,
             write_verified: opts.verify_after,
             boot_and_save_verified: false,
+            finalization,
+            finalization_detail,
             elapsed_ms: t0.elapsed().as_millis() as u64,
         })
     }
@@ -2194,7 +2249,7 @@ mod tests {
 
     #[test]
     fn pdlo_header_and_flashapp_embedded() {
-        assert_eq!(FLASHAPP_BIN.len(), 32_988);
+        assert_eq!(FLASHAPP_BIN.len(), 33_068);
         let pdlo = build_pdlo(FLASHAPP_BIN);
         assert_eq!(pdlo.len(), 16 + IMAGE_SIZE);
         let (_, _, xor_mask) = derive_link_values();
@@ -2212,6 +2267,7 @@ mod tests {
         bad_ack_status: Option<u16>,
         bad_ack_payload_len: bool,
         corrupt_saves_after_write: bool,
+        finish_status: u16,
     }
 
     impl Default for MockFaults {
@@ -2223,6 +2279,7 @@ mod tests {
                 bad_ack_status: None,
                 bad_ack_payload_len: false,
                 corrupt_saves_after_write: false,
+                finish_status: 0,
             }
         }
     }
@@ -2259,7 +2316,7 @@ mod tests {
         fn push_reply(&mut self, _session: u32, cmd: u8, seq: u32, off: u32, status: u16, payload: &[u8]) {
             let mut raw = vec![0u8; 28 + payload.len()];
             raw[0..8].copy_from_slice(&[0x50, 0x41, 0x55, 0x31, 1, 1, cmd, 0]);
-            // Match real firmware/flashapp.bin (0x1A28): replies always write session=0.
+            // Match the RAM applet: replies always write session=0.
             raw[8..12].copy_from_slice(&0u32.to_le_bytes());
             raw[12..16].copy_from_slice(&seq.to_le_bytes());
             raw[16..20].copy_from_slice(&off.to_le_bytes());
@@ -2333,8 +2390,11 @@ mod tests {
                 CMD_WRITE_TEST => {
                     self.push_reply(session, CMD_WRITE_TEST, f.seq, 0, 0, &0u32.to_le_bytes());
                 }
-                CMD_WRITE_BEGIN | CMD_WRITE_FINISH => {
+                CMD_WRITE_BEGIN => {
                     self.push_reply(session, f.cmd, f.seq, f.off, 0, &[]);
+                }
+                CMD_WRITE_FINISH => {
+                    self.push_reply(session, f.cmd, f.seq, f.off, self.faults.finish_status, &[]);
                 }
                 CMD_WRITE_DATA => {
                     let rel = off & (SECTOR - 1);
@@ -2487,11 +2547,25 @@ mod tests {
             .flash_in_mode(&cand, flash_opts, FlashMode::Studio, &cancel, |_| {})
             .expect("flash ok");
         assert!(rep.write_verified);
+        assert_eq!(rep.finalization, FlashFinalization::Acknowledged);
         assert!(!rep.boot_and_save_verified);
         assert!(rep.protected_hashes_verified);
         assert_eq!(rep.sectors_written, 2);
         assert_eq!(rep.verified_written_sectors, 2);
         assert_eq!(rep.protected_before, rep.protected_after);
+    }
+
+    #[test]
+    fn mock_finish_rejection_is_separate_from_flash_verification() {
+        let mut dev = mock_device(
+            synthetic_neon_rom(0x11, 0x77),
+            MockFaults { finish_status: 7, ..Default::default() },
+        );
+        assert_eq!(
+            dev.link.finish_write(),
+            (FlashFinalization::Rejected, Some("Device status 7.".into()))
+        );
+        assert!(dev.read_bytes(0x11000, 1).is_ok());
     }
 
     #[test]

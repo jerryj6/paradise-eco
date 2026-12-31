@@ -440,7 +440,19 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 report.verified_blocks,
                 report.protected_hashes_verified
             );
-            println!("NOTE: Write completion/verification confirms flash bytes only — power-cycle and choose CONTINUE to verify boot and save load.");
+            use paradise_core::uart::FlashFinalization;
+            match report.finalization {
+                FlashFinalization::Acknowledged => println!(
+                    "The device acknowledged finish. Choose CONTINUE after leaving the flash tool to check your save."
+                ),
+                FlashFinalization::Rejected | FlashFinalization::Unconfirmed => {
+                    return Err(format!(
+                        "Keep your Tama powered on. Finalization {:?}. {}",
+                        report.finalization,
+                        report.finalization_detail.as_deref().unwrap_or_default()
+                    ).into());
+                }
+            }
         }
     }
     Ok(())

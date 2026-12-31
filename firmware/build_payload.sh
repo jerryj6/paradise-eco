@@ -179,7 +179,7 @@ meta = {
     "settings_menu_table_offset": 0x10C,
     "sram_stub": {"offset": stub_off, "size_bytes": stub_sz0},
     "exports": exports,
-    "audit_offsets": {k: v for k, v in s0.items() if k in ("totp_vault_load", "totp_vault_save_flash", "p8_vm_load_cart", "p8_vm_tick_and_draw", "p8_load_controls", "p8_map_input")},
+    "audit_offsets": {k: v for k, v in s0.items() if k in ("totp_vault_load", "totp_vault_save_flash", "p8_vm_load_cart", "p8_vm_tick_and_draw", "p8_load_controls", "p8_map_input", "pico8_app_update", "totp_app_update")},
 }
 Path(sys.argv[4]).write_text(json.dumps(meta, indent=2) + "\n")
 print(f"OK! Built 100% position-independent eco_payload.bin ({len(b0)} B, sram_stub={stub_sz0} B, sha256={meta['sha256'][:16]})")

@@ -2,8 +2,12 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
-## [1.9.0]
+## [1.9.0-rc.1]
 
+- Studio has a new layout for firmware, settings, and the build, with access to the build from narrow screens.
+- The browser, desktop, and CLI distinguish flash verification from the device’s finish reply. Readback retries read again without erasing the sector. A fresh backup check can skip sectors that already match after an interruption.
+- Dial scrolling stops at the ends of lists, and the cartridge browser keeps rows in view as you move back. Edit account names on the Tama or in Studio. The vault saves a time zone change after confirmation.
+- Motion can briefly delay auto-dim while the stock inactivity counter keeps running. Flash Tool and ECO Settings share a battery percentage estimate. Their voltage measurements still use their own hardware paths.
 - Studio pairs your latest Eco backup with the matching original firmware. A device update keeps your current save.
 - The tested Neon Planets revision supports Connection → Download at bedtime through the ECO menu patch. Physical testing remains open.
 - Storage compares original and compressed graphics. Solid colors now stay separate from the transparent palette entry.

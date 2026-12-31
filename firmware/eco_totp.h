@@ -320,6 +320,19 @@ static int32_t app_poll_dial_delta(const EcoConfig *c, uint8_t *last_det) {
     return (int32_t)diff;
 }
 
+/* The dial stops at the ends of a list. A wraps so all rows are reachable
+ * even when the dial is unavailable. Simultaneous input uses the dial. */
+static uint8_t app_scroll_index(uint8_t current, uint32_t count, int32_t dial, uint32_t advance) {
+    if (!count) return 0u;
+    if (dial) {
+        int32_t next = (int32_t)current + dial;
+        if (next < 0) return 0u;
+        if ((uint32_t)next >= count) return (uint8_t)(count - 1u);
+        return (uint8_t)next;
+    }
+    return advance ? (uint8_t)(((uint32_t)current + 1u) % count) : current;
+}
+
 static uint32_t app_poll_edges(uint16_t *prev_p0) {
     uint16_t cur = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
     uint32_t fell = (uint32_t)((*prev_p0) & (uint16_t)(~cur));
@@ -335,6 +348,8 @@ static uint32_t app_poll_edges(uint16_t *prev_p0) {
 #define TOTP_M_ADD_B32    4u
 #define TOTP_M_SET_PIN    5u
 #define TOTP_M_ERROR      6u
+#define TOTP_M_RENAME     7u
+#define TOTP_M_TIMEZONE   8u
 
 typedef struct {
     uint32_t vault_ptr;       /* fn_malloc(512) EcoTotpVault working copy */
@@ -352,6 +367,8 @@ typedef struct {
     uint8_t  last_detent;
     uint8_t  char_idx;
     uint8_t  lbl_len;
+    uint8_t  lbl_pos;
+    int8_t   pending_utc;
     uint8_t  b32_len;
     uint16_t prev_p0;
     char     lbl_buf[11];
@@ -458,7 +475,19 @@ static char totp_lbl_char(uint32_t idx) {
     if (idx < 26u) return (char)('A' + idx);
     if (idx < 36u) return (char)('0' + (idx - 26u));
     if (idx == 36u) return '-';
-    return '>'; /* [DONE] */
+    if (idx == 37u) return ' ';
+    return '>'; /* [DELETE] */
+}
+
+static void totp_label_focus(TotpUiState *st, uint32_t pos) {
+    st->lbl_pos = (uint8_t)pos;
+    st->char_idx = 0u;
+    for (uint32_t i = 0u; pos < st->lbl_len && i < 38u; ++i) {
+        if (totp_lbl_char(i) == st->lbl_buf[pos]) {
+            st->char_idx = (uint8_t)i;
+            break;
+        }
+    }
 }
 
 static char totp_b32_char(uint32_t idx) {
@@ -564,7 +593,7 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
     }
     /* 1. PIN LOCK SCREEN */
     if (st->mode == TOTP_M_PIN_LOCK) {
-        int32_t step = d_dial + (trig_a ? 1 : 0);
+        int32_t step = d_dial ? d_dial : (trig_a ? 1 : 0);
         if (step != 0) {
             int32_t nv = ((int32_t)st->pin[st->pin_pos] + step) % 10;
             if (nv < 0) nv += 10;
@@ -602,7 +631,7 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
 
     /* 2. SET / CHANGE PIN */
     if (st->mode == TOTP_M_SET_PIN) {
-        int32_t step = d_dial + (trig_a ? 1 : 0);
+        int32_t step = d_dial ? d_dial : (trig_a ? 1 : 0);
         if (step != 0) {
             int32_t nv = ((int32_t)st->new_pin[st->pin_pos] + step) % 10;
             if (nv < 0) nv += 10;
@@ -631,44 +660,69 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
     }
 
     /* 3. ADD ACCOUNT — STEP 1: LABEL */
-    if (st->mode == TOTP_M_ADD_LABEL) {
-        int32_t step = d_dial + (trig_a ? 1 : 0);
-        if (step != 0) {
-            int32_t nc = ((int32_t)st->char_idx + step) % 38;
-            if (nc < 0) nc += 38;
-            st->char_idx = (uint8_t)nc;
-            sfx_play(0u, 100u);
+    if (st->mode == TOTP_M_ADD_LABEL || st->mode == TOTP_M_RENAME) {
+        const uint32_t renaming = st->mode == TOTP_M_RENAME;
+        uint32_t pos = st->lbl_pos;
+        if (trig_c) {
+            if (renaming || !st->lbl_len) st->mode = TOTP_M_MENU;
+            else {
+                st->lbl_buf[--st->lbl_len] = '\0';
+                totp_label_focus(st, st->lbl_len);
+            }
+            sfx_play(1u, 100u);
+            return;
         }
-        if (trig_d || (trig_b && st->char_idx == 37u)) {
-            st->b32_len = 0u;
-            st->char_idx = 0u;
-            st->mode = TOTP_M_ADD_B32;
+        if (trig_d) {
+            if (renaming) {
+                if (!st->lbl_len || st->acct_idx >= v->count) { st->err_timer = 45u; return; }
+                EcoTotpEntry *ent = &v->entries[st->acct_idx];
+                uint32_t changed = 0u;
+                for (uint32_t i = 0u; i < sizeof(ent->label); ++i) {
+                    char letter = i < st->lbl_len ? st->lbl_buf[i] : '\0';
+                    changed |= ent->label[i] != letter;
+                    ent->label[i] = letter;
+                }
+                if (changed && !totp_vault_save_flash(c, v)) { st->mode = TOTP_M_ERROR; return; }
+                st->msg_code = 1u; st->msg_timer = 45u;
+                st->mode = TOTP_M_DASH;
+            } else {
+                st->b32_len = 0u;
+                st->char_idx = 0u;
+                st->mode = TOTP_M_ADD_B32;
+            }
             sfx_play(0u, 100u);
             return;
         }
-        if (trig_b) {
-            if (st->lbl_len < 10u) {
-                st->lbl_buf[st->lbl_len++] = totp_lbl_char(st->char_idx);
-                st->lbl_buf[st->lbl_len] = '\0';
-                sfx_play(0u, 100u);
-            }
+        if (d_dial) {
+            int32_t pick = ((int32_t)st->char_idx + d_dial) % 39;
+            if (pick < 0) pick += 39;
+            st->char_idx = (uint8_t)pick;
+        } else if (trig_a) {
+            const uint32_t slots = st->lbl_len < 10u ? st->lbl_len + 1u : 10u;
+            totp_label_focus(st, (pos + 1u) % slots);
         }
-        if (trig_c) {
-            if (st->lbl_len > 0u) {
-                st->lbl_len--;
+        if (trig_b) {
+            if (st->char_idx == 38u && pos < st->lbl_len) {
+                while (pos < st->lbl_len) {
+                    st->lbl_buf[pos] = st->lbl_buf[pos + 1u];
+                    ++pos;
+                }
+                --st->lbl_len;
+                totp_label_focus(st, st->lbl_pos);
+            } else if (st->char_idx != 38u && pos < 10u) {
+                st->lbl_buf[pos++] = totp_lbl_char(st->char_idx);
+                if (pos > st->lbl_len) st->lbl_len = (uint8_t)pos;
                 st->lbl_buf[st->lbl_len] = '\0';
-                sfx_play(1u, 100u);
-            } else {
-                st->mode = TOTP_M_MENU;
-                sfx_play(1u, 100u);
+                totp_label_focus(st, pos < 10u ? pos : 0u);
             }
+            sfx_play(0u, 100u);
         }
         return;
     }
 
     /* 4. ADD ACCOUNT — STEP 2: REAL BASE32 SECRET */
     if (st->mode == TOTP_M_ADD_B32) {
-        int32_t step = d_dial + (trig_a ? 1 : 0);
+        int32_t step = d_dial ? d_dial : (trig_a ? 1 : 0);
         if (step != 0) {
             int32_t nc = ((int32_t)st->char_idx + step) % 33;
             if (nc < 0) nc += 33;
@@ -692,7 +746,7 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
                 st->b32_buf[st->b32_len] = '\0';
                 sfx_play(1u, 100u);
             } else {
-                st->char_idx = 0u;
+                totp_label_focus(st, 0u);
                 st->mode = TOTP_M_ADD_LABEL;
                 sfx_play(1u, 100u);
             }
@@ -700,13 +754,25 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
         return;
     }
 
+    if (st->mode == TOTP_M_TIMEZONE) {
+        st->pending_utc = (int8_t)((int32_t)app_scroll_index((uint8_t)(st->pending_utc + 12), 27u, d_dial, trig_a) - 12);
+        if (trig_c) st->mode = TOTP_M_MENU;
+        else if (trig_b || trig_d) {
+            if (v->utc_off != st->pending_utc) {
+                v->utc_off = st->pending_utc;
+                if (!totp_vault_save_flash(c, v)) { st->mode = TOTP_M_ERROR; return; }
+            }
+            st->mode = TOTP_M_MENU;
+            sfx_play(0u, 100u);
+        }
+        return;
+    }
+
     /* 5. VAULT ACTIONS MENU */
     if (st->mode == TOTP_M_MENU) {
-        int32_t step = d_dial + (trig_a ? 1 : 0);
-        if (step != 0) {
-            int32_t nm = ((int32_t)st->menu_sel + step) % 6;
-            if (nm < 0) nm += 6;
-            st->menu_sel = (uint8_t)nm;
+        const uint8_t next = app_scroll_index(st->menu_sel, 6u, d_dial, trig_a);
+        if (next != st->menu_sel) {
+            st->menu_sel = next;
             sfx_play(0u, 100u);
         }
         if (trig_b || trig_d) {
@@ -717,6 +783,7 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
                     sfx_play(1u, 100u);
                 } else {
                     st->lbl_len = 0u; st->lbl_buf[0] = '\0';
+                    totp_label_focus(st, 0u);
                     st->b32_len = 0u; st->b32_buf[0] = '\0';
                     st->char_idx = 0u;
                     st->mode = TOTP_M_ADD_LABEL;
@@ -763,13 +830,19 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
                 st->mode = TOTP_M_SET_PIN;
                 sfx_play(0u, 100u);
             } else if (st->menu_sel == 4u) {
-                /* CYCLE UTC OFFSET (-12..+14) & PERSIST */
-                v->utc_off++;
-                if (v->utc_off > 14) v->utc_off = -12;
-                if (!totp_vault_save_flash(c, v)) { st->mode = TOTP_M_ERROR; return; }
+                st->pending_utc = (v->utc_off >= -12 && v->utc_off <= 14) ? v->utc_off : 0;
+                st->mode = TOTP_M_TIMEZONE;
                 sfx_play(0u, 100u);
-            } else {
-                st->mode = TOTP_M_DASH;
+            } else if (st->acct_idx < v->count) {
+                const char *label = v->entries[st->acct_idx].label;
+                st->lbl_len = 0u;
+                while (st->lbl_len < 10u && label[st->lbl_len]) {
+                    st->lbl_buf[st->lbl_len] = label[st->lbl_len];
+                    ++st->lbl_len;
+                }
+                st->lbl_buf[st->lbl_len] = '\0';
+                totp_label_focus(st, 0u);
+                st->mode = TOTP_M_RENAME;
                 sfx_play(0u, 100u);
             }
         }
@@ -781,11 +854,9 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
     }
 
     /* 6. LIVE TOTP DASHBOARD */
-    int32_t nav = d_dial + (trig_a ? 1 : 0);
-    if (nav != 0 && v->count > 0u) {
-        int32_t ni = ((int32_t)st->acct_idx + nav) % (int32_t)v->count;
-        if (ni < 0) ni += (int32_t)v->count;
-        st->acct_idx = (uint8_t)ni;
+    const uint8_t next = app_scroll_index(st->acct_idx, v->count, d_dial, trig_a);
+    if (next != st->acct_idx) {
+        st->acct_idx = next;
         sfx_play(0u, 100u);
     }
     if (trig_b || trig_d) {
@@ -858,25 +929,28 @@ static void totp_app_draw(const EcoConfig *c) {
     }
 
     /* ADD ACCOUNT: LABEL */
-    if (st->mode == TOTP_M_ADD_LABEL) {
-        eco_fb_text(fb, 8, 22, C_CYAN, 1u, "ADD 1/2: LABEL");
+    if (st->mode == TOTP_M_ADD_LABEL || st->mode == TOTP_M_RENAME) {
+        const uint32_t rename = st->mode == TOTP_M_RENAME;
+        eco_fb_text(fb, 8, 22, C_CYAN, 1u, rename ? "RENAME ACCOUNT" : "ADD 1/2: LABEL");
         eco_fb_rectfill(fb, 8, 34, 119, 52, C_CARD);
         eco_fb_rect(fb, 8, 34, 119, 52, C_MINT);
-        eco_fb_text(fb, 13, 40, C_WHITE, 1u, st->lbl_buf);
-        /* Character wheel preview */
+        for (uint32_t slot = 0u; slot < 10u; ++slot) {
+            int32_t x = 14 + (int32_t)slot * 10;
+            char glyph[2] = {slot < st->lbl_len ? st->lbl_buf[slot] : '.', '\0'};
+            eco_fb_text(fb, x, 40, slot < st->lbl_len ? C_WHITE : C_MUTED, 1u, glyph);
+            if (slot == st->lbl_pos) eco_fb_rectfill(fb, x, 47, x + 4, 48, C_AMBER);
+        }
         eco_fb_rectfill(fb, 46, 62, 82, 88, C_CARD);
         eco_fb_rect(fb, 46, 62, 82, 88, C_AMBER);
-        char cbuf[5];
-        if (st->char_idx == 37u) {
-            cbuf[0] = 'O'; cbuf[1] = 'K'; cbuf[2] = '\0';
-            eco_fb_text(fb, 53, 70, C_MINT, 2u, cbuf);
+        if (st->char_idx >= 37u) {
+            eco_fb_text(fb, 51, 72, C_MINT, 1u, st->char_idx == 37u ? "SPACE" : "DELETE");
         } else {
-            cbuf[0] = totp_lbl_char(st->char_idx); cbuf[1] = '\0';
+            char cbuf[2] = {totp_lbl_char(st->char_idx), '\0'};
             eco_fb_text(fb, 60, 68, C_WHITE, 3u, cbuf);
         }
-        eco_fb_text(fb, 6, 98, C_MUTED, 1u, "DIAL/A:PICK  B:ADD");
-        eco_fb_text(fb, 6, 108, C_MUTED, 1u, "CLICK/OK:NEXT STEP");
-        eco_fb_text(fb, 6, 118, C_RIM, 1u, "C:BACKSPACE");
+        eco_fb_text(fb, 6, 92, C_MUTED, 1u, "DIAL:LETTER  A:MOVE");
+        eco_fb_text(fb, 6, 103, C_WHITE, 1u, rename ? "B:SET  CLICK:SAVE" : "B:SET  CLICK:NEXT");
+        eco_fb_text(fb, 6, 116, C_MUTED, 1u, st->err_timer ? "ENTER A NAME" : (rename ? "C:CANCEL" : "C:BACKSPACE"));
         return;
     }
 
@@ -927,18 +1001,24 @@ static void totp_app_draw(const EcoConfig *c) {
         return;
     }
 
-    /* VAULT ACTIONS MENU */
-    if (st->mode == TOTP_M_MENU) {
+    /* VAULT ACTIONS MENU and UTC offset picker. */
+    if (st->mode == TOTP_M_MENU || st->mode == TOTP_M_TIMEZONE) {
+        uint32_t timezone = st->mode == TOTP_M_TIMEZONE;
+        int32_t offset = timezone ? st->pending_utc : v->utc_off;
+        uint32_t hours = (uint32_t)(offset < 0 ? -offset : offset);
+        char tzbuf[7];
+        tzbuf[0] = 'U'; tzbuf[1] = 'T'; tzbuf[2] = 'C'; tzbuf[6] = '\0';
+        tzbuf[3] = offset < 0 ? '-' : '+';
+        tzbuf[4] = (char)('0' + (hours / 10u));
+        tzbuf[5] = (char)('0' + (hours % 10u));
+        if (timezone) {
+            eco_fb_text(fb, 8, 22, C_CYAN, 1u, "TIME ZONE");
+            eco_fb_text(fb, 26, 52, C_WHITE, 2u, tzbuf);
+            eco_fb_text(fb, 8, 94, C_MUTED, 1u, "DIAL/A:OFFSET");
+            eco_fb_text(fb, 8, 115, C_WHITE, 1u, "B:SAVE    C:CANCEL");
+            return;
+        }
         eco_fb_text(fb, 8, 21, C_CYAN, 1u, "VAULT SETTINGS");
-        char tzbuf[16];
-        tzbuf[0] = 'T'; tzbuf[1] = 'Z'; tzbuf[2] = ':'; tzbuf[3] = ' ';
-        tzbuf[4] = 'U'; tzbuf[5] = 'T'; tzbuf[6] = 'C';
-        int32_t uo = (int32_t)v->utc_off;
-        tzbuf[7] = (uo < 0) ? '-' : '+';
-        uint32_t au = (uint32_t)(uo < 0 ? -uo : uo);
-        tzbuf[8] = (char)('0' + (au / 10u));
-        tzbuf[9] = (char)('0' + (au % 10u));
-        tzbuf[10] = '\0';
 
         const char *labels[6];
         labels[0] = "+ ADD BASE32 KEY";
@@ -946,7 +1026,7 @@ static void totp_app_draw(const EcoConfig *c) {
         labels[2] = v->pin_enabled ? "PIN LOCK: ON" : "PIN LOCK: OFF";
         labels[3] = "CHANGE 4-PIN";
         labels[4] = tzbuf;
-        labels[5] = "BACK TO CODES";
+        labels[5] = v->count ? "RENAME CURRENT" : "NO NAME TO EDIT";
 
         for (uint32_t i = 0u; i < 6u; ++i) {
             int32_t ry = 32 + (int32_t)i * 14;

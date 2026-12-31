@@ -24,6 +24,7 @@
     builtArtifact: null,
     preflightPlan: null,
     selectedSerialPort: null,
+    firstSavedBackups: new Map(),
     liveBackups: new Map(), // unit_fingerprint -> { bytes, sha256, filename, edition_name, unit_fingerprint, savedToDisk }
     profile: 'space_compactor',
     powerCore: false,
@@ -239,7 +240,7 @@
     const bk = state.liveBackups.get(p.unit_fingerprint);
     const matchesArtifact = p.candidate_sha256 === state.builtArtifact.outputSha256 || p.image_sha256 === state.builtArtifact.outputSha256;
     return Boolean(
-      p.sectors_to_write > 0 && matchesArtifact &&
+      matchesArtifact &&
       p.only_changed === el.uartOnlyChanged.checked &&
       p.backup_sha256 &&
       bk &&
@@ -284,7 +285,7 @@
     const plan = state.preflightPlan;
     const bk = currentUnitBackup();
     const s1Done = Boolean(plan);
-    const s2Done = Boolean(plan && (plan.sectors_to_write === 0 || (bk && bk.savedToDisk && bk.sha256 === plan.backup_sha256)));
+    const s2Done = Boolean(plan && (bk && bk.savedToDisk && bk.sha256 === plan.backup_sha256));
     const setCls = (node, stateName) => {
       if (!node) return;
       node.classList.toggle('done', stateName === 'done');
@@ -292,15 +293,24 @@
     };
     setCls(el.step1, s1Done ? 'done' : 'active');
     setCls(el.step2, s2Done ? 'done' : (s1Done ? 'active' : ''));
-    setCls(el.step3, s2Done && plan.sectors_to_write > 0 ? 'active' : (s2Done ? 'done' : ''));
+    setCls(el.step3, s2Done ? 'active' : '');
   }
 
   function renderPreflightBox() {
     const plan = state.preflightPlan;
     const backup = currentUnitBackup();
-    const needsVerify = Boolean(state.flashDialog && plan?.sectors_to_write && !isTauri && !(backup?.savedToDisk && backup?.sha256 === plan.backup_sha256));
+    const needsVerify = Boolean(state.flashDialog && plan && !isTauri && !(backup?.savedToDisk && backup?.sha256 === plan.backup_sha256));
     document.getElementById('verify-row').hidden = !needsVerify;
+    if (needsVerify && backup) {
+      document.getElementById('verify-backup-label').textContent = `Select ${backup.filename} to verify this snapshot.`;
+    }
     el.btnDownloadBackup.hidden = !backup;
+    const original = backup && state.firstSavedBackups.get(backup.unit_fingerprint);
+    const referenceBackup = document.getElementById('reference-backup');
+    referenceBackup.hidden = !original || original.sha256 === backup.sha256;
+    referenceBackup.textContent = referenceBackup.hidden
+      ? '' : `Earlier verified backup · ${original.filename}`;
+    el.dialogRunFlash.textContent = plan?.sectors_to_write === 0 ? 'Finish on device' : 'Write verified update';
     updateUartStepper();
     if (!plan) {
       if (backup) {
@@ -568,7 +578,7 @@
       for (const node of document.querySelectorAll('.meter-track, .legend, .xip-meta')) node.hidden = false;
     }
     const night = document.getElementById('night-note');
-    night.hidden = state.inspection?.wave !== 'Wave3' || state.inspection.already_patched;
+    night.hidden = !opts.fine_ui_eco || state.inspection?.wave !== 'Wave3' || state.inspection.already_patched;
     night.textContent = state.neonLayout ? 'You can select Connection → Download while your pet sleeps. Only emulator tests cover this feature.' : 'Nighttime Download is unavailable for this firmware revision.';
     refreshPreview();
 
@@ -790,7 +800,7 @@
       } else {
         saveSource.textContent = `The new file uses the save from ${backupName || name}. ` +
           (insp.wave === 'MyLab' ? 'MyLab supports file export only.' : 'A device update keeps the current save on your Tama.');
-        setStatus('Choose your settings. Save a copy or prepare a device update.', 'success');
+        setStatus('Choose your settings, then save a copy or prepare an update.');
       }
       refreshUI();
 
@@ -817,7 +827,11 @@
       invalidateBuildAndPreflight();
       resetDropzoneUi();
       refreshUI();
-      setStatus(`Studio could not open the file. ${err.message || err}`, 'error');
+      const message = String(err.message || err);
+      const archiveFailure = /ARC2|resource archive/i.test(message);
+      setStatus(archiveFailure
+        ? 'The graphics archive in this backup failed verification. Keep this copy and open an earlier intact backup or the original firmware.'
+        : `Studio could not open the file. ${message}`, 'error');
     }
   }
 
@@ -913,9 +927,10 @@
   function updateUartProgress(p) {
     el.uartProgressWrap.hidden = false;
     const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
-    el.uartProgressBar.value = pct;
+    if (p.phase === 'finish') el.uartProgressBar.removeAttribute('value');
+    else el.uartProgressBar.value = pct;
     el.uartProgressLabel.textContent = p.message || p.phase;
-    el.uartProgressPct.textContent = `${pct}%`;
+    el.uartProgressPct.textContent = p.phase === 'finish' ? '' : `${pct}%`;
   }
 
   async function refreshNativePorts() {
@@ -1000,11 +1015,21 @@
     const dpdSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0x110000, 0x111000));
     const fullSha = await window.ParadiseEcoFlash.sha256Hex(bytes);
     const fp = `${bpSha}:${dpdSha}`;
+    const current = state.liveBackups.get(fp);
+    if (current?.sha256 === fullSha) return current;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const filename = `Paradise_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_PreFlashBackup_${stamp}.bin`;
+    const kind = state.firstSavedBackups.has(fp) ? 'DeviceSnapshot' : 'PreFlashBackup';
+    const filename = `Paradise_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_${kind}_${stamp}_${fullSha.slice(0, 8)}.bin`;
     const entry = { bytes, sha256: fullSha, filename, edition_name: edName, unit_fingerprint: fp, savedToDisk: Boolean(savedToDisk) };
     state.liveBackups.set(fp, entry);
     return entry;
+  }
+
+  function rememberVerifiedBackup(backup) {
+    if (!state.firstSavedBackups.has(backup.unit_fingerprint)) {
+      const { sha256, filename } = backup;
+      state.firstSavedBackups.set(backup.unit_fingerprint, { sha256, filename });
+    }
   }
 
   async function runUartDump() {
@@ -1051,10 +1076,14 @@
     if (state.uartBusy || !canFlashInStudio()) return;
     setUartBusy(true);
     try {
+      // Call the chooser while the click still grants permission to open it.
+      const browserPort = isTauri ? null : state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
+      if (!isTauri) state.selectedSerialPort = browserPort;
       if (!hasValidBuiltArtifact()) {
         setUartLog('Studio is building the firmware.');
         await runPatchBuild();
       }
+      if (!hasValidBuiltArtifact()) throw new Error('Studio could not build this firmware. Check the build error and try again.');
       const artifact = state.builtArtifact;
       const onlyChanged = el.uartOnlyChanged.checked;
       state.preflightPlan = null;
@@ -1079,12 +1108,10 @@
         plan = res.plan;
         if (res.backup_bytes) capturedBackupBytes = new Uint8Array(res.backup_bytes);
       } else {
-        const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
-        state.selectedSerialPort = port;
         setUartLog('Studio is connecting to your Tama for backup.');
         let dev;
         try {
-          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, browserPort);
         } catch (connErr) {
           state.selectedSerialPort = null;
           throw connErr;
@@ -1119,12 +1146,15 @@
           throw new Error('You canceled the backup. Save a full backup before writing firmware.');
         }
         unitBk.savedToDisk = isTauri;
+        if (unitBk.savedToDisk) rememberVerifiedBackup(unitBk);
       }
 
       state.preflightPlan = plan;
       renderPreflightBox();
       if (plan.sectors_to_write === 0) {
-        setUartLog('Your Tama already matches this file.', 'success');
+        setUartLog('Your Tama already matches this file. ' + (unitBk.savedToDisk
+          ? 'Choose Finish on device to exit the flash session without writing.'
+          : 'Confirm your backup to enable Finish on device.'), 'success');
         return;
       }
       const counts = `Studio will write ${plan.sectors_to_write} sectors at ${Number(plan.device.baud_rate).toLocaleString()} baud. `;
@@ -1194,12 +1224,16 @@
         }
       }
       const secs = (report.elapsed_ms / 1000).toFixed(1);
-      const summary =
-        `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. ` +
-        `The checksums matched for ${report.verified_blocks} blocks of 64 KiB and all protected regions. ` +
-        'Hold C or restart your Tama. Choose CONTINUE to check your save.';
-      setUartLog(summary, 'success');
-      setStatus(summary, 'success');
+      const summary = report.sectors_written
+        ? `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. All protected regions matched. `
+        : 'Your Tama already matches this update. Studio verified the protected data. ';
+      const finished = report.finalization === 'acknowledged';
+      const detail = report.finalization === 'rejected' ? 'The device rejected the finish command.' : 'Studio could not confirm the finish command.';
+      const result = summary + (finished
+        ? 'Hold C to leave the flash tool. Choose CONTINUE to check your save.'
+        : `${detail} Keep your Tama powered on and retain the verified backup. Studio confirmed the flash bytes.`);
+      setUartLog(result, finished ? 'success' : 'warning');
+      setStatus(result, finished ? 'success' : 'warning');
       // Invalidate old preflight plan after write completes so any future write re-preflights live flash
       state.preflightPlan = null;
       renderPreflightBox();
@@ -1212,6 +1246,7 @@
         'error'
       );
     } finally {
+      el.uartProgressWrap.hidden = true;
       setUartBusy(false);
     }
   }
@@ -1422,8 +1457,8 @@
         }
         const label = (el.totpLabelInput.value || '').trim().toUpperCase().slice(0, 10);
         const secret = (el.totpSecretInput.value || '').replace(/[\s-]/g, '').toUpperCase();
-        if (!label) {
-          showTotpError('Enter a short account label (1–10 characters, e.g. GITHUB).');
+        if (!/^[A-Z0-9 -]{1,10}$/.test(label)) {
+          showTotpError('Use 1–10 letters, digits, spaces or hyphens for the account name.');
           el.totpLabelInput.focus();
           return;
         }
@@ -1612,10 +1647,11 @@
       try {
         if (!file || file.size !== bk.bytes.length ||
             await window.ParadiseEcoFlash.sha256Hex(new Uint8Array(await file.arrayBuffer())) !== plan.backup_sha256)
-          throw new Error('File does not match the live backup. Select the original backup download.');
+          throw new Error(`File does not match the current snapshot. Select ${bk.filename}.`);
         if (state.preflightPlan !== plan) throw new Error('Run preflight again.');
         bk.savedToDisk = true;
         bk.diskFile = file;
+        rememberVerifiedBackup(bk);
         setUartLog('The backup matches. Review the changes before writing.', 'success');
       } catch (err) {
         setUartLog(err.message, 'error');
@@ -1631,7 +1667,11 @@
       if (bk) {
         try {
           const savedOk = await savePatchedRom(bk.bytes, bk.filename);
-          if (savedOk && isTauri) bk.savedToDisk = true;
+          if (savedOk && isTauri) {
+            bk.savedToDisk = true;
+            rememberVerifiedBackup(bk);
+            refreshUI();
+          }
           renderPreflightBox();
         } catch (error) {
           setUartLog(error.message || String(error), 'error');
@@ -1757,13 +1797,39 @@
       li.className = 'totp-item';
       const meta = document.createElement('div');
       meta.className = 'totp-item-meta';
-      const lbl = document.createElement('span');
+      const lbl = document.createElement('input');
+      lbl.type = 'text';
       lbl.className = 'totp-item-lbl';
-      lbl.textContent = acct.label;
+      lbl.maxLength = 10;
+      lbl.value = acct.label;
+      lbl.setAttribute('aria-label', 'Account name');
+      lbl.addEventListener('change', () => {
+        const next = lbl.value.trim().toUpperCase();
+        if (!/^[A-Z0-9 -]{1,10}$/.test(next)) {
+          lbl.setCustomValidity('Use 1–10 letters, digits, spaces or hyphens.');
+          lbl.reportValidity();
+          return;
+        }
+        acct.label = next;
+        lbl.value = next;
+        rm.setAttribute('aria-label', `Remove ${acct.label}`);
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+      lbl.addEventListener('input', () => lbl.setCustomValidity(''));
+      lbl.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') lbl.blur();
+        if (event.key === 'Escape') {
+          lbl.value = acct.label;
+          lbl.setCustomValidity('');
+          lbl.blur();
+        }
+      });
       const sub = document.createElement('span');
       sub.className = 'totp-item-sub';
-      sub.textContent = `${acct.base32_secret.slice(0, 4)}•••• (${window.ParadiseEcoEngine.decodeBase32(acct.base32_secret).length} B key)`;
-      meta.append(lbl, sub);
+      sub.textContent = 'Account name';
+      meta.classList.add('field-heading');
+      meta.append(sub, lbl);
 
       const live = document.createElement('div');
       live.className = 'totp-live-box';

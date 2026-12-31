@@ -16,7 +16,7 @@ const fwDir = path.join(root, 'firmware');
 const distDir = path.join(root, 'dist');
 
 const htmlRaw = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
-const pkgVersion = htmlRaw.match(/class="ver-pill">v([\d.]+)</)?.[1];
+const pkgVersion = htmlRaw.match(/class="ver-pill">v([\d.]+(?:-[a-zA-Z0-9.-]+)?)</)?.[1];
 if (!pkgVersion) throw new Error('Version badge missing from Web Studio.');
 const cssRaw = fs.readFileSync(path.join(webDir, 'styles.css'), 'utf8');
 const p8CompilerRaw = fs.readFileSync(path.join(webDir, 'p8-compiler.js'), 'utf8');
@@ -43,7 +43,7 @@ let bundled = htmlRaw
   .replace(/<script src="\.\/app\.js(?:\?[^"]*)?"><\/script>/, () => `<script>\n${appRaw}\n</script>`);
 
 fs.mkdirSync(distDir, { recursive: true });
-const outFile = path.join(distDir, `ParadiseEco-v${pkgVersion}.html`);
+export const outFile = path.join(distDir, `ParadiseEco-v${pkgVersion}.html`);
 fs.writeFileSync(outFile, bundled, 'utf8');
 
 // Also copy firmware bins to web/assets/ for GitHub Pages deployment

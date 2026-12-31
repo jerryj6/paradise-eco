@@ -10,6 +10,7 @@
  * License: GNU GPL v3 or later (see LICENSE).
  */
 
+#include "eco_battery.h"
 #include <stdint.h>
 
 /* ---- Feature flags set by Paradise Eco patcher in ECO_CFG.feature_flags ---- */
@@ -399,9 +400,9 @@ typedef struct {
     uint8_t  pwr_row;          /* +0x09 */
     uint8_t  ihrc_act;         /* +0x0A: reserved (0; 96 MHz PLL retained) */
     uint8_t  cu_flags;         /* +0x0B: transient catch-up flags (CU_F_*) */
-    uint8_t  anim_score;       /* +0x0C: sustained multi-strip motion score (0..36) */
+    uint8_t  anim_score;       /* +0x0C: sustained multi-strip motion score (0..12) */
     uint8_t  adc_suspended;    /* +0x0D */
-    uint16_t anim_hold_frames; /* +0x0E: active animation dim-hold frames (cap 2400) */
+    uint16_t reserved_dim;     /* +0x0E */
     uint32_t cu_cur_sday;      /* +0x10: shifted day tracked inside catch-up loop */
     uint32_t oem_str_buf;      /* +0x14: heap buffer for OEM menu glyph rows */
     uint32_t strip_hash[32];   /* +0x18..0x97 (128 B) */
@@ -536,15 +537,14 @@ static void compute_dirty_strips(const EcoConfig *c, const uint16_t *fb, uint32_
         s_min = 0u;
         s_max = 31u;
     } else {
-        /* Sustained multi-strip animation detector: isolated 1-frame star/pet blinks (<6 strips or single blip) decay fast */
-        uint32_t as = sc->anim_score;
+        /* A brief blink or a single moving strip should not defer dimming. */
+        uint32_t score = sc->anim_score;
         if (dirty_cnt >= 6u) {
-            as += 3u;
-            if (as > 36u) as = 36u;
-        } else if (as > 0u) {
-            as -= 1u;
+            if (score < 12u) score += 2u;
+        } else if (score != 0u) {
+            --score;
         }
-        sc->anim_score = (uint8_t)as;
+        sc->anim_score = (uint8_t)score;
     }
     *out_min = s_min;
     *out_max = s_max;
@@ -918,46 +918,34 @@ void v2_idle_dim_hook(void) {
     uint32_t snd_raw   = (*reg8(c->reg_adc_ready_flag + 4u) != 0u);
     uint32_t snd_on    = snd_raw && (eff_gain != 0u);
 
-    /* Smart animation/task-aware idle dim hold:
-     * Never dim mid-animation, mid-audio/jingle, mid-scene-transition, or inside 2FA/PICO-8.
-     * Animation hold is capped at 2400 hook calls. Modal apps hold until exit. */
+    const uint32_t dpd_req  = (*reg8(c->reg_idle_base + 6u) & 0x40u) != 0u;
+    const uint32_t idle_cnt = *reg16(c->reg_idle_base + 0x0Au);
+    const uint32_t dpd_lim  = *reg16(c->reg_idle_base + 0x0Eu);
+    const uint32_t near_dpd = dpd_req || (dpd_lim && idle_cnt + 2u >= dpd_lim);
+
     if (!is_mylab) {
-        uint16_t cur_sc = *reg16(c->reg_idle_base);
-        if (cur_sc != sc->prev_scene_id) {
-            sc->prev_scene_id = cur_sc;
-            sc->anim_score = 24u;
-            sc->anim_hold_frames = 0u;
+        const uint16_t scene = *reg16(c->reg_idle_base);
+        if (scene != sc->prev_scene_id) {
+            /* Let the new scene collect its own motion samples. */
+            sc->prev_scene_id = scene;
+            sc->anim_score = 0u;
         }
-        if (snd_raw) {
-            sc->sfx_hold_frames = 24u;
-        } else if (sc->sfx_hold_frames > 0u) {
-            sc->sfx_hold_frames--;
-        }
-        uint32_t in_modal_app = 0u;
-        if (c->ptr_settings_obj != 0u) {
-            uint32_t *sobj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
-            if (sobj != 0 && (sobj[0] == 0xBC0u || sobj[0] == 0xBC8u)) {
-                in_modal_app = 1u;
-            }
-        }
-        uint32_t anim_busy = (sc->anim_score >= 8u) || (sc->sfx_hold_frames > 0u) || bypass_on;
-        uint16_t cur_cnt = *reg16(c->reg_idle_base + 0x0Au);
-        if (cur_cnt == 0u && !anim_busy) {
-            sc->anim_hold_frames = 0u;
-        }
-        if (in_modal_app || (anim_busy && sc->anim_hold_frames < 2400u)) {
-            if (!in_modal_app) sc->anim_hold_frames++;
-            /* Hold idle_cnt at 0 while task/animation runs so full dim delay starts AFTER it finishes */
-            *reg16(c->reg_idle_base + 0x0Au) = 0u;
+        if (snd_on) sc->sfx_hold_frames = 8u;
+        else if (sc->sfx_hold_frames) --sc->sfx_hold_frames;
+
+        /* Give visible motion or audible playback a short grace period around
+         * auto-dim. Keep the stock inactivity counter running even in apps.
+         * Never brighten an already dim screen for an unattended animation. */
+        const uint32_t dim_lim = *reg16(c->reg_idle_base + 0x10u);
+        const uint32_t grace = 160u / get_active_fps_div(cfg);
+        if (cur_idle && !sc->prev_idle && !near_dpd && !bypass_on &&
+            idle_cnt >= dim_lim && idle_cnt - dim_lim < grace &&
+            (sc->anim_score >= 6u || sc->sfx_hold_frames)) {
             *reg8(c->reg_idle_base + 7u) &= (uint8_t)~dim_mask;
             cur_idle = 0u;
         }
     }
 
-    uint32_t dpd_req   = (*reg8(c->reg_idle_base + 6u) & 0x40u) != 0u;
-    uint32_t idle_cnt  = *reg16(c->reg_idle_base + 0x0Au);
-    uint32_t dpd_lim   = *reg16(c->reg_idle_base + 0x0Eu);
-    uint32_t near_dpd  = dpd_req || (dpd_lim > 2u && (idle_cnt + 2u >= dpd_lim));
     uint32_t want_ihrc = (cur_idle != 0u) && (imode == 0u) && !bypass_on && !snd_on && !near_dpd && (sc->adc_state == 0u);
 
     /* Restore 96 MHz PLL BEFORE waking LCD/BL or entering DPD / audio / bypass */
@@ -1743,9 +1731,7 @@ static void qol_fmt_batt(const EcoConfig *c, uint32_t show_volts, char *dst) {
         *dst = '\0';
         return;
     }
-    uint32_t num = (v <= 0x21999u) ? 0u : (v - 0x21999u);
-    uint32_t pct = (num * 100u) / (0x30000u - 0x21999u);
-    if (pct > 100u) pct = 100u;
+    uint32_t pct = eco_battery_percent(v);
     if (pct >= 100u) {
         *dst++ = '1'; *dst++ = '0'; *dst++ = '0';
     } else {

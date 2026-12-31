@@ -122,7 +122,7 @@ fn main() {
     let mut next = || va + args.next().unwrap().parse::<u32>().unwrap();
     let (spi, dma, load, save, init, tick) = (next(), next(), next(), next(), next(), next());
     let (timeouts, idle, adc) = (next(), next(), next());
-    let (controls, map) = (next(), next());
+    let (controls, map, p8_update, totp_update) = (next(), next(), next(), next());
     let mut m = Machine::new();
     m.instructions_per_frame = 400000;
     let key = fs::read_to_string(env::var("CAPY_KEY").unwrap()).unwrap();
@@ -220,10 +220,20 @@ fn main() {
     m.bus.sram.data[battery + 4] = 0;
     m.bus.sram.data.copy_within(base..base + 2, sc + 0x98);
     m.bus.sram.data[sc + 0x9a..sc + 0x9c].fill(0);
-    m.bus.sram.data[sc + 12] = 16;
-    m.bus.sram.data[base + 7] |= 16;
-    call(&mut m, idle, [0; 3], none);
-    assert_eq!(m.bus.sram.data[base + 7] & 16, 0);
+    m.bus.sram.data[sc + 12] = 12;
+    m.bus.sram.data[base + 6] &= !0x40;
+    m.bus.sram.data[base + 0x10..base + 0x12].copy_from_slice(&1000u16.to_le_bytes());
+    m.bus.sram.data[base + 0x0e..base + 0x10].copy_from_slice(&1200u16.to_le_bytes());
+    for (idle_count, sleep_due, expect_dim) in [(1000u16, false, false), (1001, true, true), (1060, false, true), (1198, false, true)] {
+        m.bus.sram.data[base + 0x0a..base + 0x0c].copy_from_slice(&idle_count.to_le_bytes());
+        m.bus.sram.data[base + 6] = (m.bus.sram.data[base + 6] & !0x40) | (u8::from(sleep_due) << 6);
+        m.bus.sram.data[base + 7] |= 16;
+        call(&mut m, idle, [0; 3], none);
+        assert_eq!(m.bus.sram.data[base + 7] & 16 != 0, expect_dim);
+        assert_eq!(m.bus.sram.data[base + 0x0a..base + 0x0c], idle_count.to_le_bytes());
+        m.bus.sram.data[sc + 7] = 0;
+    }
+    m.bus.sram.data[base + 6] &= !0x40;
     m.bus.sram.data[sc + 12] = 0;
     for on in [1, 0, 1, 0] {
         m.bus.sram.data[base + 7] = (m.bus.sram.data[base + 7] & !16) | (on << 4);
@@ -231,7 +241,7 @@ fn main() {
         assert_eq!(m.bus.sram.data[sc + 8], on);
         assert_eq!(m.periph.display.idle_mode, on != 0);
     }
-    println!("motion hold and two panel idle/wake cycles OK");
+    println!("motion grace, unchanged inactivity counter, sleep priority and two panel idle/wake cycles OK");
     m.bus.sram.data[battery + 1] = 1;
     m.bus.sram.data[sc + 4..sc + 7].copy_from_slice(&[32, 0, 29]);
     m.bus.sram.data[sc + 13] = 0;
@@ -328,6 +338,20 @@ fn main() {
         }
         println!("Two control maps, dial expiry, A+B, six panel lights OK");
     }
+    let modal = sc + 0xa0;
+    let dial = off(field(0x24)) + 3;
+    let buttons_released = (field(0x6c), 0, 3);
+    if word(&b, (bank - 0x10000000 + 0x11000 + 4) as usize) >> 16 >= 6 {
+        m.bus.sram.data[modal..modal + 28].fill(0);
+        m.bus.sram.data[modal + 8] = 254;
+        for (detent, selected, first_row) in [(3u8, 5, 2), (5, 5, 2), (4, 4, 2), (3, 3, 2), (2, 2, 2), (1, 1, 1), (0, 0, 0), (255, 0, 0)] {
+            m.bus.sram.data[dial] = detent;
+            call(&mut m, p8_update, [va, 0, 0], buttons_released);
+            assert_eq!(m.bus.sram.data[modal + 5], selected);
+            assert_eq!(m.bus.sram.data[modal + 12], first_row);
+        }
+        println!("six-cart launcher, dial counter rollover, selection clamp and stable viewport OK");
+    }
     let flash = m.bus.flash.data.clone();
     let v = [va, vm, 0];
     assert_eq!(call(&mut m, load, v, none).0, 1, "blank");
@@ -340,6 +364,42 @@ fn main() {
     assert_eq!(call(&mut m, save, v, (field(0x438), 0, 1)), (0, 1));
     assert_eq!(call(&mut m, save, v, none).0, 1, "save");
     assert_eq!(call(&mut m, load, v, none).0, 1, "reload");
+
+    // Synthetic account metadata, with opaque bytes in the non-label fields.
+    let vault = off(vm);
+    m.bus.sram.data[vault + 7] = 2;
+    m.bus.sram.data[vault + 12..vault + 17].copy_from_slice(b"TEST\0");
+    m.bus.sram.data[vault + 24..vault + 44].fill(0x15);
+    m.bus.sram.data[vault + 44] = 20;
+    m.bus.sram.data[vault + 48..vault + 53].copy_from_slice(b"NEXT\0");
+    m.bus.sram.data[vault + 80] = 20;
+    let other_fields = m.bus.sram.data[vault + 24..vault + 84].to_vec();
+    assert_eq!(call(&mut m, save, v, none).0, 1);
+    m.bus.sram.data[modal..modal + 76].fill(0);
+    m.bus.sram.data[modal..modal + 4].copy_from_slice(&vm.to_le_bytes());
+    m.bus.sram.data[modal + 4] = 2; // Vault settings
+    m.bus.sram.data[modal + 17] = 5; // Rename current
+    m.bus.sram.data[modal + 21] = m.bus.sram.data[dial];
+    call(&mut m, totp_update, [va, 0, 0], buttons_released);
+    m.appuyer(Machine::BOUTON_MOLETTE);
+    call(&mut m, totp_update, [va, 0, 0], buttons_released);
+    assert_eq!(m.bus.sram.data[modal + 4], 7);
+    assert_eq!(&m.bus.sram.data[modal + 30..modal + 35], b"TEST\0");
+    m.relacher(Machine::BOUTON_MOLETTE);
+    m.bus.sram.data[dial] = m.bus.sram.data[dial].wrapping_add(1);
+    call(&mut m, totp_update, [va, 0, 0], buttons_released);
+    assert_eq!(m.bus.sram.data[modal + 22], b'U' - b'A');
+
+    m.bus.sram.data[modal + 30] = b'U';
+    m.appuyer(Machine::BOUTON_MOLETTE);
+    call(&mut m, totp_update, [va, 0, 0], buttons_released);
+    m.relacher(Machine::BOUTON_MOLETTE);
+    assert_eq!(m.bus.sram.data[modal + 4], 1);
+    assert_eq!(call(&mut m, load, v, none).0, 1);
+    assert_eq!(&m.bus.sram.data[vault + 12..vault + 24], b"UEST\0\0\0\0\0\0\0\0");
+    assert_eq!(&m.bus.sram.data[vault + 24..vault + 84], other_fields);
+    println!("vault rename with dial and click, reload, and unchanged account data OK");
+
     m.bus.flash.data[0xd2000c] ^= 1;
     assert_eq!(call(&mut m, load, v, none).0, 0, "damaged CRC");
     assert!(
