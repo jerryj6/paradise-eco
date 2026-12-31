@@ -3,402 +3,422 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Paradise Eco — Tamagotchi Paradise Power Optimizer, Language Compactor &amp; UART Flasher</title>
+  <title>Paradise Eco Studio</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.6.0">
+  <link rel="stylesheet" href="./styles.css?v=1.9.0">
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Bandai Pill Header -->
-    <header class="bandai-header">
-      <div class="brand">
-        <img class="brand-logo" src="./assets/logo.svg" width="46" height="46" alt="" aria-hidden="true">
-        <div>
-          <h1>Paradise Eco <span class="ver-pill">v1.6.0</span></h1>
-          <p>Power Optimizer, Multi-Language Compactor &amp; Hardened USB-UART Flasher</p>
-        </div>
-      </div>
-      <div class="header-pills">
-        <button type="button" class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide">
-          ⚡ <span id="runtime-badge-text">UART Auto-Speed Ready</span>
-        </button>
-      </div>
-    </header>
-
-    <main class="studio-grid">
-      <!-- Left Column: 3-Step Workflow -->
-      <div class="col">
-        <!-- Step 1: Load or Dump ROM -->
-        <section class="bandai-card" aria-labelledby="step1-title">
-          <div class="card-title">
-            <h2 id="step1-title"><span class="arrow-tri" aria-hidden="true"></span> 1. Load or Dump ROM</h2>
-            <span class="step-num">Wave 1 / 2 / 3 &amp; MyLab</span>
-          </div>
-
-          <div class="rom-row">
-            <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a 16 MiB Tamagotchi Paradise .bin ROM here or click to browse">
-              <input type="file" id="rom-file-input" accept=".bin,application/octet-stream" hidden>
-              <div class="rom-info">
-                <span class="rom-name" id="rom-name">Drop 16 MiB Paradise .bin here (or click to browse)</span>
-                <span class="rom-meta" id="rom-meta">Supports Land, Water, Sky, Jade Forest, Tropical, Glacier, Neon Planets &amp; MyLab</span>
-              </div>
-              <span class="wave-tag" id="wave-tag">READY</span>
-            </div>
-            <button type="button" class="btn-pill uart-btn" id="btn-dump-uart">
-              <span aria-hidden="true">🔌</span>
-              <span>Dump Live<br><small>via UART</small></span>
-            </button>
-          </div>
-        </section>
-
-        <!-- Step 2: Power & Firmware Upgrades -->
-        <section class="bandai-card" aria-labelledby="step2-title">
-          <div class="card-title">
-            <h2 id="step2-title"><span class="arrow-tri" aria-hidden="true"></span> 2. Power &amp; Firmware Upgrades</h2>
-            <div class="preset-row" role="group" aria-label="Optimization presets">
-              <button type="button" class="mini-chip" data-preset="safe_max_v3">Safe-Max v3</button>
-              <button type="button" class="mini-chip" data-preset="stock_visuals">Stock Visuals</button>
-              <button type="button" class="mini-chip" data-preset="space_compactor">Space Only</button>
-            </div>
-          </div>
-
-          <div class="max-choice">
-            <button type="button" class="btn-pill primary" id="btn-max-mods" aria-pressed="false">Max Mods</button>
-            <span>Safe-Max v3, native ECO menu and all 8 quality-of-life options, including no sitter penalty. Keeps your current assets and language slots unchanged. Auto Sitter defaults to 300 GP on first setup.</span>
-          </div>
-          <div class="pill-list">
-            <label class="opt-pill" for="opt-power-core">
-              <input id="opt-power-core" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Safe-Max-Save v3 Power Engine</span>
-                <span class="opt-desc">Uses partial screen updates, CPU sleep between frames, ADC power gating and LCD idle mode. Retains the stock 96 MHz clock.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-fine-ui">
-              <input id="opt-fine-ui" type="checkbox" switch disabled>
-              <span>
-                <span class="opt-title">Fine Controls &amp; Native ECO Menu</span>
-                <span class="opt-desc">Upgrades Settings with 16-step Brightness (vs 4), 11-step Sound (OFF + 10%–100% vs 4), and a native Settings → ECO menu for dim timer, sleep timer, dim floor, idle mode, and FPS.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-compact-arc2">
-              <input id="opt-compact-arc2" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Lossless ARC2 Sprite Compaction</span>
-                <span class="opt-desc">Losslessly shrinks game graphics and strips duplicate sprites and unused zero tables to reclaim flash space.</span>
-              </span>
-              <span class="opt-savings"><span class="opt-val" id="val-arc2-est">~+404 KB</span></span>
-            </label>
-
-            <label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
-              <input id="opt-wave3-lz4" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Solo / No-Playdate Max Character LZ4 (Wave 3)</span>
-                <span class="opt-desc">Repacks Wave 3 character bodies, mouths, and eyes with optimal DP-LZ4 for maximum space (verified 0-pixel diff &amp; 0 faults in Capybara). Leave off for Connection Fidelity with other Paradise devices.</span>
-              </span>
-              <span class="opt-savings">
-                <span class="opt-val" id="val-lz4-est">~+420 KB</span>
-                <span class="opt-savings-extra" id="val-lz4-extra">~+1.25 MB more</span>
-              </span>
-            </label>
-
-            <div class="opt-pill lossy-pill" id="row-lossy-preset">
-              <div class="lossy-head">
-                <span>
-                  <span class="opt-title">Perceptual Lossy Quantization (Wave 3 Backgrounds &amp; UI)</span>
-                  <span class="opt-desc">Per-sprite Rate-Distortion RGB565 quantization (character sprites stay 100% lossless so gene colors never shift; Capybara ST7735S verified).</span>
-                </span>
-                <span class="opt-savings"><span class="opt-val" id="val-lossy-est">Off</span></span>
-              </div>
-              <div class="lossy-seg" id="lossy-seg" role="group" aria-label="Perceptual lossy compression level">
-                <button type="button" class="mini-chip active" data-lossy="off" aria-pressed="true">Off (Lossless)</button>
-                <button type="button" class="mini-chip" data-lossy="hifi" aria-pressed="false" title=">=32 dB per sprite (35-39 dB emulated LCD, virtually indistinguishable)">Hi-Fi (32 dB)</button>
-                <button type="button" class="mini-chip" data-lossy="balanced" aria-pressed="false" title=">=28 dB per sprite (30-36 dB emulated LCD, crisp balanced)">Balanced (28 dB)</button>
-                <button type="button" class="mini-chip" data-lossy="extreme" aria-pressed="false" title=">=26 dB per sprite (28-32 dB emulated LCD, max space cramming)">Max Cram (26 dB)</button>
-              </div>
-            </div>
-
-            <label class="opt-pill" for="opt-prune-fonts">
-              <input id="opt-prune-fonts" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Prune Font Glyphs</span>
-                <span class="opt-desc">Removes font characters unused by built-in text in your kept languages. May blank rare characters in custom names, visitors, or downloaded items.</span>
-              </span>
-              <span class="opt-savings"><span class="opt-val" id="val-font-est">Off</span></span>
-            </label>
-          </div>
-        </section>
-
-        <!-- Step 3: Paradise Quality of Life -->
-        <section class="bandai-card" id="qol-card" aria-labelledby="step-qol-title">
-          <div class="card-title">
-            <h2 id="step-qol-title"><span class="arrow-tri" aria-hidden="true"></span> 3. Quality of Life (Paradise)</h2>
-            <div class="preset-row" role="group" aria-label="QoL presets">
-              <button type="button" class="mini-chip" id="btn-qol-balanced" title="Enables the 7 core QoL controls with No Sitter Timeout Penalty left OFF">Recommended 7</button>
-              <button type="button" class="mini-chip active" id="btn-qol-off">All Off</button>
-            </div>
-          </div>
-
-          <div class="qol-mylab-note" id="qol-mylab-note" hidden>
-            Tamagotchi Paradise Wave 1–3 only (automatically disabled for MyLab).
-          </div>
-
-          <div class="pill-list" id="qol-pill-list">
-            <label class="opt-pill" for="opt-qol-wake-fix">
-              <input id="opt-qol-wake-fix" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Morning Catch-Up Bug Fix</span>
-                <span class="opt-desc">Fixes a stock bug where sleeping past 10:00 AM without manually waking your Tama retroactively drains Hunger &amp; Happiness for 6:00–10:00 AM as if it was awake.</span>
-                <strong class="opt-desc" id="sitter-dependency" hidden>Required by Auto Sitter. Turn off Auto Sitter first to disable this fix.</strong>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-auto-sitter">
-              <input id="opt-qol-auto-sitter" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Auto Tama Sitter Menu</span>
-                <span class="opt-desc">Enables Morning Catch-Up and adds SITTER (OFF / 300G / FREE) in Settings → ECO. Automatically books Tama Sitter at morning wake (stage ≥ 3 &amp; healthy) so sleeping in prevents care misses. Switch modes anytime on-device.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-day-pass">
-              <input id="opt-qol-day-pass" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Sitter Day Pass</span>
-                <span class="opt-desc">Caps Tama Sitter at 300 GP total per calendar day. Wake your Tama early to play, then re-book Sitter later that same day for 0 GP.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-wake-shift">
-              <input id="opt-qol-wake-shift" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Sleep-In Schedule Menu</span>
-                <span class="opt-desc">Adds WAKE (STOCK / +1H to +4H) in Settings → ECO. Shifts your Tama's wake, bedtime, and Sitter hours later to fit your sleep schedule without changing the real clock.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-no-penalty">
-              <input id="opt-qol-no-penalty" type="checkbox" switch>
-              <span>
-                <span class="opt-title">No Sitter Timeout Penalty</span>
-                <span class="opt-desc">Removes the stock −5 Happiness penalty if you forget to dismiss Tama Sitter before the 7:00 PM cutoff.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-alert-volume">
-              <input id="opt-qol-alert-volume" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Care-Call Alert Volume</span>
-                <span class="opt-desc">Adds ALERT (11 steps: OFF, 10%–100%, matching regular Sound) in Settings → ECO. Sets care-call beep volume independently — mute alerts while playing with sound, or keep quiet alerts audible when main sound is muted.</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-telemetry-hud">
-              <input id="opt-qol-telemetry-hud" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Battery &amp; Care Telemetry HUD</span>
-                <span class="opt-desc">Adds live readouts in Settings → ECO: BATT (tap B to switch % vs exact voltage), MISS (current care-miss counter), and FUEL (bio-fuel 0/60).</span>
-              </span>
-            </label>
-
-            <label class="opt-pill" for="opt-qol-travel-freeze">
-              <input id="opt-qol-travel-freeze" type="checkbox" switch>
-              <span>
-                <span class="opt-title">Travel Freeze (Pause Mode)</span>
-                <span class="opt-desc">Adds a FREEZE (OFF / ON) pause toggle in Settings → ECO that pauses Hunger/Happiness drain, aging, and offline catch-up while busy or traveling.</span>
-              </span>
-            </label>
-          </div>
-        </section>
-
-      </div>
-
-      <!-- Right Column: Language Selector + Flash Budget + Actions -->
-      <div class="col">
-        <!-- Step 4: Selective 1-9 Language Picker -->
-        <section class="bandai-card" aria-labelledby="step3-title">
-          <div class="card-title">
-            <h2 id="step3-title"><span class="arrow-tri" aria-hidden="true"></span> 4. Keep Languages (Any 1–9)</h2>
-            <div class="preset-row" role="group" aria-label="Language toggle">
-              <button type="button" class="mini-chip" id="btn-lang-toggle-all" aria-pressed="false">Select All</button>
-            </div>
-          </div>
-
-          <div class="lang-grid" id="lang-grid" role="group" aria-label="Languages to keep in firmware">
-            <button type="button" class="lang-chip" data-lang="JP" aria-pressed="false">JP</button>
-            <button type="button" class="lang-chip keep" data-lang="EN" aria-pressed="true">EN</button>
-            <button type="button" class="lang-chip" data-lang="FR" aria-pressed="false">FR</button>
-            <button type="button" class="lang-chip" data-lang="DE" aria-pressed="false">DE</button>
-            <button type="button" class="lang-chip" data-lang="PT" aria-pressed="false">PT</button>
-            <button type="button" class="lang-chip" data-lang="ES" aria-pressed="false">ES</button>
-            <button type="button" class="lang-chip" data-lang="IT" aria-pressed="false">IT</button>
-            <button type="button" class="lang-chip" data-lang="ZH" aria-pressed="false">ZH</button>
-            <button type="button" class="lang-chip" data-lang="KO" aria-pressed="false">KO</button>
-          </div>
-
-          <div class="lang-note">
-            <span id="lang-summary">Preserving all existing language slots</span>
-            <span id="lang-savings-est">Reclaims <strong>~+1.09 MB</strong> (strings + glyphs)</span>
-          </div>
-        </section>
-
-        <section class="bandai-card output-card" aria-labelledby="budget-title">
-          <div class="meter-block">
-            <div class="meter-head">
-              <span id="budget-title">Flash space before saves</span>
-              <span class="meter-highlight">
-                <span id="free-highlight">Load a ROM to calculate</span>
-                <span class="meter-badge preview" id="space-mode-badge">Preview</span>
-              </span>
-            </div>
-            <div class="meter-track" role="img" aria-label="Flash memory allocation bar">
-              <div class="seg-used" id="seg-used" style="width: 72%"></div>
-              <div class="seg-saved" id="seg-saved" style="width: 11%"></div>
-              <div class="seg-free" id="seg-free" style="width: 17%"></div>
-            </div>
-            <div class="legend">
-              <span>■ ARC2 <strong id="leg-used">—</strong></span>
-              <span class="leg-saved">■ Reclaimed <strong id="leg-saved">—</strong></span>
-              <span class="leg-free">■ Stock free <strong id="leg-free">—</strong></span>
-            </div>
-            <div class="xip-meta">
-              <span>XIP added <strong id="xip-used-info">—</strong></span>
-              <span>XIP free <strong id="xip-free-info">—</strong></span>
-              <span>Net saved <strong id="xip-delta-info">—</strong></span>
-            </div>
-          </div>
-
-          <div class="stat-duo">
-            <div class="stat-box">
-              <div class="stat-val" id="stat-power">0%</div>
-              <div class="stat-lbl">Power features</div>
-              <div class="stat-detail" id="stat-power-detail">Stock clock</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-val" id="stat-dma">0%</div>
-              <div class="stat-lbl">LCD data reduction</div>
-              <div class="stat-detail" id="stat-dma-detail">Full frames</div>
-            </div>
-          </div>
-
-          <div class="resolved-box" id="resolved-options-box" aria-live="polite">
-            <div class="resolved-head">
-              <span>Resolved Build Options</span>
-              <span class="resolved-lock stale" id="build-lock-badge">Not built</span>
-            </div>
-            <div class="resolved-body" id="resolved-options-summary">Load your device dump to review build settings.</div>
-          </div>
-
-          <div class="status-banner" id="status-banner" role="status" aria-live="polite">
-            Ready — drop any Wave 1 / 2 / 3 or MyLab stock .bin ROM or click <strong>Dump Live via UART</strong>.
-          </div>
-
-          <div class="action-stack">
-            <button type="button" class="btn-pill primary" id="btn-build-save" disabled>
-              <span aria-hidden="true">⬇</span> Build &amp; Save Patched .bin
-            </button>
-            <button type="button" class="btn-pill flash-btn" id="btn-flash-uart" disabled>
-              <span aria-hidden="true">⚡</span> Preflight &amp; Flash to Paradise (Keep Saves)
-            </button>
-            <div class="compat-line">Any input or option change invalidates the built preview and preflight plan.</div>
-          </div>
-        </section>
-      </div>
-    </main>
-  </div>
-
-  <!-- Native Modal Dialog for USB-UART Dump / Flash / Wiring Guide -->
-  <dialog id="uart-dialog" closedby="any" aria-labelledby="uart-dialog-title">
-    <div class="dialog-head">
-      <h1 id="uart-dialog-title">USB-UART Connection (Auto up to 2M baud)</h1>
-      <form method="dialog">
-        <button type="submit" value="close" class="dialog-close" aria-label="Close UART dialog">✕</button>
-      </form>
-    </div>
-
-    <div class="dialog-body">
-      <div class="wiring-box">
-        <div class="wiring-title">How to Connect Your Tamagotchi Paradise</div>
-        <ol class="wiring-steps">
-          <li>Wire your 3.3V USB-UART adapter (CH340 / FT232 / CP2102) to the top connector: <strong>TX → RX</strong>, <strong>RX → TX</strong>, <strong>GND → GND</strong>.</li>
-          <li>On your Paradise, go to the <strong>Planet / Tama Lab</strong> screen → press <strong>A</strong> → <strong>CONNECTION</strong> → <strong>DOWNLOAD</strong> (confirm so the Download screen stays open).</li>
-          <li>Follow the highlighted step below. Paradise Eco loads the English <em>Paradise Eco Flash Tool</em> into temporary RAM and negotiates up to <strong>2,000,000 baud</strong> automatically.</li>
-        </ol>
-      </div>
-
-      <ol class="uart-stepper" id="uart-stepper" aria-label="Flashing steps">
-        <li class="uart-step active" id="step-1">
-          <span class="step-num">1</span>
-          <span class="step-txt"><strong>Preflight &amp; Backup</strong><small>Verify unit &amp; save 16 MiB backup</small></span>
-        </li>
-        <li class="uart-step" id="step-2">
-          <span class="step-num">2</span>
-          <span class="step-txt"><strong>Confirm Backup File</strong><small>Select saved .bin to prove on disk</small></span>
-        </li>
-        <li class="uart-step" id="step-3">
-          <span class="step-num">3</span>
-          <span class="step-txt"><strong>Flash &amp; Verify</strong><small>Delta write + 16 MiB CRC &amp; save check</small></span>
-        </li>
-      </ol>
-
-      <div id="native-port-row" class="port-row" hidden>
-        <label for="serial-port-select" class="port-label">Serial Port</label>
-        <div class="port-controls">
-          <select id="serial-port-select"></select>
-          <button type="button" class="mini-chip" id="btn-refresh-ports">Refresh</button>
-        </div>
-      </div>
-
-      <div id="flash-options-box" class="flash-opts">
-        <strong>Experimental firmware. Keep power and USB connected. A failed flash or boot may require an external programmer. Readback verifies bytes only.</strong>
-        <label class="mini-switch locked-switch">
-          <input id="uart-keep-saves" type="checkbox" switch checked disabled>
-          <span><strong>Keep Saves (Mandatory in Studio)</strong> — Boot/PRAM (0x000000–0x010FFF), DPD (0x110000–0x110FFF), and Saves (0xD29000–0xFFFFFF) are never scheduled and are independently SHA-256 hashed before &amp; after flashing.</span>
-        </label>
-        <label class="mini-switch">
-          <input id="uart-only-changed" type="checkbox" switch checked disabled>
-          <span><strong>Delta Flash Only</strong> (skip unchanged writable sectors)</span>
-        </label>
-      </div>
-
-      <div class="preflight-box" id="uart-preflight-box" hidden>
-        <div class="preflight-head">
-          <span>Preflight &amp; Sector Write Plan</span>
-          <button type="button" class="mini-chip" id="btn-download-backup" hidden>⬇ Save Pre-Flash Backup</button>
-        </div>
-        <pre class="preflight-details" id="uart-preflight-details"></pre>
-        <label id="verify-row" class="verify-callout" hidden>
-          <span><strong>Step 2 — Verify your saved backup:</strong> pick the 16 MiB <code>PreFlashBackup_*.bin</code> file you just downloaded to unlock Flash.</span>
-          <input id="verify-backup" type="file" accept=".bin,application/octet-stream">
-        </label>
-      </div>
-
-      <div class="uart-progress-wrap" id="uart-progress-wrap" hidden>
-        <div class="uart-progress-head">
-          <span id="uart-progress-label">Connecting...</span>
-          <span id="uart-progress-pct">0%</span>
-        </div>
-        <progress id="uart-progress-bar" max="100" value="0"></progress>
-      </div>
-
-      <div class="uart-log" id="uart-log" role="status" aria-live="polite"></div>
-    </div>
-
-    <div class="dialog-actions">
-      <button type="button" class="btn-pill uart-btn" id="dialog-run-dump" autofocus>🔌 Dump 16 MiB ROM</button>
-      <button type="button" class="btn-pill primary" id="dialog-run-preflight" disabled>1. Preflight &amp; Backup</button>
-      <button type="button" class="btn-pill flash-btn" id="dialog-run-flash" disabled>3. Flash Verified Plan</button>
-      <form method="dialog">
-        <button type="submit" value="cancel" class="btn-pill" id="dialog-cancel-btn">Close</button>
-      </form>
-    </div>
-  </dialog>
-
-  <script src="./engine-web.js?v=1.7.0"></script>
-  <script src="./flash-web.js?v=1.7.0"></script>
-  <script src="./app.js?v=1.7.0"></script>
+<div class="app-shell">
+<header class="masthead">
+<div class="brand">
+<img alt="" aria-hidden="true" class="brand-logo" height="46" src="./assets/logo.svg" width="46">
+<div>
+<h1>Paradise Eco <span class="ver-pill">v1.9.0</span></h1>
+</div>
+</div>
+<div class="header-pills">
+<button class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide" type="button"><span id="runtime-badge-text">Connection help</span></button>
+</div>
+</header>
+<main class="studio-grid"><section aria-labelledby="step1-title" class="source">
+<div class="card-title">
+<h2 id="step1-title">Firmware file</h2>
+</div>
+<div class="rom-row">
+<div aria-label="Open a 16 MiB Paradise or MyLab file" class="dropzone" id="dropzone" role="button" tabindex="0">
+<input accept=".bin,application/octet-stream" hidden="" id="rom-file-input" type="file">
+<div class="rom-info">
+<span class="rom-name" id="rom-name">Open or drop a .bin file</span>
+<span class="rom-meta" id="rom-meta">Paradise or MyLab · 16 MiB</span>
+</div>
+<span class="wave-tag" id="wave-tag"></span>
+</div>
+<button class="btn-pill uart-btn" id="btn-dump-uart" type="button">Read from Tama</button>
+</div>
+<div hidden="" id="upgrade">
+<p>This backup already contains Eco. Choose the original file from this Tama to rebuild with the backup’s save. Select your settings and cartridges again.</p>
+<button id="choose-stock" type="button">Choose original .bin</button>
+<input accept=".bin" hidden="" id="stock-file" type="file">
+</div>
+<p id="save-source">Already using Eco? Open your latest backup first. Studio will ask for the original file from that Tama.</p>
+</section><div class="workspace"><nav aria-label="Settings"><button aria-controls="power" aria-pressed="true" type="button">Power</button><button aria-controls="qol-card" aria-pressed="false" type="button">Care</button><button aria-controls="programs-card" aria-pressed="false" type="button">Programs</button><button aria-controls="storage" aria-pressed="false" type="button">Storage</button></nav><section aria-labelledby="step2-title" id="power">
+<div class="card-title">
+<h2 id="step2-title">Power and display</h2>
+<div aria-label="Optimization presets" class="preset-row" role="group">
+<button class="mini-chip" data-preset="safe_max_v3" type="button">Power and ECO</button>
+<button class="mini-chip" data-preset="stock_visuals" type="button">Original display</button>
+<button class="mini-chip" data-preset="space_compactor" type="button">Storage only</button>
+</div>
+</div>
+<p>All three presets compress graphics. Choose Power and ECO to keep Programs and all care settings available.</p>
+<div class="max-choice">
+<button aria-pressed="false" class="mini-chip" id="btn-max-mods" type="button">All care options</button>
+<span>This turns on power saving, the ECO menu and all eight care options. It keeps all languages and original graphics. The sitter starts at 300 GP.</span>
+</div>
+<div class="pill-list">
+<label class="opt-pill" for="opt-power-core">
+<input id="opt-power-core" type="checkbox">
+<span>
+<span class="opt-title">Power saving</span>
+<span class="opt-desc">Your Tama updates changed rows and rests between frames. It keeps the original 96 MHz clock.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-fine-ui">
+<input disabled="" id="opt-fine-ui" type="checkbox">
+<span>
+<span class="opt-title">ECO menu and fine controls</span>
+<span class="opt-desc">The ECO menu adds 16 brightness levels, 11 volume levels and automatic dimming. This option requires power saving.</span><span class="opt-desc" hidden="" id="night-note"></span>
+</span>
+</label>
+</div>
+</section><section aria-labelledby="step-qol-title" hidden="" id="qol-card">
+<div class="card-title">
+<h2 id="step-qol-title">Pet care</h2>
+<div aria-label="QoL presets" class="preset-row" role="group">
+<button class="mini-chip" id="btn-qol-balanced" title="This keeps the late pickup penalty." type="button">Use seven options</button>
+<button class="mini-chip active" id="btn-qol-off" type="button">Turn all off</button>
+</div>
+</div>
+<div class="qol-mylab-note" hidden="" id="qol-mylab-note">Care settings require Paradise Wave 1, 2 or 3.</div>
+<div class="pill-list" id="qol-pill-list">
+<label class="opt-pill" for="opt-qol-wake-fix">
+<input id="opt-qol-wake-fix" type="checkbox">
+<span>
+<span class="opt-title">Fix morning hunger and happiness</span>
+<span class="opt-desc">If your Tama sleeps past 10 a.m., this fix prevents hunger and happiness loss for 6 to 10 a.m.</span>
+<strong class="opt-desc" hidden="" id="sitter-dependency">Turn off the automatic sitter before you disable this fix.</strong>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-auto-sitter">
+<input id="opt-qol-auto-sitter" type="checkbox">
+<span>
+<span class="opt-title">Automatic sitter</span>
+<span class="opt-desc">The sitter starts when a healthy Tama at stage 3 or later wakes. Choose Off, 300 GP or Free in Settings → ECO → SITTER. This option includes the morning fix.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-day-pass">
+<input id="opt-qol-day-pass" type="checkbox">
+<span>
+<span class="opt-title">Sitter day pass</span>
+<span class="opt-desc">You pay up to 300 GP per calendar day. Repeat bookings that day cost 0 GP.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-wake-shift">
+<input id="opt-qol-wake-shift" type="checkbox">
+<span>
+<span class="opt-title">Later bedtime and wake time</span>
+<span class="opt-desc">Choose the original schedule or a delay of one to four hours in Settings → ECO → WAKE. Bedtime, wake time and sitter hours move together. The clock stays the same.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-no-penalty">
+<input id="opt-qol-no-penalty" type="checkbox">
+<span>
+<span class="opt-title">Skip the late pickup penalty</span>
+<span class="opt-desc">Your Tama keeps five happiness points if the sitter stays past 7 p.m.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-alert-volume">
+<input id="opt-qol-alert-volume" type="checkbox">
+<span>
+<span class="opt-title">Care alert volume</span>
+<span class="opt-desc">Set the care alert volume separately in Settings → ECO → ALERT. Choose Off or 10% to 100% in 10% steps.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-telemetry-hud">
+<input id="opt-qol-telemetry-hud" type="checkbox">
+<span>
+<span class="opt-title">Battery and care details</span>
+<span class="opt-desc">Settings → ECO shows battery level, missed care and fuel out of 60. Press B on BATT to switch between percentage and voltage.</span>
+</span>
+</label>
+<label class="opt-pill" for="opt-qol-travel-freeze">
+<input id="opt-qol-travel-freeze" type="checkbox">
+<span>
+<span class="opt-title">Pause care while traveling</span>
+<span class="opt-desc">Settings → ECO → FREEZE pauses aging, hunger and happiness loss, and changes that accumulate while the device sleeps.</span>
+</span>
+</label>
+</div>
+</section><section aria-labelledby="step-prog-title" hidden="" id="programs-card">
+<div class="card-title">
+<h2 id="step-prog-title">Programs</h2>
+</div>
+<div class="qol-mylab-note" hidden="" id="programs-mylab-note">Programs require a supported Neon Planets revision (Wave 3).</div>
+<div class="pill-list" id="programs-pill-list">
+<div class="prog-group">
+<label class="opt-pill" for="opt-app-totp">
+<input id="opt-app-totp" type="checkbox">
+<span>
+<span class="opt-title">Two-factor codes</span>
+<span class="opt-desc">Open Settings → Programs → 2FA OPEN for six-digit codes that change every 30 seconds. You can enter Base32 secrets on your Tama.</span>
+</span>
+</label>
+<div class="prog-subpanel" hidden="" id="totp-config-panel">
+<p>Keep a backup. A power interruption during a save can erase the vault. The PIN limits access on your Tama. Protect files containing accounts. Adding accounts can replace your existing vault. Leave the list empty to keep an existing vault’s PIN and time zone.</p>
+<div class="prog-settings-row">
+<label class="mini-switch" for="opt-totp-pin-on">
+<input id="opt-totp-pin-on" type="checkbox">
+<span><strong>PIN lock</strong> (also available on your Tama)</span>
+</label>
+<div class="prog-field-inline">
+<label for="totp-pin-input">Four-digit PIN</label>
+<input autocomplete="off" disabled="" id="totp-pin-input" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" type="password" value="0000">
+</div>
+<div class="prog-field-inline">
+<label for="totp-utc-select">Device time zone</label>
+<select id="totp-utc-select"></select>
+</div>
+</div>
+<form aria-label="Add 2FA TOTP account" class="totp-add-form" id="totp-add-form" novalidate="">
+<div class="prog-field">
+<label for="totp-uri-input">Account link (optional)</label>
+<input autocomplete="off" id="totp-uri-input" placeholder="otpauth://totp/..." type="password">
+</div>
+<div class="prog-two-col">
+<div class="prog-field">
+<label for="totp-label-input">Account name (1–10 characters)</label>
+<input autocapitalize="none" autocorrect="off" id="totp-label-input" maxlength="10" placeholder="GITHUB" required="" spellcheck="false" type="text">
+</div>
+<div class="prog-field">
+<label for="totp-secret-input">Base32 secret (RFC 4648)</label>
+<input autocomplete="off" id="totp-secret-input" required="" type="password">
+</div>
+</div>
+<div class="prog-form-foot">
+<button class="mini-chip active" id="btn-totp-add" type="submit">Add account</button>
+<span class="prog-hint" id="totp-count-hint">You can add up to eight accounts.</span>
+</div>
+<div class="prog-error" hidden="" id="totp-form-err" role="alert"></div>
+</form>
+<ul aria-label="Configured 2FA accounts" class="totp-list" id="totp-account-list"></ul>
+</div>
+</div>
+<div class="prog-group">
+<label class="opt-pill" for="opt-app-pico8">
+<input id="opt-app-pico8" type="checkbox">
+<span>
+<span class="opt-title">PICO-8 cartridges (experimental)</span>
+<span class="opt-desc">You can try a sample or map buttons for each game. Open Settings → Programs on your Tama to play.</span>
+</span>
+</label>
+<div class="prog-subpanel" hidden="" id="pico8-config-panel">
+<div aria-label="Choose PICO-8 cartridges" class="p8-dropzone" id="p8-dropzone" role="button" tabindex="0">
+<input accept=".p8,.png,image/png,text/plain" hidden="" id="p8-file-input" multiple="" type="file">
+<div>
+<strong>Add .p8 or .p8.png cartridges</strong>
+<span>You can add up to 16 cartridges if space permits.</span>
+</div>
+</div>
+<div class="cart-presets" id="p8-samples"><strong>Samples</strong></div>
+<p class="prog-hint">Open Controls below a cartridge to assign buttons. Some games use unsupported features.</p>
+<div class="p8-budget-row">
+<span id="p8-budget-label"></span>
+<progress id="p8-budget-bar" max="319488" value="0"></progress>
+</div>
+<div class="prog-error" hidden="" id="p8-err" role="alert"></div>
+<ul aria-label="Loaded PICO-8 cartridges" class="p8-cart-list" id="p8-cart-list"></ul>
+</div>
+</div>
+</div>
+</section><section hidden="" id="storage"><h2>Storage</h2><div class="pill-list"><label class="opt-pill" for="opt-compact-arc2">
+<input id="opt-compact-arc2" type="checkbox">
+<span>
+<span class="opt-title">Compress graphics</span>
+<span class="opt-desc">Studio combines duplicate graphics and keeps every pixel. Wave 3 also supports color previews below.</span>
+</span>
+<span class="opt-savings"><span class="opt-val" id="val-arc2-est"></span></span>
+</label><label class="opt-pill" for="opt-wave3-lz4" id="row-wave3-lz4">
+<input id="opt-wave3-lz4" type="checkbox">
+<span>
+<span class="opt-title">Compress characters for solo play</span>
+<span class="opt-desc">Leave this off for playdates. Compressing character graphics can affect connections with other devices.</span>
+</span>
+<span class="opt-savings">
+<span class="opt-val" id="val-lz4-est"></span>
+<span class="opt-savings-extra" id="val-lz4-extra"></span>
+</span>
+</label><label class="opt-pill" for="opt-deflate-sprites" id="row-deflate-sprites">
+<input id="opt-deflate-sprites" type="checkbox">
+<span>
+<span class="opt-title">Extra lossless compression</span>
+<span class="opt-desc">Wave 3 can use Deflate to save more space. This option adds a decoder to the firmware.</span>
+</span>
+<span class="opt-savings"><span class="opt-val" id="val-deflate-est"></span></span>
+</label><div class="opt-pill lossy-pill" id="row-lossy-preset">
+<div class="lossy-head">
+<span>
+<span class="opt-title">Background and menu colors</span>
+<span class="opt-desc">Smaller palettes can change background and menu colors. Character colors stay the same.</span>
+</span>
+<span class="opt-savings"><span class="opt-val" id="val-lossy-est"></span></span>
+</div>
+<div aria-label="Perceptual lossy compression level" class="lossy-seg" id="lossy-seg" role="group">
+<button aria-pressed="true" class="mini-chip active" data-lossy="off" type="button">Lossless</button>
+<button aria-pressed="false" class="mini-chip" data-lossy="hifi" type="button">High quality</button>
+<button aria-pressed="false" class="mini-chip" data-lossy="balanced" type="button">Balanced</button>
+<button aria-pressed="false" class="mini-chip" data-lossy="extreme" type="button">Smallest</button>
+</div><div hidden="" id="preview"><p>Studio ranks 128 × 128 layers by color difference. Your Tama adds the pet and text during play.</p><p id="scan-status" role="status"></p><div id="comparisons"></div></div>
+</div><label class="opt-pill" for="opt-prune-fonts">
+<input id="opt-prune-fonts" type="checkbox">
+<span>
+<span class="opt-title">Remove unused letters</span>
+<span class="opt-desc">Studio removes letters that the selected languages omit from built-in text. Rare letters can disappear from custom names, visitors or downloads.</span>
+</span>
+<span class="opt-savings"><span class="opt-val" id="val-font-est"></span></span>
+</label></div><section aria-labelledby="step3-title">
+<div class="card-title">
+<h2 id="step3-title">Languages to keep</h2>
+<div aria-label="Language toggle" class="preset-row" role="group">
+<button aria-pressed="false" class="mini-chip" id="btn-lang-toggle-all" type="button">Select all</button>
+</div>
+</div>
+<div aria-label="Languages to keep in firmware" class="lang-grid" id="lang-grid" role="group">
+<button aria-pressed="false" class="lang-chip" data-lang="JP" type="button">JP</button>
+<button aria-pressed="true" class="lang-chip keep" data-lang="EN" type="button">EN</button>
+<button aria-pressed="false" class="lang-chip" data-lang="FR" type="button">FR</button>
+<button aria-pressed="false" class="lang-chip" data-lang="DE" type="button">DE</button>
+<button aria-pressed="false" class="lang-chip" data-lang="PT" type="button">PT</button>
+<button aria-pressed="false" class="lang-chip" data-lang="ES" type="button">ES</button>
+<button aria-pressed="false" class="lang-chip" data-lang="IT" type="button">IT</button>
+<button aria-pressed="false" class="lang-chip" data-lang="ZH" type="button">ZH</button>
+<button aria-pressed="false" class="lang-chip" data-lang="KO" type="button">KO</button>
+</div>
+<div class="lang-note">
+<span id="lang-summary">Preserving all existing language slots</span>
+<span id="lang-savings-est"></span>
+</div>
+</section></section></div><aside aria-label="Build" class="output-card"><h2>Build</h2>
+<div class="meter-block" hidden="">
+<div class="meter-head">
+<span id="budget-title">Storage before saves</span>
+<span class="meter-highlight">
+<span id="free-highlight">Load a ROM to calculate</span>
+<span class="meter-badge preview" id="space-mode-badge">Preview</span>
+</span>
+</div>
+<div aria-label="Flash memory allocation bar" class="meter-track" role="img">
+<div class="seg-used" id="seg-used"></div>
+<div class="seg-saved" id="seg-saved"></div>
+<div class="seg-free" id="seg-free"></div>
+</div>
+<div class="legend">
+<span>Assets <strong id="leg-used">—</strong></span>
+<span class="leg-saved">Reclaimed <strong id="leg-saved">—</strong></span>
+<span class="leg-free">Original free <strong id="leg-free">—</strong></span>
+</div>
+<div class="xip-meta">
+<span>Code added <strong id="xip-used-info">—</strong></span>
+<span>Code space <strong id="xip-free-info">—</strong></span>
+<span>Total saved <strong id="xip-delta-info">—</strong></span>
+</div>
+</div>
+<div aria-live="polite" class="status-banner" id="status-banner" role="status">A device update keeps the current save on your Tama.</div>
+<p id="selected-options"></p>
+<div class="action-stack">
+<button class="btn-pill primary" disabled="" id="btn-build-save" type="button">Save new firmware</button>
+<button class="btn-pill flash-btn" disabled="" id="btn-flash-uart" type="button">Prepare device update</button>
+<div class="compat-line">Studio requires a verified backup before writing to your Tama.</div>
+</div>
+<details><summary>Build details</summary><div class="resolved-box" id="resolved-options-box">
+<div class="resolved-head">
+<span>Selected settings</span>
+<span class="resolved-lock stale" id="build-lock-badge"></span>
+</div>
+<div class="resolved-body" id="resolved-options-summary">Load your device dump to review build settings.</div>
+</div><div class="stat-duo">
+<div class="stat-box">
+<div class="stat-val" id="stat-power">0%</div>
+<div class="stat-lbl">Power features</div>
+<div class="stat-detail" id="stat-power-detail">Stock clock</div>
+</div>
+<div class="stat-box">
+<div class="stat-val" id="stat-dma">0%</div>
+<div class="stat-lbl">LCD data reduction</div>
+<div class="stat-detail" id="stat-dma-detail">Full frames</div>
+</div>
+</div></details></aside></main>
+</div>
+<dialog aria-labelledby="uart-dialog-title" closedby="any" id="uart-dialog">
+<div class="dialog-head">
+<h1 id="uart-dialog-title">Connect your Tama</h1>
+<form method="dialog">
+<button aria-label="Close UART dialog" class="dialog-close" type="submit" value="close">×</button>
+</form>
+</div>
+<div class="dialog-body">
+<div class="wiring-box">
+<ol class="wiring-steps">
+<li>Connect a 3.3 V USB-UART adapter (CH340, FT232 or CP2102) to the top connector. Match TX to RX, RX to TX and GND to GND.</li>
+<li>Press A on the Planet or Tama Lab screen. Choose Connection → Download. Confirm Download.</li>
+<li id="connection-next"></li>
+</ol>
+</div>
+<ol aria-label="Flashing steps" class="uart-stepper" id="uart-stepper">
+<li class="uart-step active" id="step-1">
+<span class="step-num">1</span>
+<span class="step-txt"><strong>Back up and check</strong><small>Studio saves a 16 MiB copy.</small></span>
+</li>
+<li class="uart-step" id="step-2">
+<span class="step-num">2</span>
+<span class="step-txt"><strong>Verify backup</strong><small>Select the saved file.</small></span>
+</li>
+<li class="uart-step" id="step-3">
+<span class="step-num">3</span>
+<span class="step-txt"><strong>Write firmware</strong><small>Studio checks all 16 MiB after writing.</small></span>
+</li>
+</ol>
+<div class="port-row" hidden="" id="native-port-row">
+<label class="port-label" for="serial-port-select">Serial port</label>
+<div class="port-controls">
+<select id="serial-port-select"></select>
+<button class="mini-chip" id="btn-refresh-ports" type="button">Refresh</button>
+</div>
+</div>
+<div class="flash-opts" id="flash-options-box">
+<strong>This firmware is experimental. Keep power and USB connected. A failed write or boot may require an external programmer. The final check verifies stored bytes only.</strong>
+<label class="mini-switch locked-switch">
+<input checked="" disabled="" id="uart-keep-saves" type="checkbox">
+<span>Studio never writes to the current save, boot or device data regions. It compares each region’s SHA-256 checksum before and after writing.</span>
+</label>
+<label class="mini-switch">
+<input checked="" disabled="" id="uart-only-changed" type="checkbox">
+<span>Write changed sectors only</span>
+</label>
+</div>
+<div class="preflight-box" hidden="" id="uart-preflight-box">
+<div class="preflight-head">
+<span>Full device backup</span>
+<button class="mini-chip" hidden="" id="btn-download-backup" type="button">Save full backup</button>
+</div>
+<details><summary>Device and backup details</summary><pre class="preflight-details" id="uart-preflight-details"></pre><p>Studio protects boot data (0x000000–0x010FFF), device data (0x110000–0x110FFF) and saves (0xD29000–0xFFFFFF).</p></details>
+<label class="verify-callout" hidden="" id="verify-row">
+<span>Select the 16 MiB PreFlashBackup_*.bin file you downloaded.</span>
+<input accept=".bin,application/octet-stream" id="verify-backup" type="file">
+</label>
+</div>
+<div class="uart-progress-wrap" hidden="" id="uart-progress-wrap">
+<div class="uart-progress-head">
+<span id="uart-progress-label">Connecting...</span>
+<span id="uart-progress-pct">0%</span>
+</div>
+<progress id="uart-progress-bar" max="100" value="0"></progress>
+</div>
+<div aria-live="polite" class="uart-log" id="uart-log" role="status"></div>
+</div>
+<div class="dialog-actions">
+<button autofocus="" class="btn-pill uart-btn" id="dialog-run-dump" type="button">Read 16 MiB</button>
+<button class="btn-pill primary" disabled="" id="dialog-run-preflight" type="button">1. Back up and check</button>
+<button class="btn-pill flash-btn" disabled="" id="dialog-run-flash" type="button">3. Write firmware</button>
+<form method="dialog">
+<button class="btn-pill" id="dialog-cancel-btn" type="submit" value="cancel">Close</button>
+</form>
+</div>
+</dialog>
+<script src="./assets/p8-samples.js"></script>
+  <script src="./p8-compiler.js?v=1.9.0"></script>
+  <script src="./engine-web.js?v=1.9.0"></script>
+  <script src="./flash-web.js?v=1.9.0"></script>
+  <script src="./app.js?v=1.9.0"></script>
 </body>
 </html>

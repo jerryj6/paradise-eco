@@ -20,6 +20,7 @@
   const MYLAB_BOOT_ARCHIVE = 0x51000;
   const MYLAB_ARCHIVE = 0x211000;
   const PARADISE_PROTECTED = [[0, 0x11000], [0x110000, 0x111000]];
+  const TOTP_VAULT_SECTOR = 0xD20000;
   const SAVE_AREA_START = 0xD29000;
   const BAUD = 460800;
   const FAST_BAUD = 921600;
@@ -161,6 +162,18 @@
   function bytesEqual(a, b) {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  function hasLiveTotpVault(rom) {
+    return rom && rom.length >= TOTP_VAULT_SECTOR + SECTOR &&
+      rom[TOTP_VAULT_SECTOR] === 0x54 && rom[TOTP_VAULT_SECTOR + 1] === 0x32 &&
+      rom[TOTP_VAULT_SECTOR + 2] === 0x46 && rom[TOTP_VAULT_SECTOR + 3] === 0x41; // "T2FA"
+  }
+
+  function isSectorBlankFf(rom, off) {
+    if (!rom || rom.length < off + SECTOR) return false;
+    for (let i = 0; i < SECTOR; i++) if (rom[off + i] !== 0xFF) return false;
     return true;
   }
 
@@ -673,7 +686,7 @@
           phase: 'recover_check',
           done: 0,
           total: 1,
-          message: `Sector ${hexAddr(addr)} ${phaseLabel} timed out — outcome UNKNOWN. Reading sector from flash before deciding...`,
+          message: `Sector ${hexAddr(addr)} ${phaseLabel} timed out. Studio is reading the sector to check the write.`,
         });
         this.link.clear();
         let live;
@@ -682,7 +695,7 @@
         } catch (readErr) {
           throw new Error(
             `Write interrupted at ${hexAddr(addr)}: ${phaseLabel} timed out and sector readback failed (${readErr.message || readErr}). ` +
-            'Flash state is UNKNOWN. Keep device powered on; do NOT blindly retry. Your pre-flash backup is retained.'
+            'Flash state is UNKNOWN. Keep the device powered on. Do not retry before checking the failure. Your pre-flash backup is retained.'
           );
         }
         if (bytesEqual(live, data)) {
@@ -690,7 +703,7 @@
             phase: 'recover_check',
             done: 1,
             total: 1,
-            message: `Sector ${hexAddr(addr)} readback matched intended bytes after ACK timeout — no redundant erase needed.`,
+            message: `Sector ${hexAddr(addr)} matches the intended bytes after the timeout.`,
           });
           return true;
         }
@@ -698,7 +711,7 @@
           phase: 'recover_check',
           done: 1,
           total: 1,
-          message: `Sector ${hexAddr(addr)} readback differs after ACK timeout (CRC 0x${crc32(live).toString(16).padStart(8, '0')} != 0x${want.toString(16).padStart(8, '0')}) — running 1 controlled chunked retry...`,
+          message: `Sector ${hexAddr(addr)} readback differs after ACK timeout (CRC 0x${crc32(live).toString(16).padStart(8, '0')} != 0x${want.toString(16).padStart(8, '0')}). Studio will retry once in smaller chunks.`,
         });
         return false;
       };
@@ -909,6 +922,9 @@
       const targetRom = new Uint8Array(rom);
       if (keepSaves) {
         targetRom.set(backupBytes.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
+        if (hasLiveTotpVault(backupBytes) && isSectorBlankFf(targetRom, TOTP_VAULT_SECTOR)) {
+          targetRom.set(backupBytes.subarray(TOTP_VAULT_SECTOR, TOTP_VAULT_SECTOR + SECTOR), TOTP_VAULT_SECTOR);
+        }
       }
 
       const scanEnd = keepSaves ? SAVE_AREA_START : FLASH_SIZE;
@@ -982,7 +998,12 @@
         throw new Error('Device identity changed. Run preflight again.');
 
       const targetRom = plan.target_rom ? new Uint8Array(plan.target_rom) : new Uint8Array(candidateRom);
-      if (keepSaves) targetRom.set(disk.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
+      if (keepSaves) {
+        targetRom.set(disk.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
+        if (hasLiveTotpVault(disk) && isSectorBlankFf(targetRom, TOTP_VAULT_SECTOR)) {
+          targetRom.set(disk.subarray(TOTP_VAULT_SECTOR, TOTP_VAULT_SECTOR + SECTOR), TOTP_VAULT_SECTOR);
+        }
+      }
       const imageSha = await sha256Hex(targetRom);
       if (plan.image_sha256 !== imageSha) throw new Error('Stale preflight target hash. Run preflight again.');
 
@@ -1274,7 +1295,7 @@
       link.clear();
       await link.writeLine('PKT ' + pdlo.length);
       const ack = await link.waitLine(4000).catch(() => '');
-      if (!ack.startsWith('ACK')) throw new Error('Device did not ACK PKT header — confirm the Paradise is on the CONNECTION -> DOWNLOAD screen.');
+      if (!ack.startsWith('ACK')) throw new Error('The device did not acknowledge the packet header. Check that Connection → Download is open.');
 
       let idx = 0, guard = 0;
       while (idx * CHUNK < pdlo.length) {

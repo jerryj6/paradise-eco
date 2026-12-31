@@ -5,6 +5,7 @@ use crate::arc2::{
     wr_u32, LossySpritePreset,
 };
 use crate::locale::{build_pruned_locale, parse_font_tables, ALL_LANG_CODES};
+use crate::pico8::{build_p8_bank, compile_p8_cart, parse_p8_cart};
 use crate::rom::{
     detect_edition, is_mylab_rom, sha256_hex, va_to_file_at, validate_sonix_rom,
     verify_zero_brick_invariants, xip_used_end, EcoError, Result, RomInspection, SafetyAudit, Wave,
@@ -52,39 +53,61 @@ const OFF_FN_MALLOC: usize = 0x330;
 const OFF_FN_FREE: usize = 0x334;
 const OFF_FN_IS_EV_REQUESTED: usize = 0x338;
 const OFF_FN_IS_EV_PENDING: usize = 0x33C;
+const OFF_FN_LZ4_DECOMPRESS: usize = 0x340;
+const OFF_APPS_FLAGS: usize = 0x344;
+const OFF_TOTP_PIN_HASH: usize = 0x348;
+const OFF_TOTP_UTC_OFF: usize = 0x34C;
+const OFF_SETTINGS_MENU_TABLE_EXT: u32 = 0x3F8;
+const OFF_FN_STR_LOOKUP_LANG: usize = 0x434;
+const OFF_FN_FLASH_READ: usize = 0x438;
+const OFF_FN_FLASH_ERASE: usize = 0x43C;
+const OFF_FN_FLASH_WRITE: usize = 0x440;
+const OFF_P8_BANK_VA: usize = 0x444;
+const OFF_REG_LZ4_STAGE_BUF: usize = 0x448;
+const OFF_TOTP_VAULT_FLASH_ADDR: usize = 0x44C;
+const OFF_TOTP_PIN_ENABLED: usize = 0x450;
 
-const OFF_V2_DMA_START_GUARD: u32 = 956;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1036;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1624;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1642;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 1762;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2132;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2398;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2486;
-const OFF_V2_BL_SET: u32 = 2632;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 2694;
-const OFF_V2_AUDIO_SET: u32 = 2712;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 2768;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 2888;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3038;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3080;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3312;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 3776;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 3840;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 4116;
-const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 4466;
-const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 4594;
-const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 4634;
-const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 4752;
-const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 4848;
-const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 4900;
-const OFF_V2_QOL_TICK_HOOK: u32 = 5004;
-const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 5594;
-const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 5632;
-const OFF_V2_OEM_MENU_STR_HOOK: u32 = 6476;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 7544;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 7732;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 8252;
+const TOTP_VAULT_FLASH_ADDR: usize = 0x00D20000;
+
+const OFF_V2_DMA_START_GUARD: u32 = 1244;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1324;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1952;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 1970;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 2090;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2638;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2904;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 2992;
+const OFF_V2_BL_SET: u32 = 3138;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3200;
+const OFF_V2_AUDIO_SET: u32 = 3218;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 3274;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3436;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3586;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3628;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3860;
+const OFF_V2_NIGHT_MENU: u32 = 21212;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 4324;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4388;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4664;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5014;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5142;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5182;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5300;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5396;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5448;
+const OFF_V2_QOL_TICK_HOOK: u32 = 5552;
+const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6142;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6180;
+const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7024;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 7468;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 8474;
+const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 8700;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 11176;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 14596;
+
+const APP_F_DEFLATE_CODEC: u32 = 1 << 0;
+const APP_F_TOTP_VAULT: u32 = 1 << 1;
+const APP_F_PICO8: u32 = 1 << 2;
 
 const QOL_F_WAKE_FIX: u32 = 1 << 0;
 const QOL_F_AUTO_SITTER: u32 = 1 << 1;
@@ -112,6 +135,15 @@ pub enum PatchProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TotpAccountInput {
+    pub label: String,
+    pub base32_secret: String,
+}
+
+fn default_totp_pin() -> String { "0000".into() }
+fn default_totp_utc_off() -> i8 { -8 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PatchOptions {
     pub profile: PatchProfile,
     pub power_core: bool,
@@ -119,6 +151,8 @@ pub struct PatchOptions {
     pub compact_arc2: bool,
     #[serde(default)]
     pub wave3_lz4_all_sprites: bool,
+    #[serde(default)]
+    pub deflate_sprites: bool,
     #[serde(default)]
     pub lossy_preset: LossySpritePreset,
     pub prune_dead_glyphs: bool,
@@ -139,6 +173,23 @@ pub struct PatchOptions {
     pub qol_telemetry_hud: bool,
     #[serde(default)]
     pub qol_travel_freeze: bool,
+    #[serde(default)]
+    pub app_totp_vault: bool,
+    #[serde(default)]
+    pub app_pico8: bool,
+    #[serde(default)]
+    pub totp_pin_enabled: bool,
+    #[serde(default = "default_totp_pin")]
+    pub totp_pin: String,
+    #[serde(default = "default_totp_utc_off")]
+    pub totp_utc_off: i8,
+    #[serde(default)]
+    pub totp_accounts: Vec<TotpAccountInput>,
+    #[serde(default)]
+    pub p8_cart_blobs: Vec<(String, Vec<u8>)>,
+    /// Dial left/right, A, B, click, A+B and dial hold in frames.
+    #[serde(default)]
+    pub p8_controls: Vec<[u8; 7]>,
 }
 
 impl PatchOptions {
@@ -191,6 +242,7 @@ impl Default for PatchOptions {
             fine_ui_eco: false,
             compact_arc2: true,
             wave3_lz4_all_sprites: false,
+            deflate_sprites: false,
             lossy_preset: LossySpritePreset::Off,
             prune_dead_glyphs: false,
             keep_languages: ALL_LANG_CODES.iter().map(|s| s.to_string()).collect(),
@@ -202,6 +254,14 @@ impl Default for PatchOptions {
             qol_alert_volume: false,
             qol_telemetry_hud: false,
             qol_travel_freeze: false,
+            app_totp_vault: false,
+            app_pico8: false,
+            totp_pin_enabled: false,
+            totp_pin: "0000".into(),
+            totp_utc_off: -8,
+            totp_accounts: Vec::new(),
+            p8_cart_blobs: Vec::new(),
+            p8_controls: Vec::new(),
         }
     }
 }
@@ -454,6 +514,7 @@ fn populate_eco_config(
         wr_u16(payload, 0x0B8 + 15 * 2, syms.stock_bl_max_duty);
 
         // Copy stock 3-row SETTINGS menu table verbatim + append 4th ECO row (string ID 49)
+        // AND populate 5-row extended table (adding 5th PROGRAMS row = 0x80FF)
         for r in 0..3 {
             for c in 0..6 {
                 wr_u16(
@@ -461,19 +522,35 @@ fn populate_eco_config(
                     OFF_SETTINGS_MENU_TABLE as usize + (r * 6 + c) * 2,
                     syms.stock_settings_rows[r][c],
                 );
+                wr_u16(
+                    payload,
+                    OFF_SETTINGS_MENU_TABLE_EXT as usize + (r * 6 + c) * 2,
+                    syms.stock_settings_rows[r][c],
+                );
             }
         }
         let eco_row: [u16; 6] = [49, 0, 0, 0, 0, 0];
+        let prog_row: [u16; 6] = [0x80FF, 0, 0, 0, 0, 0];
         for c in 0..6 {
             wr_u16(
                 payload,
                 OFF_SETTINGS_MENU_TABLE as usize + (3 * 6 + c) * 2,
                 eco_row[c],
             );
+            wr_u16(
+                payload,
+                OFF_SETTINGS_MENU_TABLE_EXT as usize + (3 * 6 + c) * 2,
+                eco_row[c],
+            );
+            wr_u16(
+                payload,
+                OFF_SETTINGS_MENU_TABLE_EXT as usize + (4 * 6 + c) * 2,
+                prog_row[c],
+            );
         }
     }
 
-    if !syms.is_mylab && opts.any_qol_enabled() {
+    if !syms.is_mylab && (opts.any_qol_enabled() || opts.app_totp_vault || opts.app_pico8) {
         let q = syms.qol.as_ref().ok_or_else(|| {
             EcoError::SignatureNotFound {
                 symbol: "qol",
@@ -503,6 +580,16 @@ fn populate_eco_config(
         wr_u32(payload, OFF_FN_IS_EV_REQUESTED, thumb(q.fn_is_ev_requested));
         wr_u32(payload, OFF_FN_IS_EV_PENDING, thumb(q.fn_is_ev_pending));
     }
+    let mut apps_flags = 0u32;
+    if opts.deflate_sprites && syms.fn_lz4_decompress != 0 && syms.lz4_call_plain_va != 0 && syms.lz4_call_xor_va != 0 {
+        wr_u32(payload, OFF_FN_LZ4_DECOMPRESS, syms.fn_lz4_decompress);
+        apps_flags |= APP_F_DEFLATE_CODEC;
+    }
+    if !syms.is_mylab && opts.fine_ui_eco {
+        if opts.app_totp_vault { apps_flags |= APP_F_TOTP_VAULT; }
+        if opts.app_pico8 { apps_flags |= APP_F_PICO8; }
+    }
+    wr_u32(payload, OFF_APPS_FLAGS, apps_flags);
     if !syms.is_mylab && opts.fine_ui_eco {
         wr_u32(payload, OFF_FN_MENU_CREATE, thumb(syms.fn_menu_create));
         wr_u32(payload, OFF_FN_MENU_SET_CURSOR, thumb(syms.fn_menu_set_cursor));
@@ -511,8 +598,146 @@ fn populate_eco_config(
         wr_u32(payload, OFF_FN_STR_LOOKUP, thumb(syms.fn_str_lookup));
         wr_u32(payload, OFF_FN_MALLOC, thumb(syms.fn_malloc));
         wr_u32(payload, OFF_FN_FREE, thumb(syms.fn_free));
+        if syms.fn_str_lookup_lang != 0 {
+            wr_u32(payload, OFF_FN_STR_LOOKUP_LANG, thumb(syms.fn_str_lookup_lang));
+        }
+        if syms.fn_flash_read != 0 {
+            wr_u32(payload, OFF_FN_FLASH_READ, thumb(syms.fn_flash_read));
+        }
+        if syms.fn_flash_erase != 0 {
+            wr_u32(payload, OFF_FN_FLASH_ERASE, thumb(syms.fn_flash_erase));
+        }
+        if syms.fn_flash_write != 0 {
+            wr_u32(payload, OFF_FN_FLASH_WRITE, thumb(syms.fn_flash_write));
+        }
+        wr_u32(payload, OFF_REG_LZ4_STAGE_BUF, syms.reg_lz4_stage_buf);
+        wr_u32(payload, OFF_TOTP_VAULT_FLASH_ADDR, TOTP_VAULT_FLASH_ADDR as u32);
+        payload[OFF_TOTP_PIN_ENABLED] = if opts.totp_pin_enabled { 1 } else { 0 };
+        payload[OFF_TOTP_UTC_OFF] = opts.totp_utc_off as u8;
+        let pin_bytes = parse_pin4(&opts.totp_pin);
+        let chk = sha1_pin_kdf(&pin_bytes, b'C');
+        payload[OFF_TOTP_PIN_HASH..OFF_TOTP_PIN_HASH + 4].copy_from_slice(&chk[..4]);
     }
     Ok(())
+}
+
+fn parse_pin4(s: &str) -> [u8; 4] {
+    let mut p = [0u8; 4];
+    for (i, ch) in s.bytes().filter(|b| b.is_ascii_digit()).take(4).enumerate() {
+        p[i] = ch - b'0';
+    }
+    p
+}
+
+fn sha1_raw(msg: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut buf = msg.to_vec();
+    let bit_len = (msg.len() as u64) * 8;
+    buf.push(0x80);
+    while (buf.len() % 64) != 56 {
+        buf.push(0);
+    }
+    buf.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in buf.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for i in 0..80 {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
+                _ => (b ^ c ^ d, 0xCA62C1D6u32),
+            };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
+            e = d; d = c; c = b.rotate_left(30); b = a; a = t;
+        }
+        h[0] = h[0].wrapping_add(a); h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c); h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for i in 0..5 {
+        out[i * 4..i * 4 + 4].copy_from_slice(&h[i].to_be_bytes());
+    }
+    out
+}
+
+fn sha1_pin_kdf(pin: &[u8; 4], mode_tag: u8) -> [u8; 20] {
+    let mut buf = [0u8; 13];
+    buf[..8].copy_from_slice(b"PECO-2FA");
+    buf[8] = mode_tag;
+    for i in 0..4 {
+        buf[9 + i] = b'0' + (pin[i] % 10);
+    }
+    sha1_raw(&buf)
+}
+
+fn decode_base32(src: &str) -> Option<Vec<u8>> {
+    let normalized: Vec<_> = src.bytes().filter(|b| !b.is_ascii_whitespace() && *b != b'-').collect();
+    let key_len = normalized.iter().rposition(|&b| b != b'=')? + 1;
+    if key_len > 32 || matches!(key_len % 8, 1 | 3 | 6)
+        || (key_len != normalized.len() && normalized.len() % 8 != 0)
+    {
+        return None;
+    }
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    let mut out = Vec::new();
+    for &ch in &normalized[..key_len] {
+        let u = ch.to_ascii_uppercase();
+        let v = match u {
+            b'A'..=b'Z' => (u - b'A') as u32,
+            b'2'..=b'7' => (u - b'2' + 26) as u32,
+            _ => return None,
+        };
+        acc = (acc << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    (acc & ((1 << bits) - 1) == 0).then_some(out)
+}
+
+fn build_totp_vault_512(opts: &PatchOptions) -> Result<[u8; 512]> {
+    let mut v = [0u8; 512];
+    v[0..4].copy_from_slice(b"T2FA");
+    v[4] = 2; // version
+    v[5] = if opts.totp_pin_enabled { 1 } else { 0 };
+    v[6] = opts.totp_utc_off as u8;
+    let pin = parse_pin4(&opts.totp_pin);
+    if opts.totp_pin_enabled {
+        let chk = sha1_pin_kdf(&pin, b'C');
+        v[8..12].copy_from_slice(&chk[..4]);
+    }
+    let ks = if opts.totp_pin_enabled { sha1_pin_kdf(&pin, b'K') } else { [0u8; 20] };
+    let mut cnt = 0usize;
+    for acct in opts.totp_accounts.iter().take(8) {
+        let dec = decode_base32(&acct.base32_secret).ok_or_else(|| {
+            EcoError::Totp("Each account needs a valid Base32 secret of up to 32 characters.".into())
+        })?;
+        let base = 0x0C + cnt * 36;
+        let lbl = acct.label.trim().to_ascii_uppercase();
+        let lb = lbl.as_bytes();
+        let n = lb.len().min(10);
+        v[base..base + n].copy_from_slice(&lb[..n]);
+        for j in 0..dec.len().min(20) {
+            v[base + 12 + j] = dec[j] ^ ks[j];
+        }
+        v[base + 32] = dec.len().min(20) as u8;
+        cnt += 1;
+    }
+    v[7] = cnt as u8;
+    let crc = crc32fast::hash(&v[..0x12C]);
+    v[0x12C..0x130].copy_from_slice(&crc.to_le_bytes());
+    Ok(v)
 }
 
 fn write_patch_pad_nops(
@@ -693,8 +918,14 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             "Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.".into(),
         ));
     }
+    if (opts.app_totp_vault || opts.app_pico8) && (!opts.fine_ui_eco || mylab) {
+        return Err(EcoError::BrickSafetyViolation(
+            "2FA Vault and PICO-8 apps require Paradise Fine Controls & Native ECO Menu.".into(),
+        ));
+    }
     let want_xip = (opts.profile != PatchProfile::SpaceCompactor && opts.power_core)
-        || (!mylab && opts.any_qol_enabled());
+        || (!mylab && opts.any_qol_enabled())
+        || (!mylab && (opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
 
     let syms_opt = if want_xip {
         Some(resolve_symbols(orig_rom)?)
@@ -703,9 +934,17 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     };
 
     let mut xip_slack_added_bytes = 0usize;
+    let mut deflate_hook_installed = false;
 
     if want_xip {
         let syms = syms_opt.as_ref().expect("resolved above");
+        if (opts.app_totp_vault || opts.app_pico8) && (syms.wave != Wave::Wave3
+            || syms.fn_malloc == 0 || syms.fn_free == 0
+            || (opts.app_pico8 && syms.reg_lz4_stage_buf != 0x1800_13d0)
+            || (opts.app_totp_vault && (syms.fn_flash_read == 0 || syms.fn_flash_erase == 0
+                || syms.fn_flash_write == 0 || !syms.qol.as_ref().is_some_and(|q| q.fn_rtc_read != 0 && q.reg_rtc_now != 0)))) {
+            return Err(EcoError::BrickSafetyViolation("Programs requires the supported Wave 3 memory layout and hardware routines.".into()));
+        }
         let xip_base = syms.xip_file_start;
         let va2f = |va: u32| va_to_file_at(va, xip_base);
 
@@ -781,7 +1020,41 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
         let mut payload = ECO_PAYLOAD_BIN.to_vec();
         populate_eco_config(&mut payload, syms, opts, w1_adc_tramp_va, catchup_tramp_va)?;
+
+        // Optional Real PICO-8 Multi-Cart Bank (`P8BK`) appended right after eco_payload.bin in XIP slack!
+        let mut p8_bank_bytes: Vec<u8> = Vec::new();
+        if !syms.is_mylab && opts.fine_ui_eco && opts.app_pico8 && !opts.p8_cart_blobs.is_empty() {
+            let mut compiled = Vec::with_capacity(opts.p8_cart_blobs.len());
+            if !opts.p8_controls.is_empty() && opts.p8_controls.len() != opts.p8_cart_blobs.len() {
+                return Err(EcoError::Pico8("Expected one control map per cartridge.".into()));
+            }
+            for (i, (name, blob)) in opts.p8_cart_blobs.iter().enumerate() {
+                let parsed = parse_p8_cart(blob, name)?;
+                let mut cart = compile_p8_cart(&parsed)?;
+                if let Some(map) = opts.p8_controls.get(i) {
+                    if map[..6].iter().any(|&b| b > 6) || !(1..=12).contains(&map[6]) {
+                        return Err(EcoError::Pico8("Invalid cartridge controls.".into()));
+                    }
+                    cart.bytes[0x22] |= 2;
+                    cart.bytes.extend_from_slice(map);
+                    cart.bytes.push(0);
+                }
+                compiled.push(cart);
+            }
+            p8_bank_bytes = build_p8_bank(&compiled)?;
+            let mut bank_off = payload.len();
+            while (bank_off & 3) != 0 {
+                payload.push(0xFF);
+                bank_off += 1;
+            }
+            let p8_bank_va = payload_va + bank_off as u32;
+            wr_u32(&mut payload, OFF_P8_BANK_VA, p8_bank_va);
+        }
+
         slack.extend_from_slice(&payload);
+        if !p8_bank_bytes.is_empty() {
+            slack.extend_from_slice(&p8_bank_bytes);
+        }
 
         // Fill idle_dim_trampoline now that `payload_va` is known
         let idle_tramp = build_idle_dim_trampoline(idle_dim_tramp_va, payload_va + OFF_V2_IDLE_DIM_HOOK);
@@ -981,6 +1254,17 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     .copy_from_slice(&t32_b_w(syms.bl_ui_draw, payload_va + OFF_V2_BRIGHTNESS_DRAW_HOOK));
             }
 
+            // The exact executable identifies both menu layouts and the sleep predicate.
+            if syms.wave == Wave::Wave3 && sha256_hex(&orig_rom[0x11000..0x110000]) == "f863691a478729a73b3c7678dc7b1292a985a171c6b8bab560ed1ddd203f0a88" {
+                let gate = va2f(0x1003bd4a);
+                opt[gate..gate+2].copy_from_slice(&[0x00, 0xbf]); // keep Travel blocked
+                for site in [0x1008f216, 0x1008efbc] {
+                    let at = va2f(site);
+                    opt[at..at+4].copy_from_slice(&t32_bl(site, payload_va + OFF_V2_NIGHT_MENU));
+                }
+                hooks_applied.push("Nighttime Connection > Download".into());
+            }
+
             // Sound UI (11 steps)
             {
                 let (s, e) = syms.snd_ui_init_patch;
@@ -1001,11 +1285,14 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     .copy_from_slice(&t32_b_w(syms.snd_ui_draw, payload_va + OFF_V2_SOUND_DRAW_HOOK));
             }
 
-            // Native ECO item in SETTINGS (4th on Paradise, 5th on MyLab) + 5-row ECO menu
+            // Native ECO item in SETTINGS (4th on Paradise, 5th on MyLab) + optional 5th PROGRAMS page
             {
+                let has_programs = !syms.is_mylab && (opts.app_totp_vault || opts.app_pico8);
                 let menu_tbl_va = payload_va
                     + if syms.is_mylab {
                         OFF_SETTINGS_MENU_TABLE_MYLAB
+                    } else if has_programs {
+                        OFF_SETTINGS_MENU_TABLE_EXT
                     } else {
                         OFF_SETTINGS_MENU_TABLE
                     };
@@ -1013,7 +1300,10 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 opt[toff..toff + 4].copy_from_slice(&t32_movw(1, (menu_tbl_va & 0xFFFF) as u16));
                 opt[toff + 4..toff + 8].copy_from_slice(&t32_movt(1, (menu_tbl_va >> 16) as u16));
                 let coff = va2f(syms.set_menu_cnt_va);
-                opt[coff..coff + 2].copy_from_slice(&t16_movs_imm(1, if syms.is_mylab { 5 } else { 4 }));
+                opt[coff..coff + 2].copy_from_slice(&t16_movs_imm(
+                    1,
+                    if syms.is_mylab || has_programs { 5 } else { 4 },
+                ));
 
                 if let Some(ref2_va) = syms.set_menu_tbl_ref2_va {
                     let r2off = va2f(ref2_va);
@@ -1057,6 +1347,14 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     opt[rpoff..rpoff + 4].copy_from_slice(&t32_bl(
                         syms.render_page_str_bl,
                         payload_va + OFF_V2_OEM_MENU_STR_HOOK,
+                    ));
+                }
+                // Global fn_str_lookup inner BL hook (enables "PROGRAMS" OEM title + Sitter 0 GP rewrite in all 9 langs!)
+                if !syms.is_mylab && syms.str_lookup_inner_bl != 0 && syms.fn_str_lookup_lang != 0 {
+                    let sloff = va2f(syms.str_lookup_inner_bl);
+                    opt[sloff..sloff + 4].copy_from_slice(&t32_bl(
+                        syms.str_lookup_inner_bl,
+                        payload_va + OFF_V2_STR_LOOKUP_LANG_HOOK,
                     ));
                 }
             }
@@ -1149,6 +1447,30 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 hooks_applied.push("Travel Freeze pause toggle in ECO menu".into());
             }
         }
+        // Wave-3 Lossless RFC 1951 Raw Deflate Sprite Decoder Hook (0x1007B290 & 0x1007B32E -> XIP payload)
+        if !syms.is_mylab
+            && opts.deflate_sprites
+            && syms.lz4_call_plain_va != 0
+            && syms.lz4_call_xor_va != 0
+            && syms.fn_lz4_decompress != 0
+        {
+            let target_va = payload_va + OFF_V2_LZ4_OR_DEFLATE_DISPATCH;
+            let p1 = va2f(syms.lz4_call_plain_va);
+            let p2 = va2f(syms.lz4_call_xor_va);
+            opt[p1..p1 + 4].copy_from_slice(&t32_b_w(syms.lz4_call_plain_va, target_va));
+            opt[p2..p2 + 4].copy_from_slice(&t32_b_w(syms.lz4_call_xor_va, target_va));
+            deflate_hook_installed = true;
+            hooks_applied.push("Wave-3 XIP RFC 1951 Raw Deflate sprite codec hook (tinf, 100% lossless)".into());
+        }
+        if !syms.is_mylab && opts.fine_ui_eco && opts.app_totp_vault {
+            hooks_applied.push("TOTP authenticator in SETTINGS -> PROGRAMS".into());
+        }
+        if !syms.is_mylab && opts.fine_ui_eco && opts.app_pico8 {
+            hooks_applied.push(format!(
+                "Experimental PICO-8 runtime in SETTINGS -> PROGRAMS ({} cart(s))",
+                opts.p8_cart_blobs.len()
+            ));
+        }
         // Hard invariant: Bandai's original framebuffer clear routines must remain 100% unmodified!
         for &(name, va) in &[
             ("fb_clear_rgb", syms.fb_clear_rgb),
@@ -1189,11 +1511,13 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     )?;
 
     let effective_lossy = if opts.compact_arc2 { opts.lossy_preset } else { LossySpritePreset::Off };
+    let effective_deflate = opts.compact_arc2 && opts.deflate_sprites && deflate_hook_installed;
     let (new_sec1, sec1_stats) = compact_sec1(
         orig_sec0,
         orig_sec1,
         opts.compact_arc2,
         opts.wave3_lz4_all_sprites,
+        effective_deflate,
         effective_lossy,
         &font_keep_sets,
     )?;
@@ -1238,6 +1562,31 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     opt[arc_off..new_arc_end].copy_from_slice(&new_arc_bytes);
     if new_arc_end < orig_arc_end {
         opt[new_arc_end..orig_arc_end].fill(0xFF);
+    }
+
+    // Pre-seed isolated persistent 2FA Vault sector (0xD20000, 36 KiB before Bandai 0xD29000 saves!)
+    if !mylab
+        && opts.fine_ui_eco
+        && opts.app_totp_vault
+    {
+        if new_arc_end > TOTP_VAULT_FLASH_ADDR {
+            return Err(EcoError::BrickSafetyViolation(format!(
+                "ARC2 end 0x{new_arc_end:x} overlaps isolated 2FA Vault sector 0x{TOTP_VAULT_FLASH_ADDR:x}"
+            )));
+        }
+        let sector = &mut opt[TOTP_VAULT_FLASH_ADDR..TOTP_VAULT_FLASH_ADDR + 4096];
+        if sector.iter().any(|&b| b != 0xff) && !(sector.starts_with(b"T2FA")
+            && sector[4] == 2 && sector[7] <= 8 && sector[512..].iter().all(|&b| b == 0xff)
+            && sector[0x12c..0x130] == crc32fast::hash(&sector[..0x12c]).to_le_bytes()) {
+            return Err(EcoError::BrickSafetyViolation("2FA sector contains unknown or damaged data.".into()));
+        }
+        if opts.totp_accounts.len() > 8 || !(-12..=14).contains(&opts.totp_utc_off)
+            || (opts.totp_pin_enabled && (opts.totp_pin.len() != 4 || !opts.totp_pin.bytes().all(|b| b.is_ascii_digit()))) {
+            return Err(EcoError::Totp("Invalid account count, UTC offset or four-digit PIN.".into()));
+        }
+        if !opts.totp_accounts.is_empty() {
+            sector[..512].copy_from_slice(&build_totp_vault_512(opts)?);
+        }
     }
 
     if mylab {

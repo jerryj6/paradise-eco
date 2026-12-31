@@ -19,7 +19,8 @@ struct UartOperation(Arc<AtomicBool>);
 
 impl UartBusy {
     fn start(&self) -> Result<UartOperation, String> {
-        self.0.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "A UART operation is already running.".to_string())?;
         Ok(UartOperation(self.0.clone()))
     }
@@ -89,10 +90,7 @@ async fn save_rom_dialog(default_name: String, bytes: Vec<u8>) -> Result<Option<
         else {
             return Ok(None);
         };
-        fs::write(&path, &bytes).map_err(|e| e.to_string())?;
-        if fs::read(&path).map_err(|e| e.to_string())? != bytes {
-            return Err("Saved file failed readback verification".into());
-        }
+        save_new_file(&path, &bytes)?;
         Ok(Some(path.display().to_string()))
     })
     .await
@@ -129,15 +127,11 @@ async fn uart_preflight_rom(
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         let cancel = AtomicBool::new(false);
-        let (plan, backup_bytes) = preflight_from_port(
-            &port,
-            &rom,
-            &opts,
-            FlashMode::Studio,
-            &cancel,
-            |p| emit_uart_progress(&app, &p),
-        )
-        .map_err(|e| e.to_string())?;
+        let (plan, backup_bytes) =
+            preflight_from_port(&port, &rom, &opts, FlashMode::Studio, &cancel, |p| {
+                emit_uart_progress(&app, &p)
+            })
+            .map_err(|e| e.to_string())?;
         Ok(PreflightResult { plan, backup_bytes })
     })
     .await
@@ -155,8 +149,10 @@ async fn uart_flash_rom(
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         let cancel = AtomicBool::new(false);
-        flash_to_port_in_mode(&port, &rom, opts, FlashMode::Studio, &cancel, |p| emit_uart_progress(&app, &p))
-            .map_err(|e| e.to_string())
+        flash_to_port_in_mode(&port, &rom, opts, FlashMode::Studio, &cancel, |p| {
+            emit_uart_progress(&app, &p)
+        })
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -190,4 +186,36 @@ fn main() {
                 }
             }
         });
+}
+
+fn save_new_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                "Choose a new name to keep the existing file.".to_string()
+            }
+            _ => error.to_string(),
+        })?;
+    output
+        .write_all(bytes)
+        .and_then(|_| output.sync_all())
+        .map_err(|e| e.to_string())?;
+    drop(output);
+    if fs::read(path).map_err(|e| e.to_string())? != bytes {
+        return Err("Saved file failed readback verification".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_backup_survives_export_to_same_name() {
+    let file = std::env::temp_dir().join(format!("paradise-save-{}.bin", std::process::id()));
+    save_new_file(&file, b"existing backup").unwrap();
+    assert!(save_new_file(&file, b"replacement").is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"existing backup");
+    fs::remove_file(file).unwrap();
 }

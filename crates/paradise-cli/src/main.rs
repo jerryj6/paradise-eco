@@ -131,6 +131,33 @@ enum Command {
         /// Add an on-device Travel Freeze pause toggle to the native ECO menu
         #[arg(long)]
         qol_travel_freeze: bool,
+        /// Enable Wave-3 XIP RFC 1951 Raw Deflate lossless sprite codec (+2.1 MiB free, zero distortion)
+        #[arg(long)]
+        deflate_sprites: bool,
+        /// Add Air-Gapped Hardware 2FA (RFC 6238 TOTP) Vault to SETTINGS -> PROGRAMS
+        #[arg(long)]
+        app_totp: bool,
+        /// Enable 4-digit PIN lock on the 2FA Vault (off by default; toggleable on-device)
+        #[arg(long)]
+        totp_pin_on: bool,
+        /// 4-digit PIN for the 2FA Vault when --totp-pin-on is set
+        #[arg(long, default_value = "0000")]
+        totp_pin: String,
+        /// Default UTC offset hours for 2FA TOTP (-12..+14)
+        #[arg(long, default_value_t = -8, allow_hyphen_values = true)]
+        totp_utc: i8,
+        /// Pre-seed real Base32 TOTP account(s) as LABEL:BASE32 (repeatable, up to 8)
+        #[arg(long = "totp-add")]
+        totp_add: Vec<String>,
+        /// Add the experimental PICO-8 runtime to SETTINGS -> PROGRAMS
+        #[arg(long)]
+        app_pico8: bool,
+        /// Bundle local .p8 or .p8.png cartridges (repeatable, up to 16)
+        #[arg(long = "p8-cart")]
+        p8_carts: Vec<PathBuf>,
+        /// Per cart: dial left,right,A,B,click,A+B,hold frames (0=off, 1..6=L/R/U/D/O/X)
+        #[arg(long = "p8-controls")]
+        p8_controls: Vec<String>,
         /// Emit machine-readable JSON report
         #[arg(long)]
         json: bool,
@@ -236,17 +263,46 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             qol_alert_volume,
             qol_telemetry_hud,
             qol_travel_freeze,
+            deflate_sprites,
+            app_totp,
+            totp_pin_on,
+            totp_pin,
+            totp_utc,
+            totp_add,
+            app_pico8,
+            p8_carts,
+            p8_controls,
             json,
             ..
         } => {
             let data = fs::read(&input)?;
             let prof: PatchProfile = profile.into();
+            let mut totp_accounts = Vec::new();
+            for spec in &totp_add {
+                let (lbl, b32) = spec.split_once(':').ok_or("Use LABEL:BASE32 for each --totp-add account.")?;
+                totp_accounts.push(paradise_core::patcher::TotpAccountInput {
+                    label: lbl.trim().to_string(),
+                    base32_secret: b32.trim().to_string(),
+                });
+            }
+            let mut p8_cart_blobs = Vec::new();
+            for cp in &p8_carts {
+                let raw = fs::read(cp)?;
+                let name = cp.file_name().and_then(|s| s.to_str()).unwrap_or("cart.p8").to_string();
+                p8_cart_blobs.push((name, raw));
+            }
+            let mut maps = Vec::new();
+            for spec in p8_controls {
+                let values = spec.split(',').map(|v| v.trim().parse::<u8>()).collect::<Result<Vec<_>, _>>()?;
+                maps.push(<[u8; 7]>::try_from(values).map_err(|_| "Expected seven comma-separated control values")?);
+            }
             let opts = PatchOptions {
                 profile: prof,
                 power_core: prof != PatchProfile::SpaceCompactor,
                 fine_ui_eco: prof == PatchProfile::SafeMaxV3 && !no_eco_ui,
                 compact_arc2: !no_compact,
                 wave3_lz4_all_sprites: max_compaction,
+                deflate_sprites,
                 lossy_preset: lossy.into(),
                 prune_dead_glyphs: prune_fonts,
                 keep_languages: parse_langs(&keep_langs),
@@ -258,6 +314,14 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 qol_alert_volume: qol_balanced || qol_alert_volume,
                 qol_telemetry_hud: qol_balanced || qol_telemetry_hud,
                 qol_travel_freeze: qol_balanced || qol_travel_freeze,
+                app_totp_vault: app_totp || !totp_accounts.is_empty(),
+                app_pico8: app_pico8 || !p8_cart_blobs.is_empty(),
+                totp_pin_enabled: totp_pin_on,
+                totp_pin,
+                totp_utc_off: totp_utc,
+                totp_accounts,
+                p8_cart_blobs,
+                p8_controls: maps,
             };
             let (patched, report) = patch_rom(&data, &opts)?;
             fs::write(&output, &patched)?;

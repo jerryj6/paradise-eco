@@ -163,9 +163,28 @@ pub struct PreflightPlan {
     pub protected_before: ProtectedRegionHashes,
 }
 
+const TOTP_VAULT_SECTOR: usize = 0xD20000;
+
+fn splice_live_totp_vault<'a>(live: &[u8], image: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+    if live.get(TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + 4) == Some(b"T2FA")
+        && image[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR]
+            .iter()
+            .all(|&b| b == 0xFF)
+    {
+        let mut out = image.to_vec();
+        out[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR]
+            .copy_from_slice(&live[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR]);
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(image)
+    }
+}
+
 // Derive the Studio plan from the same full read used for the backup.
 // Appended helpers must exist before a changed call site can reach them.
 fn studio_order(live: &[u8], image: &[u8]) -> Vec<usize> {
+    let eff = splice_live_totp_vault(live, image);
+    let image = eff.as_ref();
     let end = live[..DPD_START].iter().rposition(|&b| b != 0xff).map_or(0, |p| p + 1);
     let appended = image[end..DPD_START].iter().any(|&b| b != 0xff);
     let mut order: Vec<_> = (PRAM_END..SAVE_AREA_START).step_by(SECTOR)
@@ -1795,6 +1814,11 @@ impl ParadiseDevice {
         } else {
             None
         };
+        let eff_image = match &studio_live {
+            Some(live) if opts.keep_saves => splice_live_totp_vault(live, image),
+            _ => std::borrow::Cow::Borrowed(image),
+        };
+        let image: &[u8] = eff_image.as_ref();
         let mut changed_sectors = Vec::new();
         let compare_end = if studio_live.is_some() { 0 } else { scan_end };
         for off in (0..compare_end).step_by(BLOCK64) {
@@ -2431,7 +2455,9 @@ mod tests {
 
     #[test]
     fn mock_studio_preflight_backup_flash_and_protected_hashes() {
-        let live = synthetic_neon_rom(0x11, 0x77);
+        let mut live = synthetic_neon_rom(0x11, 0x77);
+        live[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + 4].copy_from_slice(b"T2FA");
+        live[TOTP_VAULT_SECTOR + 0x20] = 0x33;
         let cand = synthetic_neon_rom(0x22, 0x99); // Different save_seed in candidate must NOT touch live saves!
         let mut dev = mock_device(live.clone(), MockFaults::default());
         let cancel = AtomicBool::new(false);

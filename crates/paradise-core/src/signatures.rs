@@ -108,6 +108,12 @@ pub struct ResolvedRomSymbols {
     pub fn_menu_poll: u32,
     pub fn_menu_is_ok: u32,
     pub fn_str_lookup: u32,
+    pub str_lookup_inner_bl: u32,
+    pub fn_str_lookup_lang: u32,
+    pub fn_flash_read: u32,
+    pub fn_flash_erase: u32,
+    pub fn_flash_write: u32,
+    pub reg_lz4_stage_buf: u32,
     pub fn_malloc: u32,
     pub fn_free: u32,
     pub render_page_str_bl: u32,
@@ -154,6 +160,9 @@ pub struct ResolvedRomSymbols {
     pub set_item_sel_patch: (u32, u32, u32), // (start, end, branch_target)
     pub set_switch_tail_patch: (u32, u32, u32),
     pub set_ui_draw: u32,
+    pub lz4_call_plain_va: u32,
+    pub lz4_call_xor_va: u32,
+    pub fn_lz4_decompress: u32,
     pub qol: Option<QolSymbols>,
 }
 
@@ -1267,6 +1276,103 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
     // 13. Paradise QoL dynamic symbols (universal across Wave 1, 2, and 3)
     let qol = Some(resolve_qol_symbols(xip, save_base, fn_sfx_play)?);
 
+    // 13b. Wave-3 LZ4_decompress_safe XIP veneer & callers (`mov.w r3, #0x4000; ... b.w <veneer>`)
+    //      where `<veneer>` is `movw r12, #imm16; movt r12, #0; bx r12` (PRAM target 0x0000xxxx).
+    let (lz4_call_plain_va, lz4_call_xor_va, fn_lz4_decompress) = {
+        let mut calls: Vec<(u32, u32)> = Vec::new();
+        let mut o = 0usize;
+        while o + 16 <= xip.len() {
+            if rd_u16(xip, o) == 0xF44F && rd_u16(xip, o + 2) == 0x4380 {
+                for delta in (4..=14usize).step_by(2) {
+                    let b_va = XIP_VA_BASE + (o + delta) as u32;
+                    if let Some(veneer) = decode_t32_branch(xip, b_va) {
+                        if let Some(voff) = veneer.checked_sub(XIP_VA_BASE).map(|x| x as usize) {
+                            if voff + 10 <= xip.len() && rd_u16(xip, voff + 8) == 0x4760 {
+                                if let Some(target) = decode_movw_movt(xip, veneer) {
+                                    if target < 0x10000 && (target & 1) == 1 {
+                                        calls.push((b_va, target));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            o += 2;
+        }
+        if calls.len() >= 2 && calls[0].1 == calls[1].1 && (calls[0].1 & 1) == 1 {
+            (calls[0].0, calls[1].0, calls[0].1)
+        } else {
+            (0, 0, 0)
+        }
+    };
+
+    // 13c. Global fn_str_lookup inner BL (for Sitter 0 GP & PROGRAMS title), PRAM SPI flash veneers, & LZ4 staging RAM
+    let (str_lookup_inner_bl, fn_str_lookup_lang) = if fn_str_lookup != 0 {
+        let mut found = (0u32, 0u32);
+        for d in (0..32u32).step_by(2) {
+            let va = fn_str_lookup + d;
+            if let Some(tgt) = decode_t32_bl(xip, va) {
+                if tgt > fn_str_lookup && tgt < fn_str_lookup + 0x100 {
+                    found = (va, tgt);
+                    break;
+                }
+            }
+        }
+        found
+    } else {
+        (0, 0)
+    };
+
+    let reg_lz4_stage_buf = if lz4_call_plain_va != 0 {
+        let mut found = 0u32;
+        let scan_start = lz4_call_plain_va.saturating_sub(0x60);
+        let mut va = scan_start;
+        while va + 8 <= lz4_call_plain_va {
+            if let Some(addr) = decode_movw_movt(xip, va) {
+                if (0x1800_0800..0x1801_0000).contains(&addr) {
+                    found = addr;
+                    break;
+                }
+            }
+            va += 2;
+        }
+        found
+    } else {
+        0
+    };
+
+    // Wave-3 PRAM SPI Flash veneers (`fn_flash_read` -> 0x3B7D, `fn_flash_erase` -> 0x3919, `fn_flash_write` -> 0x3D91)
+    let (fn_flash_read, fn_flash_erase, fn_flash_write) = {
+        let mut fr = 0u32;
+        let mut fe = 0u32;
+        let mut fw = 0u32;
+        if let Some(sf_off) = fn_save_flash.checked_sub(XIP_VA_BASE).map(|x| x as usize) {
+            if sf_off + 10 <= xip.len() && rd_u16(xip, sf_off + 8) == 0x4760 {
+                if let Some(sf_pram) = decode_movw_movt(xip, fn_save_flash) {
+                    if sf_pram == 0x8FCD {
+                        let scan_lo = sf_off.saturating_sub(0x200);
+                        let scan_hi = (sf_off + 0x400).min(xip.len().saturating_sub(10));
+                        let mut o = scan_lo;
+                        while o <= scan_hi {
+                            if rd_u16(xip, o + 8) == 0x4760 {
+                                let vva = XIP_VA_BASE + o as u32;
+                                if let Some(tgt) = decode_movw_movt(xip, vva) {
+                                    if tgt == 0x3B7D { fr = vva; }
+                                    else if tgt == 0x3919 { fe = vva; }
+                                    else if tgt == 0x3D91 { fw = vva; }
+                                }
+                            }
+                            o += 2;
+                        }
+                    }
+                }
+            }
+        }
+        (fr, fe, fw)
+    };
+
     // 14. Determine Wave cleanly
     let wave = if pram_main_mode {
         Wave::Wave1
@@ -1337,6 +1443,12 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         fn_menu_poll,
         fn_menu_is_ok,
         fn_str_lookup,
+        str_lookup_inner_bl,
+        fn_str_lookup_lang,
+        fn_flash_read,
+        fn_flash_erase,
+        fn_flash_write,
+        reg_lz4_stage_buf,
         fn_malloc,
         fn_free,
         render_page_str_bl,
@@ -1381,6 +1493,9 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         set_item_sel_patch: (set_item_sel_va, set_item_sel_end, set_item_sel_branch),
         set_switch_tail_patch: (set_switch_tail_va, set_switch_tail_va + 12, set_switch_exit),
         set_ui_draw,
+        lz4_call_plain_va,
+        lz4_call_xor_va,
+        fn_lz4_decompress,
         qol,
     })
 }
@@ -1997,6 +2112,12 @@ fn resolve_mylab_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         fn_menu_poll: 0,
         fn_menu_is_ok: 0,
         fn_str_lookup: 0,
+        str_lookup_inner_bl: 0,
+        fn_str_lookup_lang: 0,
+        fn_flash_read: 0,
+        fn_flash_erase: 0,
+        fn_flash_write: 0,
+        reg_lz4_stage_buf: 0,
         fn_malloc: 0,
         fn_free: 0,
         render_page_str_bl: 0,
@@ -2041,6 +2162,9 @@ fn resolve_mylab_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         set_item_sel_patch: (set_item_sel_va, set_item_sel_end, set_item_sel_skip),
         set_switch_tail_patch: (set_switch_tail_va, set_switch_tail_va + 14, set_switch_exit),
         set_ui_draw,
+        lz4_call_plain_va: 0,
+        lz4_call_xor_va: 0,
+        fn_lz4_decompress: 0,
         qol: None,
     })
 }

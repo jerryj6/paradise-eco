@@ -12,50 +12,79 @@
 
 </div>
 
-## Quick Start
+## Open your file
 
-1. Open the [Web Studio](https://jerryj6.github.io/paradise-eco/) or download the desktop app or standalone HTML from [Releases](https://github.com/jerryj6/paradise-eco/releases).
-2. Load your own 16 MiB Paradise or MyLab dump. Studio can also read a connected unit in download mode through a 3.3 V USB-UART adapter. Browser UART requires Chrome or Edge with Web Serial.
-3. Choose your languages and build a `.bin`. Export it for Paramix Studio or ParaLab, or use Studio to flash a supported Paradise unit. MyLab builds can be exported from Studio.
+[Open Studio](https://jerryj6.github.io/paradise-eco/) or [download the desktop app or standalone HTML](https://github.com/jerryj6/paradise-eco/releases).
 
-Studio initially preserves the existing archive and language slots. Select a preset or individual changes before building. Dropped language slots use the primary kept language. Studio estimates available flash space for the loaded dump and settings.
+1. Open your own 16 MiB Paradise or MyLab file. **Read from Tama** copies a connected Paradise over a 3.3 V USB-UART adapter. Browser transfers require Chrome or Edge with Web Serial.
+2. If you already use Eco, open your latest full backup first. Select **Choose original .bin** and open the original firmware from the same Tama. Studio checks the edition, boot data and device data. It copies the backup’s save into a new working copy. You need to select your settings and cartridges again.
+3. Choose **Save new firmware** to export a separate file for Paramix Studio or ParaLab. The desktop app refuses to overwrite an existing file. Use a new filename when your browser asks where to save.
+4. Choose **Prepare device update** to write to a supported Paradise. Studio keeps the current save on the device, even when the input file contains an older save. Studio supports file export only for MyLab.
 
-| Profile | Behavior |
+Keep both original files. Studio needs original firmware because a previous build may have removed graphics or languages. It cannot recover them from a modified backup alone. Two-factor accounts occupy a separate region. Keep a separate recovery method.
+
+## Choose settings
+
+Studio starts with the original graphics and languages. The first three presets enable graphics compression.
+
+| Preset | Effect |
 |---|---|
-| **Max Mods** | Enables Safe-Max v3, the ECO menu and all eight Paradise QoL options. Preserves existing assets, fonts and language slots, including any prior compression. |
-| **Space Compactor** | Compacts the resource archive and leaves firmware code in place. |
-| **Stock Visuals** | Enables the Power Engine with stock visual timing and brightness policy. |
-| **Safe-Max v3** | Enables the Power Engine, fine brightness and volume, and on-device ECO controls. Available ECO controls depend on the hardware wave. |
+| Power and ECO | Adds power saving, fine controls and the ECO menu. Available controls depend on the firmware. |
+| Original display | Keeps the original display timing and brightness policy. It enables power saving and resets colors to lossless. |
+| Storage only | Compresses the resource archive. It turns off power saving and the ECO menu. |
+| All care options | Enables power saving, the ECO menu and all eight care options. It keeps the original graphics, fonts and languages. |
 
-**Connection Fidelity** preserves the encoded character assets identified in the ROM. Start from your stock dump if the input was already compressed with Max. **Max Compaction** can also repack character bodies and mouths. Both modes preserve encoded eye assets. Full Playdate and breeding compatibility remains unverified.
+Disabling the ECO menu also disables Programs and the care options that require it.
 
-**Prune Fonts** is optional. It removes glyph frames based on static text in the retained languages. Keep stock glyphs for coverage of player names, visitors, and DLC.
+### Download at bedtime
 
-## Quality of Life (Paradise Wave 1, 2, 3)
+Enable **Power saving** and **ECO menu and fine controls** on the supported Neon Planets revision. Look for the nighttime Download note under the second option. After installation, press A on the Planet screen. Choose **Connection → Download**. Confirm **Download**. Press C to go back.
 
-Studio enables Morning Catch-Up with Auto Sitter because bookings can fail without it. When using the CLI, pair `--qol-auto-sitter` with `--qol-wake-fix`. The **Recommended 7** preset and `--qol-balanced` include both. Menu-backed options are adjusted directly on the device inside Bandai's native **`SETTINGS -> ECO`** menu and persist across battery pulls and reboots.
+The patch uses the original bedtime check. It leaves the other Connection choices disabled while the pet sleeps. The emulator reached Download at a simulated 11 p.m. Physical sleep and data transfers still need testing. The first installation uses your existing firmware’s rules.
 
-| Feature | CLI Flag | On-Device (`SETTINGS -> ECO`) | What It Does |
+### Compare graphics
+
+Open **Storage**. Turn on **Compress graphics**. Choose a color setting on Wave 3. Studio compares 128 × 128 image layers from your file. It ranks frames by the sum of squared color differences. Each example shows the original and the selected setting.
+
+The menu includes up to three large differences and three everyday backgrounds on the tested Neon revision. Other revisions use additional samples. The pet and changing text appear separately during play. The pixel count measures how many pixels changed. A small color shift can affect many pixels.
+
+Keep character compression off for playdates. Solo compression can repack bodies, mouths and eyes. Physical playdate and breeding compatibility still need testing. If you remove languages, omitted slots use the primary retained language. Removing unused letters can hide names, visitor text and downloaded content.
+
+## Programs in v1.9.0
+
+Programs require a supported Wave 3 Neon Planets firmware layout and the native ECO menu. Other editions retain their existing patch options.
+
+- **Experimental PICO-8 runtime.** Import your own local .p8 or .p8.png files, or try Orbit and Button Check. Set [individual cartridge controls](docs/cartridge-controls.md) for the dial, buttons, A+B and dial hold. C opens pause. A successful import does not guarantee complete game, audio or timing support.
+- **Optional TOTP vault.** Keep a separate recovery method. PIN protection is limited, and a power interruption during a save can erase the vault. Preloading accounts can replace existing ones. Never share a backup or firmware image containing personal accounts.
+- **Power and display.** Activity can delay dimming. LCD command polling is bounded. See the [hardware audit](docs/chipset-audit.md) for remaining DMA, flash and physical-device risks.
+
+Back up the unit before flashing. These Programs features have emulator coverage and still need physical testing.
+
+## Pet care on Paradise Waves 1–3
+
+The automatic sitter requires the morning fix. Studio enables both together. When using the CLI, pair `--qol-auto-sitter` with `--qol-wake-fix`. The **Use seven options** preset and `--qol-balanced` include both. Menu-backed options are adjusted directly on the device inside Bandai's native **`SETTINGS -> ECO`** menu and persist across battery pulls and reboots.
+
+| Feature | CLI flag | Device menu (`SETTINGS -> ECO`) | Effect |
 |---|---|---|---|
-| **Wake Catch-Up Fix** | `--qol-wake-fix` | Automatic | Blocks Bandai's `EM_REQ_WAKE` retroactive `06:00` catch-up care-miss spike on wakeup. |
-| **Auto Tama Sitter** | `--qol-auto-sitter` | `SITTER` (`OFF` / `300G` / `FREE`) | Automatically calls Tama Sitter if morning care is missed before care errors stack up. |
-| **Same-Day Sitter Day-Pass** | `--qol-day-pass` | Automatic | Caps Tama Sitter fees at `300 GP` once per calendar day so cancelling and re-booking later costs `0G`. |
-| **Sleep-In Schedule** | `--qol-wake-shift` | `WAKE` (`STOCK` / `+1H..+4H`) | Shifts the pet's daytime wake/sleep schedule later without changing the real-time clock. |
-| **No Sitter Penalty** | `--qol-no-sitter-penalty` | Automatic | Removes the `-5` happiness penalty when Tama Sitter times out at `19:00`. |
-| **Care-Call Alert Volume** | `--qol-alert-volume` | `ALERT` (`OFF`, `10%..100%`) | 11-step care-call volume matching Fine Sound (`fine_vol_lut[11]`), independent of main `SOUND` volume. |
-| **Care &amp; Battery HUD** | `--qol-telemetry-hud` | `BATT`, `MISS`, `FUEL` | Read-only live battery (% and voltage), care-miss count, and bio-fuel level inside `SETTINGS -> ECO`. |
-| **Travel Freeze** | `--qol-travel-freeze` | `FREEZE` (`OFF` / `ON`) | Pauses all pet stat decay when needed without removing batteries. |
+| **Morning fix** | `--qol-wake-fix` | Automatic | Blocks Bandai's `EM_REQ_WAKE` retroactive `06:00` catch-up care-miss spike on wakeup. |
+| **Automatic sitter** | `--qol-auto-sitter` | `SITTER` (`OFF` / `300G` / `FREE`) | Automatically calls Tama Sitter if morning care is missed before care errors stack up. |
+| **Sitter day pass** | `--qol-day-pass` | Automatic | Caps Tama Sitter fees at `300 GP` once per calendar day so canceling and re-booking later costs `0G`. |
+| **Later bedtime and wake time** | `--qol-wake-shift` | `WAKE` (`STOCK` / `+1H..+4H`) | Shifts the pet's daytime wake/sleep schedule later without changing the real-time clock. |
+| **Skip the late pickup penalty** | `--qol-no-sitter-penalty` | Automatic | Removes the `-5` happiness penalty when Tama Sitter times out at `19:00`. |
+| **Care alert volume** | `--qol-alert-volume` | `ALERT` (`OFF`, `10%..100%`) | 11-step care-call volume matching Fine Sound (`fine_vol_lut[11]`), independent of main `SOUND` volume. |
+| **Battery and care details** | `--qol-telemetry-hud` | `BATT`, `MISS`, `FUEL` | Read-only live battery (% and voltage), care-miss count, and bio-fuel level inside `SETTINGS -> ECO`. |
+| **Pause care while traveling** | `--qol-travel-freeze` | `FREEZE` (`OFF` / `ON`) | Pauses all pet stat decay when needed without removing batteries. |
 
 <p align="center">
-  <img src="docs/screenshots/app-main.png" width="760" alt="Paradise Eco Studio Quality of Life pre-flash controls">
+  <img src="docs/screenshots/app-main.png" width="760" alt="Studio file selection and power settings">
 </p>
 
-## Flashing and Saves
+## Update your Tama
 
 - Normal direct flashing compares the image's boot and loader regions with the connected device, then excludes those sectors from the write plan. Use your own device's dump as the input.
 - Keep Saves excludes sectors from `0xD29000` on Paradise and `0xCA0000` on MyLab through the end of flash. On Paradise it also requires a recognized, matching edition family.
-- In Web Studio, use **Dump Live via UART**, choose a preset, then run **Preflight & Backup**. Save the full 16 MiB download and reopen it in step 2. Studio checks its SHA-256. If live data has changed, take a fresh dump and rebuild.
-- Check the sector counts before choosing **Flash Verified Plan**. Max Mods should show zero asset sectors. Studio rereads the whole chip before writing, checks each changed sector immediately, verifies protected regions and compares the full final image. Keep power and USB connected throughout.
+- Choose **Prepare device update**. Run **Back up and check**. Save the full 16 MiB backup. In the browser, reopen the backup in step 2. Studio checks its SHA-256. If live data has changed, take a fresh dump and rebuild.
+- Check the sector counts before choosing **Write firmware**. Moving from a compressed build to original graphics can change asset sectors. Studio rereads the whole chip before writing, checks each changed sector immediately, verifies protected regions and compares the full final image. Keep power and USB connected throughout.
 - A successful readback confirms the bytes. Boot, Continue and save persistence still need a physical test. An interrupted erase or an incompatible firmware image may require external recovery. Keep the original backup separately.
 - The embedded Paramix Studio v1.7.7 RAM flasher starts at 460800 baud, can negotiate 921600 baud with compatible adapters, and uses batched 64 KiB reads, 16-sector CRC comparisons, and single-exchange sector writes when the applet reports support. Older applet capabilities fall back to the checked two-step write path.
 - The CLI exposes `flash --recovery` for intentionally restoring protected boot sectors from a trusted device backup. Use `--overwrite-saves` only when you intend to replace saves. Direct MyLab flashing has been exercised on virtual UART. Physical MyLab flashing remains unverified.
@@ -82,19 +111,19 @@ paradise-eco dump --port /dev/cu.usbserial-0001 -o my_backup.bin
 paradise-eco flash --port /dev/cu.usbserial-0001 compact.bin
 ```
 
-## Build From Source
+## Build from source
 
 ```bash
+bash firmware/build_payload.sh
+node scripts/build_single_html.mjs
 cargo test --locked --release -p paradise-core -p paradise-cli
 cargo build --locked --release -p paradise-cli
 cargo build --locked --release -p paradise-eco-desktop
-node scripts/build_single_html.mjs
-bash firmware/build_payload.sh
 ```
 
 The payload build requires Clang and the Rust toolchain's linker.
 
-## License & Clean-Room Notice
+## License and attribution
 
 Licensed under **GNU General Public License v3.0 or later** ([`LICENSE`](LICENSE)).  
 This repository contains **zero Bandai ROMs, sprites, fonts, or audio assets**. See [`NOTICE.md`](NOTICE.md) for upstream GPL-3.0 attribution (`flashapp.bin` and PAU1/PDLO protocol from [Paramix Studio](https://github.com/mameise/Paramix-Studio)).

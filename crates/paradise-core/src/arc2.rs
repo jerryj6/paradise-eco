@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::deflate::{decode_deflate_frame, encode_deflate_frame, DEFLATE_MAGIC_0, DEFLATE_MAGIC_1};
 use crate::rom::{EcoError, Result};
 
 /// Per-sprite Rate-Distortion (R-D) perceptual lossy quantization tier.
@@ -554,8 +555,14 @@ fn optimize_standard_sprite(blob: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Decode a Wave-3 native LZ4 raw block (after XOR with `xor_key`, typically 0x53).
+/// Decode a Wave-3 native LZ4 or custom Eco Deflate (`[0x00, 0xDF]`) raw block.
 pub fn decode_lz4_block(comp: &[u8], xor_key: u8) -> Result<Vec<u8>> {
+    if comp.len() >= 3
+        && (comp[0] ^ xor_key) == DEFLATE_MAGIC_0
+        && (comp[1] ^ xor_key) == DEFLATE_MAGIC_1
+    {
+        return decode_deflate_frame(comp, xor_key);
+    }
     let n = comp.len();
     let d: Vec<u8> = comp.iter().map(|&b| b ^ xor_key).collect();
     let mut out = Vec::new();
@@ -963,11 +970,23 @@ fn weighted_kmeans_int(pal_rgb: &[[i32; 3]], weights: &[u64], k: usize, iters: u
     out
 }
 
+fn encode_w3_frame(raw: &[u8], xor_key: u8, enable_deflate: bool) -> Vec<u8> {
+    let lz = encode_lz4_hc(raw, xor_key);
+    if enable_deflate && raw.len() >= 16 {
+        let df = encode_deflate_frame(raw, xor_key);
+        if df.len() < lz.len() {
+            return df;
+        }
+    }
+    lz
+}
+
 fn repack_lz4_frames(
     blob: &[u8],
     new_b5: u8,
     new_pal_u16: Option<&[u16]>,
     raw_frames: &[Vec<u8>],
+    enable_deflate: bool,
 ) -> Vec<u8> {
     let fr = raw_frames.len();
     let ftbl_sz = fr * 8;
@@ -982,7 +1001,7 @@ fn repack_lz4_frames(
     let mut seen: HashMap<Vec<u8>, (u32, u32)> = HashMap::new();
 
     for (f, raw) in raw_frames.iter().enumerate() {
-        let enc = encode_lz4_hc(raw, 0x53);
+        let enc = encode_w3_frame(raw, 0x53, enable_deflate);
         if let Some(&(ro, rl)) = seen.get(&enc) {
             wr_u32(&mut ftbl, f * 8, ro);
             wr_u32(&mut ftbl, f * 8 + 4, rl);
@@ -1019,8 +1038,8 @@ fn repack_lz4_frames(
     out
 }
 
-/// Re-encode an existing Wave-3 LZ4 (`b4 & 0x08`) sprite with optimal DP-LZ4 & frame dedup.
-fn reencode_lz4_sprite_opt(blob: &[u8]) -> Result<Vec<u8>> {
+/// Re-encode an existing Wave-3 LZ4 (`b4 & 0x08`) sprite with optimal DP-LZ4 (or Deflate) & frame dedup.
+fn reencode_lz4_sprite_opt(blob: &[u8], enable_deflate: bool) -> Result<Vec<u8>> {
     if blob.len() < 24 || (blob[4] & 0x08) == 0 {
         return Ok(blob.to_vec());
     }
@@ -1049,7 +1068,7 @@ fn reencode_lz4_sprite_opt(blob: &[u8]) -> Result<Vec<u8>> {
             raws.push(raw);
         }
     }
-    let cand = repack_lz4_frames(blob, blob[5], None, &raws);
+    let cand = repack_lz4_frames(blob, blob[5], None, &raws, enable_deflate);
     if cand.len() < blob.len() {
         Ok(cand)
     } else {
@@ -1058,7 +1077,7 @@ fn reencode_lz4_sprite_opt(blob: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Lossless palette-remapped bit-depth reduction (`8bpp -> 4bpp`, `4bpp -> 2bpp`) on non-character LZ4 sprites.
-fn try_lossless_bitdepth_drop(blob: &[u8]) -> Result<Vec<u8>> {
+fn try_lossless_bitdepth_drop(blob: &[u8], enable_deflate: bool) -> Result<Vec<u8>> {
     if blob.len() < 24 || (blob[4] & 0x08) == 0 {
         return Ok(blob.to_vec());
     }
@@ -1130,7 +1149,7 @@ fn try_lossless_bitdepth_drop(blob: &[u8]) -> Result<Vec<u8>> {
             }
             nraws.push(packed);
         }
-        let cand = repack_lz4_frames(blob, 2, Some(&npal), &nraws);
+        let cand = repack_lz4_frames(blob, 2, Some(&npal), &nraws, enable_deflate);
         return Ok(if cand.len() < blob.len() { cand } else { blob.to_vec() });
     }
 
@@ -1182,12 +1201,12 @@ fn try_lossless_bitdepth_drop(blob: &[u8]) -> Result<Vec<u8>> {
         }
         nraws.push(packed);
     }
-    let cand = repack_lz4_frames(blob, 1, Some(&npal), &nraws);
+    let cand = repack_lz4_frames(blob, 1, Some(&npal), &nraws, enable_deflate);
     Ok(if cand.len() < blob.len() { cand } else { blob.to_vec() })
 }
 
 /// Per-sprite Rate-Distortion (R-D) adaptive lossy quantization (100% deterministic integer math).
-fn try_rd_lossy_sprite(blob: &[u8], preset: LossySpritePreset) -> Result<Vec<u8>> {
+fn try_rd_lossy_sprite(blob: &[u8], preset: LossySpritePreset, enable_deflate: bool) -> Result<Vec<u8>> {
     let Some(mse_limit_x1000) = preset.mse_limit_x1000() else {
         return Ok(blob.to_vec());
     };
@@ -1260,9 +1279,10 @@ fn try_rd_lossy_sprite(blob: &[u8], preset: LossySpritePreset) -> Result<Vec<u8>
             if hist[idx] == 0 {
                 continue;
             }
-            let mut best_j = 0usize;
+            // Slot zero is transparent, even when its RGB matches a solid color.
+            let mut best_j = 1usize;
             let mut best_d2 = u64::MAX;
-            for (j, &c) in npal_rgb.iter().enumerate() {
+            for (j, &c) in npal_rgb.iter().enumerate().skip(1) {
                 let d2 = perc_dist2(pal_rgb[idx], c);
                 if d2 < best_d2 {
                     best_d2 = d2;
@@ -1322,7 +1342,7 @@ fn try_rd_lossy_sprite(blob: &[u8], preset: LossySpritePreset) -> Result<Vec<u8>
                 nraws.push(packed);
             }
         }
-        let cand = repack_lz4_frames(blob, nb5, Some(&npal_full), &nraws);
+        let cand = repack_lz4_frames(blob, nb5, Some(&npal_full), &nraws, enable_deflate);
         if cand.len() < best.len() {
             best = cand;
         }
@@ -1475,8 +1495,8 @@ fn dedup_lz4_sprite(blob: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Lossless RLE8 (`b4 & 0x20`) -> Wave-3 native LZ4 (`b4 & 0x08`) sprite converter.
-fn optimize_sprite_to_lz4(blob: &[u8]) -> Result<Vec<u8>> {
+/// Lossless RLE8 (`b4 & 0x20`) -> Wave-3 native LZ4 / Deflate (`b4 & 0x08`) sprite converter.
+fn optimize_sprite_to_lz4(blob: &[u8], enable_deflate: bool) -> Result<Vec<u8>> {
     if blob.len() < 24 {
         return Ok(blob.to_vec());
     }
@@ -1512,7 +1532,7 @@ fn optimize_sprite_to_lz4(blob: &[u8]) -> Result<Vec<u8>> {
         }
         let orig_comp = &blob[dat_off + foff..dat_off + foff + flen];
         let raw = decode_rle8(orig_comp, stride, 0x53)?;
-        let enc = encode_lz4_hc(&raw, 0x53);
+        let enc = encode_w3_frame(&raw, 0x53, enable_deflate);
 
         if let Some(&(ro, rl)) = seen.get(&enc) {
             wr_u32(&mut ftbl, f * 8, ro);
@@ -1586,6 +1606,7 @@ pub fn compact_sec1(
     sec1: &[u8],
     enable_rle_dedup: bool,
     enable_wave3_lz4_chars: bool,
+    enable_deflate_sprites: bool,
     lossy_preset: LossySpritePreset,
     font_keep_sets: &HashMap<usize, HashSet<usize>>,
 ) -> Result<(Vec<u8>, Sec1CompactStats)> {
@@ -1660,7 +1681,7 @@ pub fn compact_sec1(
             if is_w3 {
                 let opt = if !is_font {
                     let d = dedup_lz4_sprite(&working)?;
-                    let r = reencode_lz4_sprite_opt(&d)?;
+                    let r = reencode_lz4_sprite_opt(&d, false)?;
                     if r.len() < d.len() { r } else { d }
                 } else {
                     dedup_lz4_sprite(&working)?
@@ -1680,7 +1701,7 @@ pub fn compact_sec1(
                 };
                 let rle_gain = working.len() - best.len();
                 if sec1_has_lz4 && (!is_char || enable_wave3_lz4_chars) {
-                    let lz4_opt = optimize_sprite_to_lz4(&working)?;
+                    let lz4_opt = optimize_sprite_to_lz4(&working, false)?;
                     if lz4_opt.len() < best.len() {
                         lz4_bytes_saved += best.len() - lz4_opt.len();
                         rle_bytes_saved += rle_gain;
@@ -1698,17 +1719,26 @@ pub fn compact_sec1(
             // Lossless palette-remapped bit-depth reduction & optional R-D perceptual lossy quantization
             // on non-character, non-font Wave-3 LZ4 sprites (character palettes stay 100% lossless!).
             if sec1_has_lz4 && !is_char && !is_font && working.len() >= 24 && (working[4] & 0x08) != 0 {
-                let bd = try_lossless_bitdepth_drop(&working)?;
+                let bd = try_lossless_bitdepth_drop(&working, false)?;
                 if bd.len() < working.len() {
                     bitdrop_bytes_saved += working.len() - bd.len();
                     working = bd;
                 }
                 if lossy_preset != LossySpritePreset::Off {
-                    let lo = try_rd_lossy_sprite(&working, lossy_preset)?;
+                    let lo = try_rd_lossy_sprite(&working, lossy_preset, false)?;
                     if lo.len() < working.len() {
                         lossy_bytes_saved += working.len() - lo.len();
                         working = lo;
                     }
+                }
+            }
+
+            // Single final pass: 2-pass Zopfli-Lite RFC 1951 Raw Deflate (100% lossless on top of LZ4/bitdrop/R-D)
+            if enable_deflate_sprites && sec1_has_lz4 && working.len() >= 24 && (working[4] & 0x08) != 0 {
+                let df = reencode_lz4_sprite_opt(&working, true)?;
+                if df.len() < working.len() {
+                    lz4_bytes_saved += working.len() - df.len();
+                    working = df;
                 }
             }
         }
@@ -1768,6 +1798,26 @@ pub fn compact_sec1(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solid_black_never_maps_to_the_transparent_key() {
+        let mut header = [0u8; 24];
+        header[6] = 1;
+        header[8] = 128;
+        header[9] = 128;
+        let raw = vec![0x10; 8192]; // Alternating clear and opaque black.
+        let source = repack_lz4_frames(&header, 2, Some(&[0; 16]), &[raw], false);
+        for mode in [LossySpritePreset::Hifi, LossySpritePreset::Balanced, LossySpritePreset::Extreme] {
+            let output = try_rd_lossy_sprite(&source, mode, false).unwrap();
+            assert_eq!(output[5], 1);
+            let data = rd_u32(&output, 20) as usize;
+            let start = data + rd_u32(&output, data) as usize;
+            let end = start + rd_u32(&output, data + 4) as usize;
+            let decoded = decode_lz4_block(&output[start..end], 0x53).unwrap();
+            assert_eq!(decoded.len(), 4096);
+            assert!(decoded.iter().all(|&b| b == 0x44));
+        }
+    }
 
     #[test]
     fn composite_eye_detection_does_not_require_stock_group_dimensions() {
@@ -1843,7 +1893,7 @@ mod tests {
             .copy_from_slice(&rle_f);
         blob[dat_off as usize + ftbl_sz as usize + rle_f.len()..].copy_from_slice(&rle_f);
 
-        let lz = optimize_sprite_to_lz4(&blob).expect("lz4 pack");
+        let lz = optimize_sprite_to_lz4(&blob, false).expect("lz4 pack");
         assert_eq!(lz[4], 0x8F);
         let f0_o = rd_u32(&lz, 24) as usize;
         let f0_l = rd_u32(&lz, 28) as usize;

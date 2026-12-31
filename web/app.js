@@ -1,7 +1,7 @@
 /**
- * Paradise Eco — Studio Controller
+ * Paradise Eco · Studio Controller
  *
- * Bridges the Bandai Gingham Pill UI to either:
+ * Bridges the Studio to either:
  *   1. Native Tauri v2 Rust backend (`paradise-core`, native serialport UART)
  *   2. Pure browser engine (`ParadiseEcoEngine` + Web Serial `ParadiseEcoFlash`)
  */
@@ -25,13 +25,12 @@
     preflightPlan: null,
     selectedSerialPort: null,
     liveBackups: new Map(), // unit_fingerprint -> { bytes, sha256, filename, edition_name, unit_fingerprint, savedToDisk }
-    lastPatchedBytes: null,
-    lastReport: null,
     profile: 'space_compactor',
     powerCore: false,
     fineUiEco: false,
     compactArc2: false,
     wave3Lz4All: false,
+    deflateSprites: false,
     lossyPreset: 'off',
     pruneFonts: false,
     keepLangs: new Set(ALL_LANGS),
@@ -43,9 +42,16 @@
     qolAlertVolume: false,
     qolTelemetryHud: false,
     qolTravelFreeze: false,
+    appTotp: false,
+    appPico8: false,
+    totpPinEnabled: false,
+    totpPin: '0000',
+    totpUtcOff: -8,
+    totpAccounts: [], // [{ label, base32_secret }]
+    p8Carts: [],      // [{ name, title, rawBytes, compiledLen, gfx, funcCount, codeLen }]
     spaceAnalyzer: null,
     analyzerToken: 0,
-    uartBusy: false,
+    uartBusy: false, building: false, neonLayout: false,
   };
 
   /* ---- DOM References ---- */
@@ -61,6 +67,9 @@
     optCompact: document.getElementById('opt-compact-arc2'),
     optWave3Lz4: document.getElementById('opt-wave3-lz4'),
     rowWave3Lz4: document.getElementById('row-wave3-lz4'),
+    optDeflateSprites: document.getElementById('opt-deflate-sprites'),
+    rowDeflateSprites: document.getElementById('row-deflate-sprites'),
+    valDeflateEst: document.getElementById('val-deflate-est'),
     rowLossyPreset: document.getElementById('row-lossy-preset'),
     lossySeg: document.getElementById('lossy-seg'),
     valLossyEst: document.getElementById('val-lossy-est'),
@@ -77,6 +86,28 @@
     optQolAlertVolume: document.getElementById('opt-qol-alert-volume'),
     optQolTelemetryHud: document.getElementById('opt-qol-telemetry-hud'),
     optQolTravelFreeze: document.getElementById('opt-qol-travel-freeze'),
+    programsCard: document.getElementById('programs-card'),
+    programsMylabNote: document.getElementById('programs-mylab-note'),
+    optAppTotp: document.getElementById('opt-app-totp'),
+    optAppPico8: document.getElementById('opt-app-pico8'),
+    totpConfigPanel: document.getElementById('totp-config-panel'),
+    optTotpPinOn: document.getElementById('opt-totp-pin-on'),
+    totpPinInput: document.getElementById('totp-pin-input'),
+    totpUtcSelect: document.getElementById('totp-utc-select'),
+    totpAddForm: document.getElementById('totp-add-form'),
+    totpUriInput: document.getElementById('totp-uri-input'),
+    totpLabelInput: document.getElementById('totp-label-input'),
+    totpSecretInput: document.getElementById('totp-secret-input'),
+    totpCountHint: document.getElementById('totp-count-hint'),
+    totpFormErr: document.getElementById('totp-form-err'),
+    totpAccountList: document.getElementById('totp-account-list'),
+    pico8ConfigPanel: document.getElementById('pico8-config-panel'),
+    p8Dropzone: document.getElementById('p8-dropzone'),
+    p8FileInput: document.getElementById('p8-file-input'),
+    p8BudgetLabel: document.getElementById('p8-budget-label'),
+    p8BudgetBar: document.getElementById('p8-budget-bar'),
+    p8Err: document.getElementById('p8-err'),
+    p8CartList: document.getElementById('p8-cart-list'),
     valArc2Est: document.getElementById('val-arc2-est'),
     valLz4Est: document.getElementById('val-lz4-est'),
     valLz4Extra: document.getElementById('val-lz4-extra'),
@@ -136,56 +167,11 @@
     return `${(bytes / 1048576).toFixed(2)} MiB`;
   }
 
-  function fmtKiB(bytes) {
-    return `${Math.round(bytes / 1024)} KB`;
-  }
 
   function fmtSizeCompact(bytes) {
     const abs = Math.abs(bytes);
     if (abs >= 1048576) return `${(bytes / 1048576).toFixed(2)} MiB`;
     return `${Math.round(bytes / 1024)} KB`;
-  }
-
-  function estimatePreviewSavings() {
-    const kept = state.keepLangs;
-    const hasCjk = kept.has('ZH') || kept.has('KO');
-    const hasJp = kept.has('JP');
-    const arc2Base = state.compactArc2 ? 414000 : 0;
-    const lz4Est = state.compactArc2 ? (state.wave3Lz4All ? 1372000 : 370000) : 0;
-    const lz4Extra = 1002000;
-    const langTextSaved = (9 - kept.size) * 26000;
-    let fontSaved = 0;
-    if (state.pruneFonts) {
-      if (kept.size === 9) fontSaved = 375000;
-      else if (hasCjk) fontSaved = 470000;
-      else if (hasJp) fontSaved = 560000;
-      else fontSaved = 590000;
-    }
-    const anyQol = Boolean(
-      state.qolWakeFix || state.qolAutoSitter || state.qolDayPass || state.qolWakeShift ||
-      state.qolNoPenalty || state.qolAlertVolume || state.qolTelemetryHud || state.qolTravelFreeze
-    );
-    const xipAdded = state.powerCore || state.fineUiEco || anyQol ? 10280 : 0;
-    const reclaimed = arc2Base + lz4Est + langTextSaved + fontSaved;
-    const totalBudget = 0xD29000 - 0x111000;
-    const origArc = 11755956;
-    const newArc = Math.max(0, origArc - reclaimed);
-    const origFree = Math.max(0, totalBudget - origArc);
-    return {
-      arc2Base,
-      lz4Est,
-      lz4Extra,
-      langTextSaved,
-      fontSaved,
-      reclaimed,
-      xipAdded,
-      xipTotal: 49152,
-      totalBudget,
-      newArc,
-      origFree,
-      freeAfter: Math.max(0, totalBudget - newArc),
-      netSaved: reclaimed - xipAdded,
-    };
   }
 
   function setMeterSegments(newArc, reclaimed, origFree, totalBudget) {
@@ -211,6 +197,7 @@
       fine_ui_eco: Boolean(opts.fine_ui_eco),
       compact_arc2: Boolean(opts.compact_arc2),
       wave3_lz4_all_sprites: Boolean(opts.wave3_lz4_all_sprites),
+      deflate_sprites: Boolean(opts.deflate_sprites),
       lossy_preset: opts.lossy_preset || 'off',
       prune_dead_glyphs: Boolean(opts.prune_dead_glyphs),
       keep_languages: [...opts.keep_languages],
@@ -222,14 +209,21 @@
       qol_alert_volume: Boolean(opts.qol_alert_volume),
       qol_telemetry_hud: Boolean(opts.qol_telemetry_hud),
       qol_travel_freeze: Boolean(opts.qol_travel_freeze),
+      app_totp_vault: Boolean(opts.app_totp_vault),
+      app_pico8: Boolean(opts.app_pico8),
+      totp_pin_enabled: Boolean(opts.totp_pin_enabled),
+      totp_pin: opts.totp_pin || '0000',
+      totp_utc_off: Number(opts.totp_utc_off ?? -8),
+      totp_accounts: (opts.totp_accounts || []).map((a) => `${a.label}:${a.base32_secret}`),
+      p8_controls: opts.p8_controls,
+      p8_carts: (opts.p8_cart_blobs || []).map((c) => `${c.name}:${c.bytes.length}`),
     });
   }
 
   function invalidateBuildAndPreflight() {
+    if (state.builtArtifact && state.inspection) setStatus('Your settings changed. Save a new copy to apply them.');
     state.builtArtifact = null;
     state.preflightPlan = null;
-    state.lastPatchedBytes = null;
-    state.lastReport = null;
     renderPreflightBox();
   }
 
@@ -255,30 +249,26 @@
   }
 
   function renderResolvedOptionsSummary(opts) {
-    const onOff = (b) => (b ? 'ON' : 'OFF');
-    const srcLine = state.inspection
-      ? `Source:  ${state.romName} (${state.inspection.edition} · ${state.inspection.wave_label} · sha256 ${state.inspection.sha256.slice(0, 12)}…)`
-      : 'Source:  No ROM loaded';
-    const LOSSY_NAMES = { off: 'Lossless', hifi: 'Hi-Fi (32 dB)', balanced: 'Balanced (28 dB)', extreme: 'Max Cram (26 dB)' };
-    const charComp = !opts.compact_arc2
-      ? 'No archive compression'
-      : `${opts.wave3_lz4_all_sprites ? 'Solo Max LZ4 (incl. eyes)' : 'Connection Fidelity (stock char blobs)'} · Quant=${LOSSY_NAMES[opts.lossy_preset || 'off'] || 'Lossless'}`;
-    const qolLine = state.inspection?.wave === 'MyLab'
-      ? 'QoL:     N/A (MyLab)'
-      : `QoL:     WakeFix=${onOff(opts.qol_wake_catchup_fix)} · AutoSitter=${onOff(opts.qol_auto_sitter)} · DayPass=${onOff(opts.qol_sitter_day_pass)} · SleepIn=${onOff(opts.qol_wake_shift)}\n` +
-        `         NoSitterPenalty=${onOff(opts.qol_no_sitter_penalty)} · AlertVol=${onOff(opts.qol_alert_volume)} · HUD=${onOff(opts.qol_telemetry_hud)} · Freeze=${onOff(opts.qol_travel_freeze)}`;
-    const lockOk = hasValidBuiltArtifact();
-    const outLine = lockOk
-      ? `Output:  sha256 ${state.builtArtifact.outputSha256}`
-      : 'Output:  Pending build (settings bound at build time)';
-    el.resolvedSummary.textContent =
-      `${srcLine}\n` +
-      `Engine:  PowerCore=${onOff(opts.power_core)} (96 MHz PLL) · FineUI/ECO=${onOff(opts.fine_ui_eco)} · Profile=${opts.profile}\n` +
-      `Assets:  ${charComp} · FontPrune=${onOff(opts.prune_dead_glyphs)} · Langs=${opts.keep_languages.join(',')}\n` +
-      `${qolLine}\n` +
-      `${outLine}`;
-    el.buildLockBadge.textContent = lockOk ? `Locked ${state.builtArtifact.outputSha256.slice(0, 8)}` : 'Not built';
-    el.buildLockBadge.className = 'resolved-lock' + (lockOk ? '' : ' stale');
+    const built = hasValidBuiltArtifact();
+    const lines = [];
+    if (state.inspection) {
+      lines.push(state.romName, 'Source SHA-256  ' + state.inspection.sha256);
+    }
+    for (const box of document.querySelectorAll('.workspace label.opt-pill input:checked')) {
+      if (!box.disabled || (box === el.optQolWakeFix && opts.qol_wake_catchup_fix))
+        lines.push(box.closest('label').querySelector('.opt-title').textContent);
+    }
+    if (opts.compact_arc2) {
+      const selected = document.querySelector('[data-lossy][aria-pressed=true]');
+      lines.push('Colors  ' + selected.textContent);
+    }
+    lines.push('Languages  ' + opts.keep_languages.join(', '));
+    if (opts.app_totp_vault)
+      lines.push(`${opts.totp_accounts.length} accounts · PIN ${opts.totp_pin_enabled ? 'on' : 'off'} · UTC${opts.totp_utc_off >= 0 ? '+' : ''}${opts.totp_utc_off}`);
+    if (opts.app_pico8) lines.push(...state.p8Carts.map(cart => cart.title));
+    if (built) lines.push('Output SHA-256  ' + state.builtArtifact.outputSha256);
+    el.resolvedSummary.textContent = lines.join('\n');
+    el.buildLockBadge.textContent = built ? 'Save matches' : '';
   }
 
   function currentUnitBackup() {
@@ -288,7 +278,7 @@
 
   function updateUartStepper() {
     if (!el.uartStepper) return;
-    const canFlash = canFlashInStudio();
+    const canFlash = state.flashDialog && (state.building || canFlashInStudio());
     el.uartStepper.hidden = !canFlash;
     if (!canFlash) return;
     const plan = state.preflightPlan;
@@ -308,7 +298,7 @@
   function renderPreflightBox() {
     const plan = state.preflightPlan;
     const backup = currentUnitBackup();
-    const needsVerify = Boolean(plan?.sectors_to_write && !isTauri && !(backup?.savedToDisk && backup?.sha256 === plan.backup_sha256));
+    const needsVerify = Boolean(state.flashDialog && plan?.sectors_to_write && !isTauri && !(backup?.savedToDisk && backup?.sha256 === plan.backup_sha256));
     document.getElementById('verify-row').hidden = !needsVerify;
     el.btnDownloadBackup.hidden = !backup;
     updateUartStepper();
@@ -317,9 +307,9 @@
         const diskLabel = backup.savedToDisk ? 'Saved & verified on disk' : 'Captured in session';
         el.uartPreflightBox.hidden = false;
         el.uartPreflightDetails.textContent =
-          `Session Backup:    ${backup.filename} (${diskLabel})\n` +
+          `Session backup:    ${backup.filename} (${diskLabel})\n` +
           `Backup SHA-256:    ${backup.sha256}\n` +
-          `Next Step:         Click "1. Preflight & Backup" to inspect live flash & compute exact delta sectors.`;
+          `Next step:         Choose Prepare device update to review changes.`;
       } else {
         el.uartPreflightBox.hidden = true;
         el.uartPreflightDetails.textContent = '';
@@ -330,24 +320,24 @@
       ? plan.written_ranges.map((r) => `${r.region} ${r.label}`).join(', ')
       : 'None (device already matches candidate image)';
     const bkStatus = backup?.savedToDisk && backup?.sha256 === plan.backup_sha256
-      ? 'Verified on disk ✓'
+      ? 'Verified on disk'
       : 'Awaiting Step 2 file confirmation';
     const bkMode = plan.reused_backup ? ' (CRC-matched session backup, skipped re-dump)' : '';
     el.uartPreflightBox.hidden = false;
     el.uartPreflightDetails.textContent =
-      `Live Device:       ${plan.device.edition_name} (Wave ${plan.device.wave}, JEDEC 0x${(plan.device.jedec_id >>> 0).toString(16).toUpperCase()}, 16 MiB @ ${Number(plan.device.baud_rate).toLocaleString()} baud)\n` +
+      `Device:       ${plan.device.edition_name} (Wave ${plan.device.wave}, JEDEC 0x${(plan.device.jedec_id >>> 0).toString(16).toUpperCase()}, 16 MiB @ ${Number(plan.device.baud_rate).toLocaleString()} baud)\n` +
       `Target SHA-256:    ${plan.image_sha256}\n` +
       `Backup SHA-256:    ${plan.backup_sha256}${bkMode}\n` +
-      `Protected Before:  Boot/PRAM ${plan.protected_before.boot_pram_sha256.slice(0, 16)}… | DPD ${plan.protected_before.dpd_sha256.slice(0, 16)}… | Saves ${plan.protected_before.saves_sha256.slice(0, 16)}…\n` +
-      `Write Plan:        ${plan.sectors_to_write} writable sector(s), ${plan.sectors_skipped} skipped, ${plan.protected_scheduled} protected scheduled\n` +
+      `Protected regions:  Boot/PRAM ${plan.protected_before.boot_pram_sha256.slice(0, 16)}… | DPD ${plan.protected_before.dpd_sha256.slice(0, 16)}… | Saves ${plan.protected_before.saves_sha256.slice(0, 16)}…\n` +
+      `Write plan:        ${plan.sectors_to_write} writable sector(s), ${plan.sectors_skipped} skipped, ${plan.protected_scheduled} protected scheduled\n` +
       `Backup file:       ${bkStatus}\n` +
       (plan.order ? `Changes:           ${plan.order.filter(off => off < 0x110000).length} code sectors, ${plan.order.filter(off => off >= 0x111000).length} asset sectors\n` : '') +
-      `Target Ranges:     ${ranges}`;
+      `Target ranges:     ${ranges}`;
   }
 
   function refreshImpactStats(opts) {
     // v1.6 retains stock 96 MHz PLL clock (12 MHz IHRC disabled until verified on silicon).
-    el.statPower.textContent = opts.power_core ? 'WFI + ADC' : 'Off';
+    el.statPower.textContent = opts.power_core ? 'On' : 'Off';
     el.statPowerDetail.textContent = opts.power_core ? '96 MHz stock clock' : 'Stock clock';
     el.statPower.title = opts.power_core
       ? 'Adaptive WFI sleep, 93.3% SAR ADC hardware gating, and ST7735S IDMON on stock 96 MHz clock.'
@@ -355,10 +345,102 @@
 
     const oneStripSavings = 100 * (1 - 1 / 32);
     el.statDma.textContent = opts.power_core ? `${oneStripSavings.toFixed(1)}%` : 'Off';
-    el.statDmaDetail.textContent = opts.power_core ? 'One strip vs. full' : 'Full frames';
+    el.statDmaDetail.textContent = opts.power_core ? 'This applies when one of 32 strips changes.' : 'Full frames';
     el.statDma.title = opts.power_core
       ? 'One changed strip sends 1/32 of a full frame. Savings depend on how many rows the update covers.'
       : 'The stock LCD path sends full frames.';
+  }
+
+  const tabs = document.querySelectorAll('.workspace nav button');
+  for (const tab of tabs) tab.onclick = () => {
+    for (const button of tabs) {
+      button.setAttribute('aria-pressed', String(tab === button));
+      document.getElementById(button.getAttribute('aria-controls')).hidden = tab !== button;
+    }
+    refreshUI();
+  };
+
+  let previewKey = null;
+  async function refreshPreview() {
+    const preview = document.getElementById('preview');
+    const list = document.getElementById('comparisons');
+    const status = document.getElementById('scan-status');
+    const analyzer = state.spaceAnalyzer;
+    preview.hidden = !state.compactArc2 || state.inspection?.wave !== 'Wave3' || !analyzer;
+    if (preview.hidden) { previewKey = null; list.replaceChildren(); return; }
+    if (document.getElementById('storage').hidden) return;
+    if (!analyzer.isWarmed()) {
+      status.textContent = 'Studio is preparing the images…';
+      list.replaceChildren();
+      return;
+    }
+    const choice = state.analyzerToken + '/' + state.lossyPreset;
+    if (choice === previewKey?.choice) return;
+    const key = {choice};
+    previewKey = key;
+    list.replaceChildren();
+    try {
+      const scan = await analyzer.compareScreens(state.lossyPreset, (i, total) => {
+        if (key !== previewKey) return false;
+        status.textContent = `Comparing image ${i+1} of ${total}…`;
+      });
+      if (!scan || key !== previewKey) return;
+      const {results, frames} = scan;
+      if (!frames) { status.textContent = 'This file has no supported full-size images.'; return; }
+
+      const selector = document.createElement('select');
+      selector.setAttribute('aria-label', 'Image to compare');
+      const pair = document.createElement('div');
+      pair.className = 'comparison';
+      const items = [];
+      function group(title, examples) {
+        examples.forEach((item,i) => {
+          selector.add(new Option(title + ' ' + (i+1), items.length));
+          items.push(item);
+        });
+      }
+      function draw() {
+        const item = items[selector.selectedIndex];
+        pair.replaceChildren();
+        for (const original of [true,false]) {
+          const figure = document.createElement('figure');
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 128;
+          canvas.getContext('2d').putImageData(new ImageData(original ? item.before : item.after,128,128),0,0);
+          const caption = document.createElement('figcaption');
+          caption.textContent = original ? 'Original' : document.querySelector('[data-lossy][aria-pressed=true]').textContent;
+          canvas.setAttribute('aria-label', caption.textContent + ' image ' + item.id);
+          figure.append(canvas, caption);
+          pair.append(figure);
+        }
+        const count = item.changed.toLocaleString();
+        status.textContent = `Studio compared ${frames} frames across ${results.length} images. ` +
+          (item.changed ? `${count} of 16,384 pixels changed in this frame.` : 'No visible changes in this frame.');
+      }
+      const largest = [];
+      for (const item of results) {
+        if (!item.error || largest.length === 3) break;
+        const similar = largest.some(x => {
+          let differences = 0;
+          for (let i=0; i<item.before.length; i+=4) {
+            if (x.before[i] !== item.before[i] || x.before[i+1] !== item.before[i+1] ||
+                x.before[i+2] !== item.before[i+2] || x.before[i+3] !== item.before[i+3]) differences++;
+            if (differences > 164) return false;
+          }
+          return true;
+        });
+        if (!similar) largest.push(item);
+      }
+      group('Largest color difference', largest);
+      const regular = state.neonLayout ? [2511,2513,2515,2512,2514,1303,2267]
+        .map(id => results.find(r => r.id === id)).filter(Boolean) : results.slice(Math.floor(results.length/2));
+      group(state.neonLayout ? 'Everyday background' : 'Other example', regular.filter(r => !items.includes(r)).slice(0,3));
+      selector.onchange = draw;
+      list.append(selector, pair);
+      draw();
+    } catch (error) {
+      if (key === previewKey) status.textContent = 'Image comparison failed. ' + error.message;
+    }
   }
 
   function refreshUI() {
@@ -366,29 +448,45 @@
     const max = !maxButton.disabled && state.powerCore && state.fineUiEco &&
       !state.compactArc2 && !state.pruneFonts && state.keepLangs.size === ALL_LANGS.length && maxFlags.every(key => state[key]);
     maxButton.setAttribute('aria-pressed', String(max));
-    maxButton.textContent = max ? '✓ Max Mods' : 'Max Mods';
+
     const keptArr = ALL_LANGS.filter((c) => state.keepLangs.has(c));
     const fallback = keptArr.includes('EN') ? 'EN' : keptArr[0];
     const opts = buildPatchOptions();
 
     if (keptArr.length === 9) {
-      el.langSummary.innerHTML = 'Preserving <strong>all 9 existing language slots</strong>';
+      el.langSummary.textContent = 'Studio keeps all nine languages.';
     } else {
-      el.langSummary.innerHTML = `Keeping <strong>${keptArr.join(' + ')}</strong> (dropped slots safely aliased to ${fallback})`;
+      el.langSummary.innerHTML = `Studio uses ${fallback} for omitted languages.`;
     }
 
+    const choices = [];
+    if (opts.power_core) choices.push(opts.fine_ui_eco ? 'Power and ECO' : 'Power');
+    if (opts.compact_arc2) choices.push(opts.lossy_preset === 'off' ? 'Lossless' : 'Reduced colors');
+    if (opts.prune_dead_glyphs) choices.push('Reduced fonts');
+    const careCount = Object.entries(opts).filter(([key,value]) => key.startsWith('qol_') && value).length;
+    if (careCount) choices.push(careCount + (careCount === 1 ? ' care option' : ' care options'));
+    if (opts.app_pico8) choices.push(opts.p8_cart_blobs.length + (opts.p8_cart_blobs.length === 1 ? ' cartridge' : ' cartridges'));
+    if (opts.app_totp_vault) choices.push('Two-factor codes');
+    if (keptArr.length < 9) choices.push(keptArr.join(', '));
+    document.getElementById('selected-options').textContent = choices.join(' · ');
     refreshImpactStats(opts);
     const isMylab = state.inspection?.wave === 'MyLab';
     el.optFineUi.disabled = !state.powerCore;
-    el.optWave3Lz4.disabled = !state.compactArc2;
+    const limited = !state.compactArc2 || (state.inspection && state.inspection.wave !== 'Wave3');
+    el.optWave3Lz4.disabled = limited;
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
+    if (el.optDeflateSprites) {
+      el.optDeflateSprites.disabled = limited;
+      el.rowDeflateSprites.classList.toggle('disabled', !state.compactArc2);
+      el.valDeflateEst.textContent = state.compactArc2 && state.deflateSprites ? 'Build to measure' : 'Off';
+    }
     if (el.rowLossyPreset) el.rowLossyPreset.classList.toggle('disabled', !state.compactArc2);
     if (el.lossySeg) {
       el.lossySeg.querySelectorAll('[data-lossy]').forEach((b) => {
         const active = b.dataset.lossy === state.lossyPreset;
         b.classList.toggle('active', active);
         b.setAttribute('aria-pressed', String(active));
-        b.disabled = !state.compactArc2;
+        b.disabled = limited;
       });
     }
     document.querySelectorAll('[data-preset]').forEach((button) => {
@@ -407,6 +505,12 @@
       }
     }
     if (sp) {
+      if (opts.app_pico8) {
+        const capacity = Math.max(0, sp.xip_slack_total_bytes - sp.xip_slack_added_bytes);
+        if (renderP8Budget(capacity)) buildError = true;
+        sp = { ...sp, xip_slack_added_bytes: sp.xip_slack_added_bytes + bankSize(),
+          total_space_saved_bytes: sp.total_space_saved_bytes - bankSize() };
+      }
       const lz4Supported = sp.has_lz4_sprites;
 
       const arc2BaseSaved = sp.sec0_bytes_saved + sp.sec1_rle_bytes_saved + sp.sec1_dedup_bytes_saved;
@@ -453,42 +557,25 @@
       el.xipFreeInfo.textContent = fmtSizeCompact(xipFreeAfter);
       const netPrefix = sp.total_space_saved_bytes >= 0 ? '+' : '';
       el.xipDeltaInfo.textContent = `${prefix}${netPrefix}${fmtSizeCompact(sp.total_space_saved_bytes)}`;
-    } else {
-      const est = estimatePreviewSavings();
-      el.optWave3Lz4.disabled = !state.compactArc2;
-      el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
-      el.valArc2Est.textContent = state.compactArc2 ? `~+${fmtSizeCompact(est.arc2Base)}` : 'Off';
-      el.valLz4Est.textContent = state.compactArc2 ? `~+${fmtSizeCompact(est.lz4Est)}` : 'Off';
-      el.valLz4Extra.textContent = state.compactArc2 && !state.wave3Lz4All
-        ? `~+${fmtSizeCompact(est.lz4Extra)} more`
-        : '';
-      el.valFontEst.textContent = state.pruneFonts ? `~+${fmtSizeCompact(est.fontSaved)}` : 'Off';
-      if (el.valLossyEst) {
-        const estLossy = state.compactArc2 ? (state.lossyPreset === 'hifi' ? 641748 : (state.lossyPreset === 'balanced' ? 1105120 : (state.lossyPreset === 'extreme' ? 1419976 : 0))) : 0;
-        el.valLossyEst.textContent = estLossy > 0 ? `~+${fmtSizeCompact(estLossy)}` : 'Off';
-      }
-      el.langSavingsEst.innerHTML = `Reclaims <strong>~+${fmtSizeCompact(est.langTextSaved + est.fontSaved)}</strong> (strings + glyphs)`;
-
-      el.budgetTitle.textContent = `Flash space before saves (${fmtMiB(est.totalBudget)})`;
-      el.freeHighlight.textContent = `~${fmtMiB(est.freeAfter)} free`;
-      el.spaceModeBadge.textContent = 'Preview';
-      el.spaceModeBadge.className = 'meter-badge preview';
-      setMeterSegments(est.newArc, est.reclaimed, est.origFree, est.totalBudget);
-      el.legUsed.textContent = `~${fmtMiB(est.newArc)}`;
-      el.legSaved.textContent = `~+${fmtSizeCompact(est.reclaimed)}`;
-      el.legFree.textContent = `~${fmtMiB(est.origFree)}`;
-      el.xipUsedInfo.textContent = est.xipAdded > 0
-        ? `~+${fmtSizeCompact(est.xipAdded)}`
-        : '0 B';
-      el.xipFreeInfo.textContent = '—';
-      const netPrefix = est.netSaved >= 0 ? '+' : '';
-      el.xipDeltaInfo.textContent = `~${netPrefix}${fmtSizeCompact(est.netSaved)}`;
     }
+    document.querySelector('.meter-block').hidden = !sp;
+    for (const node of document.querySelectorAll('.opt-savings, #lang-savings-est')) node.hidden = !sp || !sp.exact;
+    if (sp && !sp.exact) {
+      for (const node of document.querySelectorAll('.meter-track, .legend, .xip-meta')) node.hidden = true;
+      el.freeHighlight.textContent = hasValidBuiltArtifact() ? fmtMiB(state.builtArtifact.report.free_flash_before_saves) + ' free' : 'Pending';
+      el.spaceModeBadge.textContent = hasValidBuiltArtifact() ? 'Built' : sp.warming ? 'Measuring ' + sp.warmProgress + '%' : 'Build for final size';
+    } else {
+      for (const node of document.querySelectorAll('.meter-track, .legend, .xip-meta')) node.hidden = false;
+    }
+    const night = document.getElementById('night-note');
+    night.hidden = state.inspection?.wave !== 'Wave3' || state.inspection.already_patched;
+    night.textContent = state.neonLayout ? 'You can select Connection → Download while your pet sleeps. Only emulator tests cover this feature.' : 'Nighttime Download is unavailable for this firmware revision.';
+    refreshPreview();
 
-    state.buildError = buildError;
+    state.buildError = buildError || (opts.app_totp_vault && opts.totp_pin_enabled && !/^\d{4}$/.test(opts.totp_pin));
     renderResolvedOptionsSummary(opts);
     renderPreflightBox();
-    el.btnBuild.disabled = !state.romBytes || state.buildError || Boolean(state.inspection?.already_patched);
+    el.btnBuild.disabled = state.building || !state.romBytes || state.buildError || Boolean(state.inspection?.already_patched);
     el.btnFlash.disabled = !canFlashInStudio();
     el.dialogRunPreflight.disabled = state.uartBusy || !canFlashInStudio();
     el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
@@ -506,12 +593,14 @@
 
   function buildPatchOptions() {
     const isMylab = state.inspection?.wave === 'MyLab';
+    const programs = !state.inspection || state.inspection.wave === 'Wave3';
     return {
       profile: state.profile,
       power_core: state.powerCore,
       fine_ui_eco: state.fineUiEco,
       compact_arc2: state.compactArc2,
       wave3_lz4_all_sprites: state.wave3Lz4All,
+      deflate_sprites: !isMylab && state.compactArc2 && state.deflateSprites,
       lossy_preset: state.compactArc2 ? state.lossyPreset : 'off',
       prune_dead_glyphs: state.pruneFonts,
       keep_languages: ALL_LANGS.filter((c) => state.keepLangs.has(c)),
@@ -523,6 +612,14 @@
       qol_alert_volume: !isMylab && state.qolAlertVolume,
       qol_telemetry_hud: !isMylab && state.qolTelemetryHud,
       qol_travel_freeze: !isMylab && state.qolTravelFreeze,
+      app_totp_vault: programs && state.fineUiEco && state.appTotp,
+      app_pico8: programs && state.fineUiEco && state.appPico8,
+      totp_pin_enabled: Boolean(state.totpPinEnabled),
+      totp_pin: state.totpPin,
+      totp_utc_off: Number(state.totpUtcOff),
+      totp_accounts: state.totpAccounts.map((a) => ({ label: a.label, base32_secret: a.base32_secret })),
+      p8_controls: state.p8Carts.map(c => [...c.controls]),
+      p8_cart_blobs: state.p8Carts.map((c) => ({ name: c.name, bytes: c.rawBytes })),
     };
   }
 
@@ -551,6 +648,7 @@
     el.btnQolBalanced.disabled = Boolean(isMylab);
     el.btnQolOff.disabled = Boolean(isMylab);
 
+    for (const box of document.querySelectorAll('#qol-pill-list input')) box.disabled = isMylab;
     el.optQolWakeFix.disabled = isMylab || state.qolAutoSitter;
     el.optQolWakeFix.checked = state.qolWakeFix;
     document.getElementById('sitter-dependency').hidden = isMylab || !state.qolAutoSitter;
@@ -561,6 +659,17 @@
     el.optQolAlertVolume.checked = state.qolAlertVolume;
     el.optQolTelemetryHud.checked = state.qolTelemetryHud;
     el.optQolTravelFreeze.checked = state.qolTravelFreeze;
+    const unsupported = state.inspection && state.inspection.wave !== 'Wave3';
+    if (unsupported) state.appTotp = state.appPico8 = false;
+    if (el.programsCard) el.programsCard.classList.toggle('qol-disabled', Boolean(unsupported));
+    if (el.programsMylabNote) el.programsMylabNote.hidden = !unsupported;
+    if (el.optAppTotp) { el.optAppTotp.disabled = Boolean(unsupported); el.optAppTotp.checked = state.appTotp; }
+    if (el.optAppPico8) { el.optAppPico8.disabled = Boolean(unsupported); el.optAppPico8.checked = state.appPico8; }
+    if (el.totpConfigPanel) el.totpConfigPanel.hidden = Boolean(unsupported) || !state.appTotp;
+    if (el.pico8ConfigPanel) el.pico8ConfigPanel.hidden = Boolean(unsupported) || !state.appPico8;
+    if (el.optTotpPinOn) el.optTotpPinOn.checked = state.totpPinEnabled;
+    if (el.totpPinInput) el.totpPinInput.disabled = !state.totpPinEnabled;
+    renderP8Budget();
   }
 
   function clearMenuBackedQol() {
@@ -569,6 +678,8 @@
     state.qolAlertVolume = false;
     state.qolTelemetryHud = false;
     state.qolTravelFreeze = false;
+    state.appTotp = false;
+    state.appPico8 = false;
   }
 
   function ensureFineUiForQol() {
@@ -583,21 +694,50 @@
 
   function resetDropzoneUi() {
     el.dropzone.classList.remove('loaded');
-    el.romName.textContent = 'Drop 16 MiB Paradise .bin here (or click to browse)';
-    el.romMeta.textContent = 'Supports Land, Water, Sky, Jade Forest, Tropical, Glacier, Neon Planets & MyLab';
-    el.waveTag.textContent = 'READY';
+    el.romName.textContent = 'Open or drop a .bin file';
+    el.romMeta.textContent = 'Paradise or MyLab · 16 MiB';
+    el.waveTag.textContent = '';
     el.waveTag.classList.remove('ok');
   }
 
   /* ---- ROM Loading & Inspection ---- */
-  async function loadRomBytes(readBytes, name) {
+  const upgrade = document.getElementById('upgrade');
+  const saveSource = document.getElementById('save-source');
+  const stockFile = document.getElementById('stock-file');
+  const chooseStock = document.getElementById('choose-stock');
+  chooseStock.onclick = () => stockFile.click();
+  stockFile.onchange = async () => {
+    const file = stockFile.files[0];
+    stockFile.value = '';
+    if (!file || !state.inspection?.already_patched || state.uartBusy) return;
+    const token = state.analyzerToken;
+    chooseStock.disabled = true;
+    setStatus('Checking the original file against the backup…');
+    try {
+      const stock = new Uint8Array(await file.arrayBuffer());
+      const base = await window.ParadiseEcoEngine.inspectRom(stock);
+      if (token !== state.analyzerToken || state.uartBusy) return;
+      const copy = window.ParadiseEcoEngine.withBackupSave(stock, base, state.romBytes, state.inspection);
+      await loadRomBytes(copy, file.name, state.romName);
+    } catch (error) {
+      if (token === state.analyzerToken) setStatus(error.message, 'error');
+    } finally {
+      chooseStock.disabled = false;
+    }
+  };
+
+  async function loadRomBytes(readBytes, name, backupName) {
     if (state.uartBusy && typeof readBytes === 'function') return;
+    upgrade.hidden = true;
+    saveSource.textContent = 'Studio keeps your original files and the save on your Tama.';
     const token = ++state.analyzerToken;
     state.romBytes = null;
     state.romName = '';
+    resetDropzoneUi();
     state.romUnitFingerprint = null;
     state.inspection = null;
     invalidateBuildAndPreflight();
+    refreshUI();
     el.btnBuild.disabled = el.btnFlash.disabled = el.dialogRunFlash.disabled = true;
     try {
       if (state.spaceAnalyzer) {
@@ -621,7 +761,15 @@
         unitFp = `${bpSha}:${dpdSha}`;
       }
       if (token !== state.analyzerToken) return;
-      state.spaceAnalyzer = window.ParadiseEcoEngine.createSpaceAnalyzer(bytes);
+      if (!insp.already_patched) state.spaceAnalyzer = window.ParadiseEcoEngine.createSpaceAnalyzer(bytes);
+      const neonLayout = insp.wave === 'Wave3' && await window.ParadiseEcoEngine.supportsNightDownload(bytes);
+      if (token !== state.analyzerToken) return;
+      if (insp.wave !== 'Wave3') {
+        state.wave3Lz4All = el.optWave3Lz4.checked = false;
+        state.deflateSprites = el.optDeflateSprites.checked = false;
+        state.lossyPreset = 'off';
+      }
+      state.neonLayout = neonLayout;
       state.romBytes = bytes;
       state.romName = name;
       state.romUnitFingerprint = unitFp;
@@ -629,15 +777,20 @@
       invalidateBuildAndPreflight();
 
       el.dropzone.classList.add('loaded');
-      el.romName.textContent = `${name} — ${insp.edition}`;
-      el.romMeta.textContent = `16.00 MiB · CRC ${insp.arc2_checksum_ok ? 'OK' : 'WARN'} · ${insp.sprite_count.toLocaleString()} sprites · ${insp.language_count} langs · ${fmtMiB(insp.free_flash_before_saves)} free`;
+      el.romName.textContent = `${name} · ${insp.edition}`;
+      el.romMeta.textContent = `16 MiB · ${insp.language_count} languages · ${fmtMiB(insp.free_flash_before_saves)} free`;
       el.waveTag.textContent = insp.wave_label.toUpperCase();
       el.waveTag.classList.toggle('ok', !insp.already_patched);
 
       if (insp.already_patched) {
-        setStatus(`Loaded ${insp.edition} (already contains Paradise Eco payload). Drop an unmodified stock ROM to re-patch.`, 'error');
+        upgrade.hidden = insp.wave === 'MyLab';
+        setStatus(upgrade.hidden ? 'Open an original MyLab file. Studio cannot rebuild a modified MyLab image.' : 'Studio needs the original firmware to rebuild this backup.');
+        refreshUI();
+        return;
       } else {
-        setStatus(`Loaded ${insp.edition} (${insp.wave_label}). Choose a build and save the result.`, 'success');
+        saveSource.textContent = `The new file uses the save from ${backupName || name}. ` +
+          (insp.wave === 'MyLab' ? 'MyLab supports file export only.' : 'A device update keeps the current save on your Tama.');
+        setStatus('Choose your settings. Save a copy or prepare a device update.', 'success');
       }
       refreshUI();
 
@@ -649,7 +802,12 @@
           lastUiPct = pct;
           refreshUI();
         }
-      }).catch(() => {});
+      }).catch(error => {
+        if (token === state.analyzerToken) {
+          document.getElementById('scan-status').textContent = 'Could not analyze images.';
+          setStatus('Image analysis failed. ' + error.message, 'error');
+        }
+      });
     } catch (err) {
       if (token !== state.analyzerToken) return;
       state.romBytes = null;
@@ -659,7 +817,7 @@
       invalidateBuildAndPreflight();
       resetDropzoneUi();
       refreshUI();
-      setStatus(`Could not load ROM: ${err.message || err}`, 'error');
+      setStatus(`Studio could not open the file. ${err.message || err}`, 'error');
     }
   }
 
@@ -671,15 +829,18 @@
     const romSnapshot = state.romBytes;
     const opts = buildPatchOptions();
     const fp = optionsFingerprint(opts);
+    if (state.building) throw new Error('A build is already running.');
+    state.building = true;
     setStatus('Building and checking the ROM…');
     el.btnBuild.disabled = true;
     el.btnFlash.disabled = true;
 
     try {
+      await new Promise(resolve => setTimeout(resolve, 24));
       const t0 = performance.now();
       let patchedBytes, report;
       if (isTauri) {
-        const res = await tauriInvoke('patch_rom_bytes', { rom: Array.from(romSnapshot), opts });
+        const res = await tauriInvoke('patch_rom_bytes', { rom: Array.from(romSnapshot), opts: { ...opts, p8_cart_blobs: opts.p8_cart_blobs.map(c => [c.name, Array.from(c.bytes)]) } });
         patchedBytes = new Uint8Array(res.patched);
         report = res.report;
       } else {
@@ -695,6 +856,11 @@
       ) {
         throw new Error('ROM or settings changed while building; stale build discarded.');
       }
+      const start = state.inspection.save_area_start;
+      if (!Number.isInteger(start) || start <= 0 || start >= romSnapshot.length ||
+          patchedBytes.length !== romSnapshot.length ||
+          !romSnapshot.subarray(start).every((byte, i) => patchedBytes[start+i] === byte))
+        throw new Error('The save check failed. Studio stopped the build.');
       const ms = Math.round(performance.now() - t0);
       state.builtArtifact = {
         inputSha256: inputSha,
@@ -704,16 +870,15 @@
         report,
       };
       state.preflightPlan = null;
-      state.lastPatchedBytes = patchedBytes;
-      state.lastReport = report;
       setStatus(
-        `Built ${report.edition} (${report.wave_label}) in ${ms} ms · SHA-256 ${report.output_sha256.slice(0, 16)}… · ${fmtMiB(report.free_flash_before_saves)} free before saves.`,
+        `Studio built the ${report.edition} file in ${ms} ms. The save matches your source.`,
         'success'
       );
       refreshUI();
       return { patchedBytes, report };
     } finally {
-      el.btnBuild.disabled = !state.romBytes || state.buildError || Boolean(state.inspection?.already_patched);
+      state.building = false;
+      el.btnBuild.disabled = state.building || !state.romBytes || state.buildError || Boolean(state.inspection?.already_patched);
       el.btnFlash.disabled = !canFlashInStudio();
     }
   }
@@ -729,7 +894,7 @@
     if (isTauri) {
       const savedPath = await tauriInvoke('save_rom_dialog', { defaultName: filename, bytes: Array.from(bytes) });
       if (!savedPath) return false;
-      setStatus(`Saved to ${savedPath}.`, 'success');
+      setStatus(`Studio saved ${savedPath}.`, 'success');
       return true;
     }
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
@@ -761,13 +926,13 @@
       if (!ports.length) {
         const opt = document.createElement('option');
         opt.value = '';
-        opt.textContent = 'No USB-UART adapters detected (connect adapter and click Refresh)';
+        opt.textContent = 'Connect a USB-UART adapter. Select Refresh.';
         el.portSelect.appendChild(opt);
       } else {
         for (const p of ports) {
           const opt = document.createElement('option');
           opt.value = p.name;
-          opt.textContent = `${p.name} — ${p.description}`;
+          opt.textContent = `${p.name} · ${p.description}`;
           el.portSelect.appendChild(opt);
         }
       }
@@ -777,7 +942,7 @@
   }
 
   function canFlashInStudio() {
-    return Boolean(state.romBytes && state.inspection && !state.buildError && !state.inspection.already_patched && state.inspection.wave !== 'MyLab');
+    return Boolean(!state.building && state.romBytes && state.inspection && !state.buildError && !state.inspection.already_patched && state.inspection.wave !== 'MyLab');
   }
 
   function setUartBusy(busy) {
@@ -801,6 +966,13 @@
 
   function openUartDialog(focusFlash) {
     if (state.uartBusy) return;
+    state.flashDialog = focusFlash;
+    el.dialogRunDump.hidden = focusFlash;
+    el.dialogRunPreflight.hidden = el.dialogRunFlash.hidden = !focusFlash;
+    document.getElementById('flash-options-box').hidden = !focusFlash;
+    document.getElementById('connection-next').textContent = focusFlash
+      ? 'Select Back up and check. Review the changes before writing.'
+      : 'Select Read 16 MiB to copy the device into Studio. This leaves the device storage unchanged.';
     el.uartProgressWrap.hidden = true;
     el.uartKeepSaves.checked = true;
     el.uartKeepSaves.disabled = true;
@@ -814,7 +986,7 @@
     } else {
       el.nativePortRow.hidden = true;
       if (!window.ParadiseEcoFlash.isSupported()) {
-        setUartLog('Web Serial is unavailable in this browser. Use Chrome/Edge or the native Paradise Eco desktop app.', 'error');
+        setUartLog('This browser lacks Web Serial. Use Chrome, Edge or the desktop app.', 'error');
       }
     }
     el.uartDialog.showModal();
@@ -865,11 +1037,11 @@
         }
       }
       const bk = await recordLiveBackup(romBytes, edName, false);
-      setUartLog(`✓ Dumped 16.00 MiB (${edName}, SHA-256 ${bk.sha256.slice(0, 16)}…) cleanly! Loading into studio...`, 'success');
+      setUartLog(`Studio read 16 MiB from ${edName}.`, 'success');
       await loadRomBytes(romBytes, bk.filename);
       if (el.uartDialog.open) el.uartDialog.close('dumped');
     } catch (err) {
-      setUartLog(`Dump failed: ${err.message || err}`, 'error');
+      setUartLog(`Studio could not read the device. ${err.message || err}`, 'error');
     } finally {
       setUartBusy(false);
     }
@@ -880,7 +1052,7 @@
     setUartBusy(true);
     try {
       if (!hasValidBuiltArtifact()) {
-        setUartLog('Building & locking candidate image for current settings...');
+        setUartLog('Studio is building the firmware.');
         await runPatchBuild();
       }
       const artifact = state.builtArtifact;
@@ -893,7 +1065,7 @@
       if (isTauri) {
         const port = el.portSelect.value;
         if (!port) throw new Error('Select a USB-UART serial port first.');
-        setUartLog('Running preflight, verifying Boot/PRAM/DPD, and capturing mandatory live backup if needed...');
+        setUartLog('Studio is checking protected regions and copying the device.');
         const res = await tauriInvoke('uart_preflight_rom', {
           port,
           rom: Array.from(artifact.patchedBytes),
@@ -909,7 +1081,7 @@
       } else {
         const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
         state.selectedSerialPort = port;
-        setUartLog('Connecting to Paradise for Preflight & Mandatory Pre-Flash Backup...');
+        setUartLog('Studio is connecting to your Tama for backup.');
         let dev;
         try {
           dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
@@ -941,10 +1113,10 @@
         throw new Error('Verified 16 MiB pre-flash backup missing for this device. Re-run Preflight.');
       }
       if (!unitBk.savedToDisk) {
-        setUartLog('Saving mandatory 16 MiB pre-flash backup to disk before unlocking Flash...');
+        setUartLog('Studio is saving the 16 MiB backup.');
         const savedOk = await savePatchedRom(unitBk.bytes, unitBk.filename);
         if (!savedOk) {
-          throw new Error('Pre-flash backup save was cancelled. Backup must be saved to disk before flashing.');
+          throw new Error('You canceled the backup. Save a full backup before writing firmware.');
         }
         unitBk.savedToDisk = isTauri;
       }
@@ -952,18 +1124,15 @@
       state.preflightPlan = plan;
       renderPreflightBox();
       if (plan.sectors_to_write === 0) {
-        setUartLog('No sectors changed — device already matches this build. No flash needed.', 'success');
+        setUartLog('Your Tama already matches this file.', 'success');
         return;
       }
-      if (unitBk.savedToDisk) {
-        setUartLog(`Preflight complete (${plan.sectors_to_write} sector(s) to write @ ${Number(plan.device.baud_rate).toLocaleString()} baud). Ready for Step 3: Flash Verified Plan.`, 'success');
-      } else {
-        setUartLog(`Preflight complete (${plan.sectors_to_write} sector(s) to write @ ${Number(plan.device.baud_rate).toLocaleString()} baud). Step 2: select the downloaded PreFlashBackup_*.bin file above to unlock Flash.`);
-      }
+      const counts = `Studio will write ${plan.sectors_to_write} sectors at ${Number(plan.device.baud_rate).toLocaleString()} baud. `;
+      setUartLog(counts + (unitBk.savedToDisk ? 'Review the changes before writing.' : 'Select your downloaded backup to verify it.'));
     } catch (err) {
       state.preflightPlan = null;
       renderPreflightBox();
-      setUartLog(`Preflight failed (nothing written): ${err.message || err}`, 'error');
+      setUartLog(`Studio stopped before writing. ${err.message || err}`, 'error');
     } finally {
       setUartBusy(false);
     }
@@ -972,7 +1141,7 @@
   async function runUartFlash() {
     if (state.uartBusy || !canFlashInStudio()) return;
     if (!hasValidPreflightForCurrentBuild()) {
-      setUartLog('Preflight plan is missing or stale (settings/input changed). Run "1. Preflight & Backup" first.', 'error');
+      setUartLog('Studio needs a new backup check. Run "1. Back up and check" first.', 'error');
       return;
     }
     setUartBusy(true);
@@ -1026,10 +1195,9 @@
       }
       const secs = (report.elapsed_ms / 1000).toFixed(1);
       const summary =
-        `✓ WRITE VERIFIED on ${report.device.edition_name} in ${secs}s @ ${Number(report.device.baud_rate).toLocaleString()} baud ` +
-        `(${report.sectors_written} written & read back byte-identical, ${report.verified_blocks} 64KB blocks CRC-verified; ` +
-        `Boot/PRAM, DPD & Saves 0xD29000–0xFFFFFF pre/post SHA-256 hashes MATCHED). ` +
-        'Hold C on your Paradise (or power-cycle) and choose CONTINUE to confirm boot and save load.';
+        `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. ` +
+        `The checksums matched for ${report.verified_blocks} blocks of 64 KiB and all protected regions. ` +
+        'Hold C or restart your Tama. Choose CONTINUE to check your save.';
       setUartLog(summary, 'success');
       setStatus(summary, 'success');
       // Invalidate old preflight plan after write completes so any future write re-preflights live flash
@@ -1040,7 +1208,7 @@
       state.preflightPlan = null;
       renderPreflightBox();
       setUartLog(
-        `Flash halted: ${err.message || err} — Do NOT blindly retry or reset. Keep device powered on; pre-flash backup remains retained above.`,
+        `Studio stopped writing. ${err.message || err} Keep your Tama powered on. Do not retry or reset before checking the failure. Studio retained your backup.`,
         'error'
       );
     } finally {
@@ -1056,9 +1224,13 @@
         event.returnValue = true;
       }
     });
-    if (isTauri) el.dialogRunFlash.textContent = '2. Flash Verified Plan';
+    if (isTauri) {
+      el.dialogRunFlash.textContent = '2. Write firmware';
+      el.step2.hidden = true;
+      el.step3.querySelector('.step-num').textContent = '2';
+    }
     // Runtime badge
-    el.runtimeBadge.textContent = isTauri ? 'Native UART Auto-Speed' : (window.ParadiseEcoFlash.isSupported() ? 'Web Serial Auto-Speed' : 'Desktop / Chrome UART');
+    el.runtimeBadge.textContent = 'Connection help';
 
     // Listen to native Tauri UART progress events if available
     if (isTauri && window.__TAURI_INTERNALS__?.transformCallback) {
@@ -1095,6 +1267,7 @@
       state.fineUiEco = el.optFineUi.checked = true;
       state.compactArc2 = el.optCompact.checked = false;
       state.wave3Lz4All = el.optWave3Lz4.checked = false;
+      state.deflateSprites = el.optDeflateSprites.checked = false;
       state.lossyPreset = 'off';
       state.pruneFonts = el.optPruneFonts.checked = false;
       state.keepLangs = new Set(ALL_LANGS);
@@ -1103,8 +1276,7 @@
       syncLangChips();
       invalidateBuildAndPreflight();
       refreshUI();
-      if (!state.buildError && !state.inspection?.already_patched)
-        setStatus('Max Mods selected. The current archive will be preserved. Review the options before building.');
+
     });
 
     // Presets
@@ -1116,6 +1288,8 @@
         if (p === 'safe_max_v3') {
           state.powerCore = true; state.fineUiEco = true; state.compactArc2 = true; state.pruneFonts = false;
         } else if (p === 'stock_visuals') {
+          state.lossyPreset = 'off';
+          state.wave3Lz4All = false;
           state.powerCore = true; state.fineUiEco = false; state.compactArc2 = true; state.pruneFonts = false;
           clearMenuBackedQol();
         } else {
@@ -1158,6 +1332,146 @@
     });
     el.optCompact.addEventListener('change', () => { state.compactArc2 = el.optCompact.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optWave3Lz4.addEventListener('change', () => { state.wave3Lz4All = el.optWave3Lz4.checked; invalidateBuildAndPreflight(); refreshUI(); });
+    if (el.optDeflateSprites) {
+      el.optDeflateSprites.addEventListener('change', () => { state.deflateSprites = el.optDeflateSprites.checked; invalidateBuildAndPreflight(); refreshUI(); });
+    }
+    if (el.optAppTotp) {
+      el.optAppTotp.addEventListener('change', () => {
+        state.appTotp = el.optAppTotp.checked;
+        if (state.appTotp) ensureFineUiForQol();
+        invalidateBuildAndPreflight();
+        refreshUI();
+        syncTotpTicker();
+      });
+    }
+    if (el.optAppPico8) {
+      el.optAppPico8.addEventListener('change', () => {
+        state.appPico8 = el.optAppPico8.checked;
+        if (state.appPico8) ensureFineUiForQol();
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+    }
+    if (el.optTotpPinOn) {
+      el.optTotpPinOn.addEventListener('change', () => {
+        state.totpPinEnabled = el.optTotpPinOn.checked;
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+    }
+    if (el.totpPinInput) {
+      el.totpPinInput.addEventListener('input', () => {
+        const clean = el.totpPinInput.value.replace(/\D/g, '').slice(0, 4);
+        el.totpPinInput.value = clean;
+        state.totpPin = clean;
+        el.totpPinInput.setCustomValidity(clean.length === 4 ? '' : 'Enter exactly four digits.');
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+      el.totpPinInput.addEventListener('blur', () => {
+        if (state.totpPinEnabled && !/^\d{4}$/.test(el.totpPinInput.value)) {
+          el.totpPinInput.setCustomValidity('Enter exactly 4 numeric digits (0-9).');
+          el.totpPinInput.reportValidity();
+        } else {
+          el.totpPinInput.setCustomValidity('');
+        }
+      });
+    }
+    if (el.totpUtcSelect) {
+      for (let h = -12; h <= 14; h++) {
+        const opt = document.createElement('option');
+        opt.value = String(h);
+        opt.textContent = `UTC${h >= 0 ? '+' : ''}${h}`;
+        if (h === state.totpUtcOff) opt.selected = true;
+        el.totpUtcSelect.appendChild(opt);
+      }
+      el.totpUtcSelect.addEventListener('change', () => {
+        state.totpUtcOff = parseInt(el.totpUtcSelect.value, 10) || 0;
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+    }
+    if (el.totpUriInput) {
+      el.totpUriInput.addEventListener('input', () => {
+        const raw = el.totpUriInput.value.trim();
+        if (el.totpFormErr) el.totpFormErr.hidden = true;
+        if (!raw) return;
+        try {
+          const { label, secret } = parseTotpUri(raw);
+          if (label) el.totpLabelInput.value = label.slice(0, 10);
+          el.totpSecretInput.value = secret;
+        } catch (error) {
+          showTotpError(error.message);
+        }
+      });
+    }
+    if (el.totpAddForm) {
+      el.totpAddForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (el.totpFormErr) el.totpFormErr.hidden = true;
+        try {
+          const uri = el.totpUriInput.value.trim();
+          if (uri) parseTotpUri(uri);
+        } catch (error) {
+          showTotpError(error.message);
+          return;
+        }
+        if (state.totpAccounts.length >= 8) {
+          showTotpError('Maximum 8 accounts per vault reached. Remove one before adding another.');
+          return;
+        }
+        const label = (el.totpLabelInput.value || '').trim().toUpperCase().slice(0, 10);
+        const secret = (el.totpSecretInput.value || '').replace(/[\s-]/g, '').toUpperCase();
+        if (!label) {
+          showTotpError('Enter a short account label (1–10 characters, e.g. GITHUB).');
+          el.totpLabelInput.focus();
+          return;
+        }
+        const dec = window.ParadiseEcoEngine?.decodeBase32?.(secret) || new Uint8Array(0);
+        if (!dec.length) {
+          showTotpError('Enter a valid Base32 secret of up to 32 letters A–Z or digits 2–7.');
+          el.totpSecretInput.focus();
+          return;
+        }
+        state.totpAccounts.push({ label, base32_secret: secret });
+        el.totpUriInput.value = '';
+        el.totpLabelInput.value = '';
+        el.totpSecretInput.value = '';
+        renderTotpAccounts();
+        syncTotpTicker();
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+    }
+    if (el.p8Dropzone && el.p8FileInput) {
+      for (const [name, data] of Object.entries(window.ParadiseSamples || {})) {
+        const sample = document.createElement('button');
+        sample.type = 'button';
+        sample.className = 'mini-chip';
+        sample.textContent = name.startsWith('Orbit') ? 'Orbit' : 'Button check';
+        sample.onclick = () => addP8CartFiles([new File([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))], name)]);
+        document.getElementById('p8-samples').append(sample);
+      }
+      el.p8Dropzone.addEventListener('click', e => { if (e.target !== el.p8FileInput) el.p8FileInput.click(); });
+      el.p8Dropzone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.p8FileInput.click(); }
+      });
+      el.p8FileInput.addEventListener('change', async () => {
+        const files = Array.from(el.p8FileInput.files || []);
+        el.p8FileInput.value = '';
+        if (files.length) await addP8CartFiles(files);
+      });
+      for (const ev of ['dragenter', 'dragover']) {
+        el.p8Dropzone.addEventListener(ev, (e) => { e.preventDefault(); el.p8Dropzone.classList.add('dragover'); });
+      }
+      for (const ev of ['dragleave', 'drop']) {
+        el.p8Dropzone.addEventListener(ev, (e) => { e.preventDefault(); el.p8Dropzone.classList.remove('dragover'); });
+      }
+      el.p8Dropzone.addEventListener('drop', async (e) => {
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length) await addP8CartFiles(files);
+      });
+    }
     if (el.lossySeg) {
       el.lossySeg.querySelectorAll('[data-lossy]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1302,7 +1616,7 @@
         if (state.preflightPlan !== plan) throw new Error('Run preflight again.');
         bk.savedToDisk = true;
         bk.diskFile = file;
-        setUartLog('Backup verified. Review the sector plan before flashing.', 'success');
+        setUartLog('The backup matches. Review the changes before writing.', 'success');
       } catch (err) {
         setUartLog(err.message, 'error');
       } finally {
@@ -1315,9 +1629,13 @@
     el.btnDownloadBackup.addEventListener('click', async () => {
       const bk = currentUnitBackup();
       if (bk) {
-        const savedOk = await savePatchedRom(bk.bytes, bk.filename);
-        if (savedOk && isTauri) bk.savedToDisk = true;
-        renderPreflightBox();
+        try {
+          const savedOk = await savePatchedRom(bk.bytes, bk.filename);
+          if (savedOk && isTauri) bk.savedToDisk = true;
+          renderPreflightBox();
+        } catch (error) {
+          setUartLog(error.message || String(error), 'error');
+        }
       }
     });
 
@@ -1325,9 +1643,9 @@
     el.btnBuild.addEventListener('click', async () => {
       try {
         const { patchedBytes } = await runPatchBuild();
-        await savePatchedRom(patchedBytes, suggestedOutputName());
+        if (!await savePatchedRom(patchedBytes, suggestedOutputName())) setStatus('You canceled the save.');
       } catch (err) {
-        setStatus(`Build failed: ${err.message || err}`, 'error');
+        setStatus(`Studio could not build the file. ${err.message || err}`, 'error');
       }
     });
     el.btnDump.addEventListener('click', () => openUartDialog(false));
@@ -1359,6 +1677,331 @@
     }
   }
 
+  /* ---- Native Programs Helpers (2FA Vault & PICO-8 Carts) ---- */
+  let totpTickerId = null;
+
+  function parseTotpUri(raw) {
+    let uri;
+    try {
+      uri = new URL(raw);
+    } catch {
+      throw new Error('Enter a valid otpauth://totp URI.');
+    }
+    const params = uri.searchParams;
+    if (uri.protocol !== 'otpauth:' || uri.hostname !== 'totp'
+        || (params.get('algorithm') ?? 'SHA1').toUpperCase() !== 'SHA1'
+        || (params.get('digits') ?? '6') !== '6'
+        || (params.get('period') ?? '30') !== '30') {
+      throw new Error('This device uses SHA-1 TOTP with six digits and a 30-second period.');
+    }
+    const secret = (params.get('secret') || '').replace(/[\s-]/g, '').toUpperCase();
+    if (!window.ParadiseEcoEngine.decodeBase32(secret).length) {
+      throw new Error('The URI needs a valid Base32 secret of up to 32 characters.');
+    }
+    let label;
+    try {
+      label = decodeURIComponent(uri.pathname.replace(/^\/+/, ''));
+    } catch {
+      throw new Error('The URI account label is invalid.');
+    }
+    return { label: (params.get('issuer') || label.split(':')[0]).trim().toUpperCase(), secret };
+  }
+
+  function showTotpError(msg) {
+    if (!el.totpFormErr) return;
+    el.totpFormErr.textContent = msg;
+    el.totpFormErr.hidden = false;
+  }
+
+  function showP8Error(msg) {
+    if (!el.p8Err) return;
+    el.p8Err.textContent = msg;
+    el.p8Err.hidden = !msg;
+  }
+
+  function syncTotpTicker() {
+    const need = Boolean(state.appTotp && state.totpAccounts.length > 0);
+    if (need && !totpTickerId) {
+      totpTickerId = setInterval(updateTotpCodesLive, 1000);
+    } else if (!need && totpTickerId) {
+      clearInterval(totpTickerId);
+      totpTickerId = null;
+    }
+  }
+
+  function updateTotpCodesLive() {
+    if (!el.totpAccountList || !window.ParadiseEcoEngine?.computeTotpNow) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    el.totpAccountList.querySelectorAll('.totp-item').forEach((li, idx) => {
+      const acct = state.totpAccounts[idx];
+      if (!acct) return;
+      const res = window.ParadiseEcoEngine.computeTotpNow(acct.base32_secret, nowSec);
+      const codeEl = li.querySelector('.totp-code');
+      const remEl = li.querySelector('.totp-rem');
+      if (codeEl && res) codeEl.textContent = `${res.code.slice(0, 3)} ${res.code.slice(3)}`;
+      if (remEl && res) remEl.textContent = `${res.remaining}s`;
+    });
+  }
+
+  function renderTotpAccounts() {
+    if (!el.totpAccountList) return;
+    el.totpAccountList.innerHTML = '';
+    if (el.totpCountHint) {
+      el.totpCountHint.textContent = state.totpAccounts.length
+        ? `${state.totpAccounts.length} / 8 accounts · RFC 6238 · SHA-1 · 30 seconds`
+        : 'You can add up to eight accounts.';
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    state.totpAccounts.forEach((acct, idx) => {
+      const li = document.createElement('li');
+      li.className = 'totp-item';
+      const meta = document.createElement('div');
+      meta.className = 'totp-item-meta';
+      const lbl = document.createElement('span');
+      lbl.className = 'totp-item-lbl';
+      lbl.textContent = acct.label;
+      const sub = document.createElement('span');
+      sub.className = 'totp-item-sub';
+      sub.textContent = `${acct.base32_secret.slice(0, 4)}•••• (${window.ParadiseEcoEngine.decodeBase32(acct.base32_secret).length} B key)`;
+      meta.append(lbl, sub);
+
+      const live = document.createElement('div');
+      live.className = 'totp-live-box';
+      const res = window.ParadiseEcoEngine?.computeTotpNow?.(acct.base32_secret, nowSec);
+      const code = document.createElement('span');
+      code.className = 'totp-code';
+      code.textContent = res ? `${res.code.slice(0, 3)} ${res.code.slice(3)}` : '------';
+      const rem = document.createElement('span');
+      rem.className = 'totp-rem';
+      rem.textContent = res ? `${res.remaining}s` : '';
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'mini-chip';
+      rm.textContent = 'Remove';
+      rm.setAttribute('aria-label', `Remove ${acct.label}`);
+      rm.addEventListener('click', () => {
+        state.totpAccounts.splice(idx, 1);
+        renderTotpAccounts();
+        syncTotpTicker();
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+      live.append(code, rem, rm);
+      li.append(meta, live);
+      el.totpAccountList.appendChild(li);
+    });
+  }
+
+  const controlPresets = {
+    Platform: [1, 2, 3, 5, 6, 0, 6],
+    'D-pad': [1, 2, 4, 3, 5, 0, 6],
+    'Six buttons': [1, 2, 3, 5, 6, 4, 4],
+    'Swap O / X': [1, 2, 3, 6, 5, 0, 6],
+  };
+  const actions = ['Off', 'Left', 'Right', 'Up', 'Down', 'O', 'X'];
+  const inputs = ['Dial left', 'Dial right', 'Button A', 'Button B', 'Dial click', 'A + B'];
+  function cartControls(c) {
+    const panel = document.createElement('details');
+    panel.className = 'cart-controls';
+    const heading = document.createElement('summary');
+    const toolbar = document.createElement('div');
+    toolbar.className = 'cart-presets';
+    const grid = document.createElement('div');
+    grid.className = 'cart-grid';
+    const help = document.createElement('p');
+    help.className = 'prog-hint';
+    help.textContent = 'C always pauses. A + B can replace both buttons with one action. Dial hold sets how long each turn stays pressed.';
+    const warning = document.createElement('p');
+    warning.className = 'cart-warning';
+    warning.setAttribute('role', 'status');
+    const fields = [...inputs, 'Dial hold'].map((name, i) => {
+      const label = document.createElement('label');
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', c.title + ' · ' + name);
+      if (i === 6) {
+        for (let n = 1; n <= 12; n++) select.add(new Option(n + (n === 1 ? ' frame' : ' frames'), n));
+      } else {
+        actions.forEach((a, n) => select.add(new Option(i === 5 && n === 0 ? 'Both actions' : a, n)));
+      }
+      select.onchange = () => { c.controls[i] = Number(select.value); sync(true); };
+      label.append(name, select);
+      grid.append(label);
+      return select;
+    });
+    for (const [name, values] of Object.entries(controlPresets)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mini-chip';
+      btn.textContent = name;
+      btn.onclick = () => { c.controls = [...values]; sync(true); };
+      toolbar.append(btn);
+    }
+    function sync(changed) {
+      fields.forEach((select, i) => { select.value = c.controls[i]; });
+      let selected = 'Custom';
+      for (const btn of toolbar.children) {
+        const match = controlPresets[btn.textContent].every((v, i) => v === c.controls[i]);
+        btn.setAttribute('aria-pressed', String(match));
+        if (match) selected = btn.textContent;
+      }
+      heading.textContent = 'Controls · ' + selected;
+      const missing = c.used.filter(n => !c.controls.slice(0, 6).includes(n));
+      warning.hidden = !missing.length;
+      warning.textContent = 'Assign controls for ' + missing.map(n => actions[n]).join(', ');
+      if (changed) { invalidateBuildAndPreflight(); refreshUI(); }
+    }
+    panel.append(heading, toolbar, grid, help, warning);
+    sync(false);
+    return panel;
+  }
+
+  function bankSize() {
+    return state.p8Carts.reduce((n, c) => n + c.compiledLen, state.p8Carts.length ? 72 : 0);
+  }
+
+  function renderP8Budget(available = null) {
+    if (!el.p8BudgetLabel || !el.p8BudgetBar) return;
+    const size = bankSize();
+    const over = available !== null && size > available;
+    el.p8BudgetBar.hidden = available === null;
+    el.p8BudgetBar.max = Math.max(1, available || 0);
+    el.p8BudgetBar.value = size;
+    el.p8BudgetLabel.classList.toggle('cart-warning', over);
+    el.p8BudgetLabel.textContent = state.p8Carts.length + '/16 carts · ' + fmtSizeCompact(size) +
+      (available === null ? '. Open a file to check space.' : ' of ' + fmtSizeCompact(available) + (over ? '. Remove a cartridge to fit.' : ' available'));
+    return over;
+  }
+
+  function drawP8Thumb(canvas, gfx) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx || !gfx || gfx.length < 8192) return;
+    const pal = window.ParadiseP8?.P8_PALETTE_RGB;
+    if (!pal) return;
+    // Scan first 32 sprites for a non-blank 8x8 icon, or render top-left 32x32 tile block
+    let bestSpr = -1;
+    for (let s = 1; s < 32; s++) {
+      const sx = (s & 15) * 8, sy = (s >> 4) * 8;
+      let nonZero = 0;
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const b = gfx[(sy + y) * 64 + ((sx + x) >> 1)];
+          const c = (x & 1) ? (b >> 4) : (b & 15);
+          if (c !== 0) nonZero++;
+        }
+      }
+      if (nonZero >= 10) { bestSpr = s; break; }
+    }
+    const img = ctx.createImageData(32, 32);
+    for (let py = 0; py < 32; py++) {
+      for (let px = 0; px < 32; px++) {
+        let sx, sy;
+        if (bestSpr >= 0) {
+          sx = (bestSpr & 15) * 8 + (px >> 2);
+          sy = (bestSpr >> 4) * 8 + (py >> 2);
+        } else {
+          sx = px; sy = py;
+        }
+        const b = gfx[sy * 64 + (sx >> 1)];
+        const c = (sx & 1) ? (b >> 4) : (b & 15);
+        const rgb = pal[c] || [0, 0, 0];
+        const o = (py * 32 + px) * 4;
+        img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function renderP8Carts() {
+    if (!el.p8CartList) return;
+    el.p8CartList.innerHTML = '';
+    state.p8Carts.forEach((c, idx) => {
+      const li = document.createElement('li');
+      li.className = 'p8-cart-item';
+      const cv = document.createElement('canvas');
+      cv.className = 'p8-thumb';
+      cv.width = 32; cv.height = 32;
+      if (c.cover) {
+        const { width, height, rgba } = c.cover;
+        const src = document.createElement('canvas');
+        src.width = width;
+        src.height = height;
+        src.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), width, height), 0, 0);
+        cv.getContext('2d').drawImage(src, 0, 0, width, Math.min(width, height), 0, 0, 32, 32);
+      } else if (c.gfx.some(Boolean)) {
+        drawP8Thumb(cv, c.gfx);
+      } else {
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#272044';
+        ctx.fillRect(0, 0, 32, 32);
+        ctx.fillStyle = '#ffed64';
+        ctx.fillText('LUA', 6, 20);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'p8-cart-meta';
+      const title = document.createElement('span');
+      title.className = 'p8-cart-title';
+      title.textContent = c.title;
+      const sub = document.createElement('span');
+      sub.className = 'p8-cart-sub';
+      sub.textContent = c.name + ' · ' + fmtSizeCompact(c.compiledLen) + ' compiled';
+      meta.append(title, sub);
+
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'mini-chip';
+      rm.textContent = 'Remove';
+      rm.setAttribute('aria-label', `Remove ${c.title}`);
+      rm.addEventListener('click', () => {
+        state.p8Carts.splice(idx, 1);
+        renderP8Carts();
+        renderP8Budget();
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+      const row = document.createElement('div');
+      row.className = 'cart-head';
+      row.append(cv, meta, rm);
+      li.append(row, cartControls(c));
+      el.p8CartList.appendChild(li);
+    });
+    renderP8Budget();
+  }
+
+  async function addP8CartFiles(files) {
+    showP8Error('');
+    const P8 = window.ParadiseP8;
+    if (!P8) { showP8Error('PICO-8 compiler module not loaded.'); return; }
+    for (const file of files) {
+      if (state.p8Carts.length >= P8.P8_MAX_CARTS) {
+        showP8Error(`Maximum ${P8.P8_MAX_CARTS} PICO-8 cartridges reached.`);
+        break;
+      }
+      try {
+        const rawBytes = new Uint8Array(await file.arrayBuffer());
+        const parsed = P8.parseP8Cart(rawBytes, file.name);
+        const controls = [...controlPresets[file.name === 'Buttons.p8' ? 'Six buttons' : 'Platform']];
+        const compiled = P8.compileP8Cart(parsed, controls);
+        const used = file.name === 'Buttons.p8' ? [1,2,3,4,5,6] : [...new Set(Array.from(parsed.luaSrc.matchAll(/\bbtnp?\s*\(\s*([0-5])\s*[,)]/g), m => Number(m[1]) + 1))];
+        state.p8Carts.push({
+          name: file.name, controls, used,
+          title: compiled.title,
+          rawBytes,
+          compiledLen: compiled.bytes.length,
+          gfx: compiled.gfx,
+          cover: parsed.cover,
+          funcCount: compiled.funcCount,
+          codeLen: compiled.codeLen,
+        });
+      } catch (err) {
+        showP8Error(`Could not compile ${file.name}: ${err.message || err}`);
+      }
+    }
+    renderP8Carts();
+    invalidateBuildAndPreflight();
+    refreshUI();
+  }
+
   function syncLangChips() {
     el.langGrid.querySelectorAll('.lang-chip').forEach((chip) => {
       const keep = state.keepLangs.has(chip.dataset.lang);
@@ -1366,6 +2009,7 @@
       chip.setAttribute('aria-pressed', String(keep));
     });
     const allSelected = state.keepLangs.size === ALL_LANGS.length;
+    el.btnLangToggleAll.textContent = allSelected ? 'Keep English only' : 'Select all';
     el.btnLangToggleAll.classList.toggle('active', allSelected);
     el.btnLangToggleAll.setAttribute('aria-pressed', String(allSelected));
   }

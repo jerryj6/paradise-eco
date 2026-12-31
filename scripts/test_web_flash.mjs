@@ -259,14 +259,21 @@ await assert.rejects(dev.preflight(target,{source:diffDpdSource}),/Boot\/PRAM or
 {
   const liveWithNewerSave = live.slice();
   liveWithNewerSave[0xD29010] ^= 0x5A;
+  // Also simulate an existing on-device 2FA Vault ("T2FA") at 0xD20000 while target leaves 0xD20000 blank 0xFF!
+  liveWithNewerSave.fill(0xFF, 0xD20000, 0xD21000);
+  liveWithNewerSave.set(new TextEncoder().encode('T2FA'), 0xD20000);
+  liveWithNewerSave[0xD20007] = 1;
+  const targetWithBlankVault = target.slice();
+  targetWithBlankVault.fill(0xFF, 0xD20000, 0xD21000);
   const { dev: upDev, io: upIo } = await device(liveWithNewerSave);
-  const upPlan = await upDev.preflight(target, { source: live, knownBackup: liveWithNewerSave });
+  const upPlan = await upDev.preflight(targetWithBlankVault, { source: live, knownBackup: liveWithNewerSave });
   assert.equal(upPlan.reused_backup, true, 'knownBackup matching live CRC should skip re-dump');
-  assert.equal(upPlan.sectors_to_write, fixedPlan.order.length);
-  const upRes = await upDev.flash(target, { plan: upPlan, diskBackup: liveWithNewerSave });
+  assert.equal(upPlan.order.includes(0xD20000), false, 'existing live 2FA vault must NOT be erased when candidate leaves 0xD20000 blank');
+  const upRes = await upDev.flash(targetWithBlankVault, { plan: upPlan, diskBackup: liveWithNewerSave });
   assert(upRes.write_verified);
   assert.equal(upRes.verified_blocks, 256);
   assert.equal(upIo.flashMem[0xD29010], liveWithNewerSave[0xD29010], 'newer live save byte must remain untouched');
+  assert.equal(upIo.flashMem[0xD20000], 0x54, 'existing live 2FA vault must survive firmware upgrade untouched');
 }
 
 for (const addr of [0,0x110000,0xd29000]) {

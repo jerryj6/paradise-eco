@@ -2,6 +2,13 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.9.0]
+
+- Studio pairs your latest Eco backup with the matching original firmware. A device update keeps your current save.
+- The tested Neon Planets revision supports Connection → Download at bedtime through the ECO menu patch. Physical testing remains open.
+- Storage compares original and compressed graphics. Solid colors now stay separate from the transparent palette entry.
+- Programs adds per-cartridge controls, two sample cartridges and optional two-factor codes. The hardware audit lists remaining emulator limits.
+
 ## [1.6.0] Web Studio
 
 - Added Max Mods with all eight Paradise options and the ECO menu. Existing archives can remain byte-identical, including previously compressed assets.

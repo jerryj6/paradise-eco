@@ -1,0 +1,61 @@
+// Optional arguments are a recovered Neon image and its corresponding CLI build.
+// See docs/chipset-audit.md for the matching patch options.
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import './build_orbit.mjs';
+import P8 from '../web/p8-compiler.js';
+import engine from '../web/engine-web.js';
+const png = fs.readFileSync('dist/Orbit.p8.png');
+const parsed = P8.parseP8Cart(png, 'Orbit.p8.png');
+assert.equal(parsed.cover.width, 160);
+assert.equal(parsed.cover.height, 205);
+assert.ok(new Set(parsed.cover.rgba.filter((_, i) => i % 4 === 0).map(b => b & 252)).size >= 8);
+const text = P8.parseP8Cart(fs.readFileSync('dist/Orbit.p8'), 'Orbit.p8');
+assert.deepEqual(P8.compileP8Cart(parsed).bytes, P8.compileP8Cart(text).bytes);
+console.log('Orbit cover and bytecode parity passed');
+const maps = [[2,1,6,5,3,0,2],[1,2,3,5,6,4,4]];
+const buttons = fs.readFileSync('dist/Buttons.p8');
+const carts = [parsed, P8.parseP8Cart(buttons,'Buttons.p8')].map((cart,i) => P8.compileP8Cart(cart,maps[i]));
+const bank = Buffer.from(P8.buildP8Bank(carts));
+for (const [i, cart] of carts.entries()) {
+  const start = bank.readUInt32LE(8+4*i);
+  assert.ok(bank[start+0x22] & 2);
+  const end = start + cart.bytes.length;
+  assert.deepEqual([...bank.subarray(end-8,end)], [...maps[i],0]);
+}
+for (const invalid of [[1], [1,2,3,4,5,7,1], [1,2,3,4,5,0,0], [1,2,3,4,5,0,13]])
+  assert.throws(() => P8.compileP8Cart(parsed,invalid), /Invalid cartridge/);
+console.log('Two independent cart maps and invalid input checks passed');
+if (!process.argv[2]) process.exit(0);
+const base = new Uint8Array(fs.readFileSync(process.argv[2]));
+const payload = fs.readFileSync('firmware/eco_payload.bin');
+const options = {
+  profile:'safe_max_v3', power_core:true, fine_ui_eco:true, compact_arc2:false,
+  wave3_lz4_all_sprites:false, lossy_preset:'off', keep_languages:engine.ALL_LANG_CODES,
+  qol_wake_catchup_fix:true, qol_auto_sitter:true, qol_sitter_day_pass:true, qol_wake_shift:true,
+  qol_alert_volume:true, qol_telemetry_hud:true, qol_travel_freeze:true, qol_no_sitter_penalty:true,
+  app_totp_vault:true, app_pico8:true, totp_pin_enabled:false, totp_utc_off:-8,
+  totp_accounts:[], p8_cart_blobs:[{name:'Orbit.p8.png',bytes:png}]
+};
+if (process.env.CHECK_MAPS) {
+  options.p8_cart_blobs.push({name:'Buttons.p8',bytes:buttons});
+  options.p8_controls = maps;
+}
+const patch = (rom, extra={}) => engine.patchRom(rom, {...options,...extra}, payload);
+const result = await patch(base);
+assert.ok(Object.values(result.report.safety_audit).every(Boolean));
+console.log(result.report.output_sha256);
+if (process.argv[3]) assert.ok(fs.readFileSync(process.argv[3]).equals(result.patched), 'CLI/web mismatch');
+const addr=0xd20000;
+const occupied=base.slice();
+occupied[addr+4095]=0;
+await assert.rejects(patch(occupied), /unknown or damaged/);
+await assert.rejects(patch(base, {totp_pin_enabled:true,totp_pin:'123'}), /four-digit/);
+await assert.rejects(patch(base, {totp_accounts:Array(9).fill({})}), /account count/);
+const seed=base.slice();
+seed.set(engine.buildTotpVault512({...options,totp_accounts:[{label:'TEST',base32_secret:'JBSWY3DPEHPK3PXP'}]}),addr);
+const preserved=await patch(seed,{totp_pin_enabled:true,totp_pin:'1234',totp_utc_off:2});
+assert.deepEqual(preserved.patched.slice(addr,addr+4096),seed.slice(addr,addr+4096));
+seed[addr+12]^=1;
+await assert.rejects(patch(seed), /unknown or damaged/);
+console.log('Programs sector, preservation, PIN, count and CRC checks passed');

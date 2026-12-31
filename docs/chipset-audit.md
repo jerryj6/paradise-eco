@@ -1,0 +1,75 @@
+# Eco Studio v1.9.0 hardware audit
+
+The original measurements cover the build before cartridge mapping. See [cartridge controls](cartridge-controls.md) for the newer build and test results.
+
+**Software candidate for Neon Planets. Physical validation is open.** No device was connected or written. This audit used a private recovered Wave 3 image with a local save snapshot, the 44,596-byte ARM payload and the local Capybara release library. The emulator source was at a1551e1 with local CPU, battery ADC and display changes. Results apply to this setup. The measurements below refer to the earlier payload.
+
+## Release checks
+
+The final 45,068-byte payload passed the mapped ARM probe. The boot trace recorded 124 register addresses, including 42 unknown addresses and one outside the map. See the [control tests and release checksums](cartridge-controls.md).
+
+1. The bedtime test supplied 23:00 at the original sleep check on a recovered adult Neon save. Stock firmware opened the refusal screen (0x1B). The patched menu opened Connection (0x77), then Download (0x7B). C returned to the planet screen (0x1D). The test checked all nine row flags across both menus. It did not establish physical sleep persistence or complete a serial transfer.
+2. The browser and CLI agreed on all 141 full-size frames in each of four color modes. Before the fix, 64, 198 and 237 pixels changed transparency in high quality, balanced and smallest modes. All four modes now preserve transparency on those frames.
+3. The browser rebuilt a modified backup with a matching original. The exported save matched all 2,977,792 bytes. The desktop file test refused an existing name. The serial simulator preserved a newer live save and rejected a stale plan.
+4. The private cartridge test showed black frames at samples 60, 70 and 80. Samples 90 through 120 showed changing images with 11 colors. This test used direct calls to the runtime. It did not establish level completion or sound support.
+
+Run the following checks with the local files described under Reproduction. The bedtime sequence depends on the adult save and its starting screen.
+
+```sh
+CHECK_DOWNLOAD=1 BASELINE="$BASE" bash scripts/run_chipset_probe.sh "$OUT"
+CHECK_DOWNLOAD=1 bash scripts/run_chipset_probe.sh "$OUT"
+node scripts/test_upgrade.mjs "$BASE" "$OUT"
+node scripts/test_previews.mjs "$BASE" "$LOSSLESS" "$HIFI" "$BALANCED" "$EXTREME"
+```
+
+The four comparison files use the CLI space-compactor profile with all languages and the corresponding color setting. Use a separate output file for each.
+
+## What changed
+
+- Orbit's old PNG carried valid data in nearly uniform navy pixels. The [generator](../scripts/build_orbit.mjs) now packages the original [Lua sample](../examples/Orbit.p8) with a visible label. Every one of the 32,800 encoded bytes matched the earlier PNG. The Studio thumbnail uses the cover, with a Lua indicator for text carts without sprites.
+- Both patchers reject Programs outside the supported Wave 3 layout. PICO-8 requires the detected staging address 0x180013D0. The vault requires the flash entry points, RTC routine and clock buffer. The build synchronizes both patchers' hook offsets and web payload integrity checks.
+- LCD command readiness has a shared 65,536-failed-poll budget across three waits. The transmit word stays in persistent scratch RAM. A failed wake command schedules another attempt. The budget bounds polling iterations, not elapsed time or blocking inside a stock routine.
+- The vault starts empty. A failed read, bad checksum or failed write no longer falls back to sample credentials or reports a successful save. The code restores the caller's interrupt mask and checks all 512 written bytes. Both patchers check the 4 KiB sector at 0xD20000 even without preloaded accounts. PIN and time zone settings alone no longer seed a replacement vault. Preloading accounts can replace a live vault.
+- Invalid dates and out-of-range UTC results show a clock error. A plausible but stale clock can still yield an incorrect code. The four-digit PIN provides limited local access control. Keep a separate recovery method and keep images containing accounts private.
+
+## What Capybara skips or simplifies
+
+The [register comparison](chipset-mmio.csv) records reads, writes and the first instruction address for every unknown or off-map address in the boot window. Both runs used 216 frame budgets of 400,000 instructions, pressing B at 120 and releasing at 126. This gives comparable instruction budgets, not equal wall time or identical frame progress. The baseline touched 132 distinct MMIO addresses, including 47 unknown. The candidate touched 124, including 42 unknown. All 42 were also present in the baseline. Five debug UART0 addresses disappeared, consistent with reclaiming UART0 scratch space. Both made four off-map reads at 0x00010004 from PC 0x486A. The purpose of those reads remains unresolved. The register counts exclude the later directed probes.
+
+| Area | Local source and observed behavior | Remaining physical check |
+| --- | --- | --- |
+| Display SPI and panel | In emulator/mmu/mod.rs, unknown reads default to zero. The display status address 0x4000E00C had 65,789 baseline reads and 250 candidate reads. Writes to 0x4000E01C feed the panel model directly. peripherals/display.rs tracks 0x38/0x39 as a flag and records RGB565 pixels. | Check the real panel after cold boot, dim and wake. Compare busy, data/command, transfer end and tearing-effect timing. Counts alone do not measure power or latency. |
+| Timer and backlight | 0x40002000 and 0x40003000 pages include unmodeled timer accesses. The generic timer dispatch starts at 0x40040000. The payload calls stock timer configuration and apply functions. Its CT2 macro definitions alone do not perform I/O. | Sweep all 16 levels and dim floors under bright and low ambient light. Measure duty, flicker and restoration after sleep. A correct framebuffer cannot establish panel brightness. |
+| DMA, CPU and interrupts | peripherals/dma.rs finishes transfers immediately. cpu/thumb16.rs consumes WFI as a one-step hint in the tested path. cpu/thumb32.rs consumes barrier hints without cache or ordering effects. A separate idle telemetry helper exists. | Confirm interrupt wake, DMA completion and bus contention under audio and full-screen updates. A permanently busy DMA, stopped tick or blocked stock TE wait can hang. Reusing an in-flight framebuffer is unsafe without a proven hardware abort sequence. |
+| Flash and XIP | peripherals/flashctl.rs clears command and DMA busy state immediately. mmu/mod.rs copies bytes directly. peripherals/xip.rs translates addresses. These paths cannot establish NOR erase completion, program timing, wear, brownout behavior or XIP stalls during writes. | Check the actual flash part, erase granularity, latency, XIP resumption, watchdog margin, and full readback on a backed-up test unit. A single-sector erase followed by a write is vulnerable to power loss. |
+| Battery ADC and power | The page named WDT routes 0x4003A004 to peripherals/adc_pile.rs. It clears the start bit on read, schedules IRQ 9 and uses a configurable sample with a 20,000-cycle cadence. This is distinct from the general ADC. The clock-switch routine is stubbed with PLL retained. | Measure battery thresholds, first sample after suspension, conversion delay, low-voltage behavior and current draw. No battery-life estimate follows from these tests. |
+| Clock and sleep | peripherals/snsys.rs moves the comparator on early button wake. Machine::reveil_materiel resets the emulated core. Animation hold counts 2,400 hook calls. Open modal programs can hold dim indefinitely. | Check real RTC drift, early button wake, midnight rollover, deep sleep, long idle in Programs and wake during sound. |
+| GPIO, audio and UART | The boot trace includes unknown accesses on pages 0x40008000, 0x40009000, 0x4000F000 and GPIO 0x40018000–0x4001A000. GPIO samples and buzzer register changes do not reproduce contact bounce, speaker load or serial noise. | Test dial reversals, simultaneous buttons, audio at every level, current transients and UART1 transfers. The separate MyLab card interception in Machine::step is outside this Neon test. |
+| SRAM and game workload | The VM uses a shared 16 KiB decompression area. A compile-time size check and 32 bytes immediately beyond the region passed the Orbit run. The framebuffer was at 0x18013AAA. | Stress concurrent asset loads, interrupts, stack high-water marks, repeated launcher transitions and complex carts. The probe cannot establish exclusive ownership of shared RAM in every scene. |
+
+## Checks on this build
+
+- The ARM payload linked identically at two bases and passed the alignment scan. The native CLI, web engine and scripts embedded in the standalone HTML produced the same 16 MiB image. All seven ROM safety flags passed. The embedded scripts ran in Node. A live browser interaction and a full menu walkthrough on this exact revision remain open.
+- The [ARM probe](../scripts/chipset_probe.rs) booted the firmware and then called linked routines directly. Orbit's yellow ball, playfield and background matched in SRAM and panel VRAM over five input frames. The probe checked 324 timeout combinations, 32 dirty strips, motion hold, two panel idle cycles, ADC suspension and restart, and all three SPI waits with injected stalls. DMA completed after release from 100,000 injected busy responses.
+- Directed vault tests covered an erased vault, failed read, failed erase, failed write, false-success readback, save and reload, damaged CRC, unchanged interrupt mask and unchanged flash outside the sector. The probe uses temporary SRAM for a test vault after Orbit. It does not simulate a power cut or the UI allocator.
+- The calendar test compared 149,136 cases with Python UTC conversion, then exercised invalid dates and the final representable 32-bit second. All 17 Rust tests and the web flash mock suite passed. The earlier compacted and lossy builds were not rerun in this audit.
+
+## Reproduction
+
+Use local private files. Set CAPY_KEY to the key file path and DEPS to the release dependency directory for the matching Capybara build. BASE points to a clean Neon image with a blank vault sector. OUT is a new private path. These commands do not access a serial device.
+
+```sh
+export PATH="$HOME/.rustup/toolchains/1.90.0-aarch64-apple-darwin/bin:$PATH"
+bash firmware/build_payload.sh
+node scripts/build_single_html.mjs
+cargo build --offline --release -p paradise-cli
+cargo test --offline --release -p paradise-core -p paradise-cli
+node scripts/test_web_flash.mjs
+python3 scripts/test_vault_clock.py
+./target/release/paradise-eco patch "$BASE" -o "$OUT" --profile safe-max-v3 --no-compact --qol-balanced --qol-no-sitter-penalty --app-totp --app-pico8 --p8-cart dist/Orbit.p8.png --json
+node scripts/test_programs.mjs "$BASE" "$OUT"
+BASELINE="$BASE" bash scripts/run_chipset_probe.sh "$OUT"
+bash scripts/run_chipset_probe.sh "$OUT"
+```
+
+Payload SHA-256 `13c6c842723fabc85eea0594e3d222b6c90b594b91b75604069098d8dea1b100`. Standalone HTML SHA-256 `db72d9a1e4c8897d18dcb9266bc2829fda88ef8d9e002a1e84b0e94c15be8a74`. The private test output SHA-256 was `e249c4d3421a7d18d7a6bdeb1fff796589fd5a37a347530cec02a3bd5fc0fda7` and depends on the input save.

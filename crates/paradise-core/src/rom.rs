@@ -39,6 +39,10 @@ pub enum EcoError {
     InvalidLanguage(String),
     #[error("UART error: {0}")]
     Uart(String),
+    #[error("PICO-8 error: {0}")]
+    Pico8(String),
+    #[error("2FA error: {0}")]
+    Totp(String),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

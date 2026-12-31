@@ -1,6 +1,8 @@
 pub mod arc2;
+pub mod deflate;
 pub mod locale;
 pub mod patcher;
+pub mod pico8;
 pub mod rom;
 pub mod signatures;
 #[cfg(feature = "uart")]

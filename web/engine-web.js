@@ -73,45 +73,66 @@
   const OFF_FN_FREE = 0x334;
   const OFF_FN_IS_EV_REQUESTED = 0x338;
   const OFF_FN_IS_EV_PENDING = 0x33C;
+  const OFF_FN_LZ4_DECOMPRESS = 0x340;
+  const OFF_APPS_FLAGS = 0x344;
+  const OFF_TOTP_PIN_HASH = 0x348;
+  const OFF_TOTP_UTC_OFF = 0x34C;
+  const OFF_SETTINGS_MENU_TABLE_EXT = 0x3F8;
+  const OFF_FN_STR_LOOKUP_LANG = 0x434;
+  const OFF_FN_FLASH_READ = 0x438;
+  const OFF_FN_FLASH_ERASE = 0x43C;
+  const OFF_FN_FLASH_WRITE = 0x440;
+  const OFF_P8_BANK_VA = 0x444;
+  const OFF_REG_LZ4_STAGE_BUF = 0x448;
+  const OFF_TOTP_VAULT_FLASH_ADDR = 0x44C;
+  const OFF_TOTP_PIN_ENABLED = 0x450;
+  const TOTP_VAULT_FLASH_ADDR = 0x00D20000;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 956;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1036;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1624;
-  const OFF_V2_W1_DMA_START_DIRTY = 1642;
-  const OFF_V2_IDLE_DIM_HOOK = 1762;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2132;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 2398;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 2486;
-  const OFF_V2_BL_SET = 2632;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 2694;
-  const OFF_V2_AUDIO_SET = 2712;
-  const OFF_V2_BOOT_APPLY_SOUND = 2768;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 2888;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3038;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3080;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3312;
-  const OFF_V2_SOUND_INIT_HOOK = 3776;
-  const OFF_V2_SOUND_UPDATE_HOOK = 3840;
-  const OFF_V2_SOUND_DRAW_HOOK = 4116;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 4466;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 4594;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 4634;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 4752;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 4848;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 4900;
-  const OFF_V2_QOL_TICK_HOOK = 5004;
-  const OFF_V2_QOL_ROLLOVER_HOOK = 5594;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 5632;
-  const OFF_V2_OEM_MENU_STR_HOOK = 6476;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 7544;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 7732;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 8252;
+  const OFF_V2_DMA_START_GUARD = 1244;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1324;
+  const OFF_V2_W1_DMA_BUSY_WFI = 1952;
+  const OFF_V2_W1_DMA_START_DIRTY = 1970;
+  const OFF_V2_IDLE_DIM_HOOK = 2090;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2638;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 2904;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 2992;
+  const OFF_V2_BL_SET = 3138;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 3200;
+  const OFF_V2_AUDIO_SET = 3218;
+  const OFF_V2_BOOT_APPLY_SOUND = 3274;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3436;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3586;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3628;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3860;
+  const OFF_V2_NIGHT_MENU = 21212;
+  const OFF_V2_SOUND_INIT_HOOK = 4324;
+  const OFF_V2_SOUND_UPDATE_HOOK = 4388;
+  const OFF_V2_SOUND_DRAW_HOOK = 4664;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5014;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5142;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5182;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5300;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 5396;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5448;
+  const OFF_V2_QOL_TICK_HOOK = 5552;
+  const OFF_V2_QOL_ROLLOVER_HOOK = 6142;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6180;
+  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7024;
+  const OFF_V2_OEM_MENU_STR_HOOK = 7468;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 8474;
+  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 8700;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 11176;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 14596;
 
-  const ECO_PAYLOAD_EXPECTED_LEN = 10376;
+  const ECO_PAYLOAD_EXPECTED_LEN = 45068;
   const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
-  const ECO_PAYLOAD_EXPECTED_VER = 10;
-  const ECO_PAYLOAD_EXPECTED_SHA256 = 'b38262c45ac40179db996b7378dab094e4874f553de1234e038c752720f5d3a2';
+  const ECO_PAYLOAD_EXPECTED_VER = 12;
+  const ECO_PAYLOAD_EXPECTED_SHA256 = '19d2613ec98cc78d55a59371f658809968e5ad724f5d96b8bc814fb66dd37506';
+
+  const APP_F_DEFLATE_CODEC = 1 << 0;
+  const APP_F_TOTP_VAULT = 1 << 1;
+  const APP_F_PICO8 = 1 << 2;
 
   const QOL_F_WAKE_FIX = 1 << 0;
   const QOL_F_AUTO_SITTER = 1 << 1;
@@ -174,7 +195,7 @@
       return cachedPayload;
     }
     let lastIntegrityErr = null;
-    for (const url of ['./assets/eco_payload.bin?v=1.6.1', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    for (const url of ['./assets/eco_payload.bin?v=1.9.0', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -713,7 +734,406 @@
     return out;
   }
 
+  const DEFLATE_MAGIC_0 = 0x00;
+  const DEFLATE_MAGIC_1 = 0xDF;
+  const DEF_LEN_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+  const DEF_LEN_EXTRA = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  const DEF_DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+  const DEF_DIST_EXTRA = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  const DEF_CL_ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+
+  function defLenToSym(l) {
+    for (let i = 28; i >= 0; i--) {
+      if (l >= DEF_LEN_BASE[i]) return [257 + i, DEF_LEN_EXTRA[i], l - DEF_LEN_BASE[i]];
+    }
+    return [257, 0, 0];
+  }
+  function defDistToSym(d) {
+    for (let i = 29; i >= 0; i--) {
+      if (d >= DEF_DIST_BASE[i]) return [i, DEF_DIST_EXTRA[i], d - DEF_DIST_BASE[i]];
+    }
+    return [0, 0, 0];
+  }
+  function defBuildCodeLengths(freqs, maxBits) {
+    const lens = new Uint8Array(freqs.length);
+    const syms = [];
+    for (let i = 0; i < freqs.length; i++) if (freqs[i] > 0) syms.push([freqs[i], i]);
+    if (syms.length === 0) return lens;
+    if (syms.length === 1) { lens[syms[0][1]] = 1; return lens; }
+    syms.sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+    const pw = [], psym = [], pl = [], pr = [], pcnt = [], pms = [];
+    const leafIds = [];
+    for (const [f, s] of syms) {
+      const id = pw.length;
+      pw.push(f); psym.push(s); pl.push(-1); pr.push(-1); pcnt.push(1); pms.push(s);
+      leafIds.push(id);
+    }
+    let prev = [];
+    for (let lvl = 0; lvl < maxBits; lvl++) {
+      const cur = leafIds.slice();
+      for (let k = 0; k + 1 < prev.length; k += 2) {
+        const a = prev[k], b = prev[k + 1];
+        const id = pw.length;
+        pw.push(Math.min(0xFFFFFFFF, pw[a] + pw[b]));
+        psym.push(-1); pl.push(a); pr.push(b);
+        pcnt.push(Math.min(65535, pcnt[a] + pcnt[b]));
+        pms.push(pms[a] < pms[b] ? pms[a] : pms[b]);
+        cur.push(id);
+      }
+      cur.sort((a, b) => (pw[a] - pw[b]) || (pcnt[a] - pcnt[b]) || (pms[a] - pms[b]));
+      prev = cur;
+    }
+    const need = 2 * syms.length - 2;
+    const stack = [];
+    for (let i = 0; i < need; i++) {
+      stack.push(prev[i]);
+      while (stack.length > 0) {
+        const u = stack.pop();
+        if (psym[u] >= 0) lens[psym[u]]++;
+        else { stack.push(pl[u]); stack.push(pr[u]); }
+      }
+    }
+    return lens;
+  }
+  function defCanonicalCodes(lens) {
+    let maxB = 0;
+    for (let i = 0; i < lens.length; i++) if (lens[i] > maxB) maxB = lens[i];
+    const blCnt = new Uint16Array(maxB + 1);
+    for (let i = 0; i < lens.length; i++) if (lens[i] > 0) blCnt[lens[i]]++;
+    const nextCode = new Uint16Array(maxB + 1);
+    let code = 0;
+    for (let bits = 1; bits <= maxB; bits++) {
+      code = (code + blCnt[bits - 1]) << 1;
+      nextCode[bits] = code;
+    }
+    const codes = new Uint16Array(lens.length);
+    for (let i = 0; i < lens.length; i++) {
+      const l = lens[i];
+      if (l > 0) {
+        let c = nextCode[l]++;
+        let rev = 0;
+        for (let b = 0; b < l; b++) { rev = (rev << 1) | (c & 1); c >>= 1; }
+        codes[i] = rev;
+      }
+    }
+    return codes;
+  }
+  function defHash3(src, p) {
+    const v = (Math.imul(src[p], 2654435761) ^ (src[p + 1] << 8) ^ (src[p + 2] << 16)) >>> 0;
+    return (v >>> 20) & 0xFFF;
+  }
+  function defBuildHashChains(src) {
+    const n = src.length;
+    const head = new Int32Array(4096).fill(-1);
+    const prev = new Int32Array(n).fill(-1);
+    if (n < 3) return prev;
+    for (let i = 0; i <= n - 3; i++) {
+      const h = defHash3(src, i);
+      prev[i] = head[h];
+      head[h] = i;
+    }
+    return prev;
+  }
+  function defLz77Lazy(src, prev) {
+    const n = src.length;
+    const tokens = [];
+    const findBest = (pos) => {
+      if (pos + 3 > n) return [0, 0];
+      const lim = pos > 16384 ? pos - 16384 : 0;
+      const mlim = Math.min(258, n - pos);
+      let bestL = 0, bestD = 0, cur = prev[pos], steps = 0;
+      while (cur >= lim && steps < 48) {
+        if (src[cur + bestL] === src[pos + bestL] && src[cur] === src[pos] && src[cur + 1] === src[pos + 1] && src[cur + 2] === src[pos + 2]) {
+          let l = 3;
+          while (l < mlim && src[cur + l] === src[pos + l]) l++;
+          if (l > bestL) { bestL = l; bestD = pos - cur; if (bestL === mlim) break; }
+        }
+        cur = prev[cur];
+        steps++;
+      }
+      return [bestL, bestD];
+    };
+    let i = 0;
+    while (i < n) {
+      const [bl, bd] = findBest(i);
+      if (bl >= 3) {
+        if (bl < 128 && i + 1 < n) {
+          const [nl] = findBest(i + 1);
+          if (nl > bl + 1) { tokens.push(src[i]); i++; continue; }
+        }
+        tokens.push((bl << 16) | bd);
+        i += bl;
+      } else {
+        tokens.push(src[i]);
+        i++;
+      }
+    }
+    return tokens;
+  }
+  function defLz77DpWithCosts(src, prev, litCost, dstCost) {
+    const n = src.length;
+    if (n === 0) return [];
+    const lenBits = new Uint16Array(259);
+    for (let l = 3; l <= 258; l++) {
+      const [sym, ex] = defLenToSym(l);
+      lenBits[l] = litCost[sym] + ex;
+    }
+    const dp = new Uint32Array(n + 1).fill(0x3FFFFFFF);
+    const chLen = new Uint16Array(n);
+    const chDist = new Uint16Array(n);
+    dp[n] = 0;
+    for (let i = n - 1; i >= 0; i--) {
+      let bestC = litCost[src[i]] + dp[i + 1];
+      let bestL = 0, bestD = 0;
+      if (i + 3 <= n) {
+        const lim = i > 16384 ? i - 16384 : 0;
+        const mlim = Math.min(258, n - i);
+        let cur = prev[i], steps = 0, maxSeen = 0;
+        while (cur >= lim && steps < 48) {
+          if (src[cur] === src[i] && src[cur + 1] === src[i + 1] && src[cur + 2] === src[i + 2]) {
+            let ml = 3;
+            while (ml < mlim && src[cur + ml] === src[i + ml]) ml++;
+            if (ml > maxSeen) {
+              const dist = i - cur;
+              const [dsym, dex] = defDistToSym(dist);
+              const dc = dstCost[dsym] + dex;
+              const startL = Math.max(maxSeen + 1, 3);
+              for (let l = startL; l <= ml; l++) {
+                const c = lenBits[l] + dc + dp[i + l];
+                if (c < bestC) { bestC = c; bestL = l; bestD = dist; }
+              }
+              maxSeen = ml;
+              if (maxSeen === mlim) break;
+            }
+          }
+          cur = prev[cur];
+          steps++;
+        }
+      }
+      dp[i] = bestC;
+      chLen[i] = bestL;
+      chDist[i] = bestD;
+    }
+    const tokens = [];
+    for (let p = 0; p < n; ) {
+      if (chLen[p] >= 3) { tokens.push((chLen[p] << 16) | chDist[p]); p += chLen[p]; }
+      else { tokens.push(src[p]); p++; }
+    }
+    return tokens;
+  }
+  function defEncodeTokens(tokens) {
+    const litFreq = new Uint32Array(286);
+    const dstFreq = new Uint32Array(30);
+    litFreq[256] = 1;
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t < 256) litFreq[t]++;
+      else {
+        const [ls] = defLenToSym(t >>> 16);
+        const [ds] = defDistToSym(t & 0xFFFF);
+        litFreq[ls]++;
+        dstFreq[ds]++;
+      }
+    }
+    let hasDst = false;
+    for (let i = 0; i < 30; i++) if (dstFreq[i] > 0) { hasDst = true; break; }
+    if (!hasDst) dstFreq[0] = 1;
+
+    const makeBw = () => {
+      const buf = [];
+      let acc = 0, nb = 0;
+      return {
+        put(val, bits) {
+          acc |= (val << nb);
+          nb += bits;
+          while (nb >= 8) { buf.push(acc & 0xFF); acc >>>= 8; nb -= 8; }
+        },
+        finish() {
+          if (nb > 0) buf.push(acc & 0xFF);
+          return Uint8Array.from(buf);
+        },
+      };
+    };
+
+    const fixLl = new Uint8Array(288);
+    fixLl.fill(8, 0, 144); fixLl.fill(9, 144, 256); fixLl.fill(7, 256, 280); fixLl.fill(8, 280, 288);
+    const fixDl = new Uint8Array(30).fill(5);
+    const fixLc = defCanonicalCodes(fixLl);
+    const fixDc = defCanonicalCodes(fixDl);
+    const bwFix = makeBw();
+    bwFix.put(1, 1); bwFix.put(1, 2);
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t < 256) bwFix.put(fixLc[t], fixLl[t]);
+      else {
+        const [ls, le, lv] = defLenToSym(t >>> 16);
+        const [ds, de, dv] = defDistToSym(t & 0xFFFF);
+        bwFix.put(fixLc[ls], fixLl[ls]);
+        if (le) bwFix.put(lv, le);
+        bwFix.put(fixDc[ds], fixDl[ds]);
+        if (de) bwFix.put(dv, de);
+      }
+    }
+    bwFix.put(fixLc[256], fixLl[256]);
+    const outFix = bwFix.finish();
+
+    const llLens = defBuildCodeLengths(litFreq, 15);
+    const dlLens = defBuildCodeLengths(dstFreq, 15);
+    let hlit = 286; while (hlit > 257 && llLens[hlit - 1] === 0) hlit--;
+    let hdist = 30; while (hdist > 1 && dlLens[hdist - 1] === 0) hdist--;
+    const comb = new Uint8Array(hlit + hdist);
+    comb.set(llLens.subarray(0, hlit), 0);
+    comb.set(dlLens.subarray(0, hdist), hlit);
+    const rle = [];
+    for (let i = 0; i < comb.length; ) {
+      const v = comb[i];
+      let j = i + 1; while (j < comb.length && comb[j] === v) j++;
+      let cnt = j - i;
+      if (v === 0) {
+        while (cnt >= 11) { const take = Math.min(cnt, 138); rle.push([18, 7, take - 11]); cnt -= take; }
+        if (cnt >= 3) { rle.push([17, 3, cnt - 3]); cnt = 0; }
+        while (cnt > 0) { rle.push([0, 0, 0]); cnt--; }
+      } else {
+        rle.push([v, 0, 0]); cnt--;
+        while (cnt >= 3) { const take = Math.min(cnt, 6); rle.push([16, 2, take - 3]); cnt -= take; }
+        while (cnt > 0) { rle.push([v, 0, 0]); cnt--; }
+      }
+      i = j;
+    }
+    const clFreq = new Uint32Array(19);
+    for (const [s] of rle) clFreq[s]++;
+    const clLens = defBuildCodeLengths(clFreq, 7);
+    let hclen = 19; while (hclen > 4 && clLens[DEF_CL_ORDER[hclen - 1]] === 0) hclen--;
+    const clCodes = defCanonicalCodes(clLens);
+    const llCodes = defCanonicalCodes(llLens);
+    const dlCodes = defCanonicalCodes(dlLens);
+    const bwDyn = makeBw();
+    bwDyn.put(1, 1); bwDyn.put(2, 2);
+    bwDyn.put(hlit - 257, 5); bwDyn.put(hdist - 1, 5); bwDyn.put(hclen - 4, 4);
+    for (let k = 0; k < hclen; k++) bwDyn.put(clLens[DEF_CL_ORDER[k]], 3);
+    for (const [s, eb, ev] of rle) { bwDyn.put(clCodes[s], clLens[s]); if (eb) bwDyn.put(ev, eb); }
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t < 256) bwDyn.put(llCodes[t], llLens[t]);
+      else {
+        const [ls, le, lv] = defLenToSym(t >>> 16);
+        const [ds, de, dv] = defDistToSym(t & 0xFFFF);
+        bwDyn.put(llCodes[ls], llLens[ls]);
+        if (le) bwDyn.put(lv, le);
+        bwDyn.put(dlCodes[ds], dlLens[ds]);
+        if (de) bwDyn.put(dv, de);
+      }
+    }
+    bwDyn.put(llCodes[256], llLens[256]);
+    const outDyn = bwDyn.finish();
+
+    const litC = new Uint8Array(286).fill(15);
+    const dstC = new Uint8Array(30).fill(15);
+    for (let i = 0; i < 286; i++) if (llLens[i] > 0) litC[i] = llLens[i];
+    for (let i = 0; i < 30; i++) if (dlLens[i] > 0) dstC[i] = dlLens[i];
+    return [outDyn.length < outFix.length ? outDyn : outFix, litC, dstC];
+  }
+  function encodeDeflateFrame(src, xorKey) {
+    const prev = defBuildHashChains(src);
+    const tok1 = defLz77Lazy(src, prev);
+    const [enc1, litC, dstC] = defEncodeTokens(tok1);
+    const tok2 = defLz77DpWithCosts(src, prev, litC, dstC);
+    const [enc2] = defEncodeTokens(tok2);
+    const rawDef = enc2.length < enc1.length ? enc2 : enc1;
+    const out = new Uint8Array(2 + rawDef.length);
+    out[0] = DEFLATE_MAGIC_0 ^ xorKey;
+    out[1] = DEFLATE_MAGIC_1 ^ xorKey;
+    for (let i = 0; i < rawDef.length; i++) out[2 + i] = rawDef[i] ^ xorKey;
+    return out;
+  }
+  function decodeDeflateFrame(comp, xorKey) {
+    const src = new Uint8Array(comp.length - 2);
+    for (let i = 0; i < src.length; i++) src[i] = comp[2 + i] ^ xorKey;
+    let pos = 0, buf = 0, nb = 0;
+    const getBits = (n) => {
+      while (nb < n) { if (pos >= src.length) throw new Error('Truncated Deflate'); buf |= src[pos++] << nb; nb += 8; }
+      const v = buf & ((1 << n) - 1); buf >>>= n; nb -= n; return v;
+    };
+    const buildTree = (lens) => {
+      const cnt = new Uint16Array(16);
+      for (let i = 0; i < lens.length; i++) cnt[lens[i]]++;
+      cnt[0] = 0;
+      const offs = new Uint16Array(16);
+      let sum = 0;
+      for (let i = 0; i < 16; i++) { offs[i] = sum; sum += cnt[i]; }
+      const sym = new Uint16Array(sum);
+      for (let i = 0; i < lens.length; i++) if (lens[i] > 0) sym[offs[lens[i]]++] = i;
+      return [cnt, sym];
+    };
+    const decSym = (cnt, sym) => {
+      let code = 0, first = 0, idx = 0;
+      for (let len = 1; len <= 15; len++) {
+        if (nb === 0) { if (pos >= src.length) throw new Error('Truncated Deflate sym'); buf = src[pos++]; nb = 8; }
+        code |= (buf & 1); buf >>>= 1; nb--;
+        const c = cnt[len];
+        if (code - c < first) return sym[idx + (code - first)];
+        idx += c; first = (first + c) << 1; code <<= 1;
+      }
+      throw new Error('Bad Deflate Huffman');
+    };
+    const out = [];
+    let bfinal = 0;
+    while (!bfinal) {
+      bfinal = getBits(1);
+      const btype = getBits(2);
+      if (btype === 0) {
+        buf = 0; nb = 0;
+        const len = src[pos] | (src[pos + 1] << 8); pos += 4;
+        for (let k = 0; k < len; k++) out.push(src[pos++]);
+        continue;
+      }
+      let lt, dt;
+      if (btype === 1) {
+        const ll = new Uint8Array(288); ll.fill(8, 0, 144); ll.fill(9, 144, 256); ll.fill(7, 256, 280); ll.fill(8, 280, 288);
+        lt = buildTree(ll); dt = buildTree(new Uint8Array(32).fill(5));
+      } else {
+        const hlit = getBits(5) + 257, hdist = getBits(5) + 1, hclen = getBits(4) + 4;
+        const cl = new Uint8Array(19);
+        for (let k = 0; k < hclen; k++) cl[DEF_CL_ORDER[k]] = getBits(3);
+        const ct = buildTree(cl);
+        const lens = [];
+        while (lens.length < hlit + hdist) {
+          const s = decSym(ct[0], ct[1]);
+          if (s < 16) lens.push(s);
+          else if (s === 16) { const pv = lens[lens.length - 1], c = getBits(2) + 3; for (let k = 0; k < c; k++) lens.push(pv); }
+          else if (s === 17) { const c = getBits(3) + 3; for (let k = 0; k < c; k++) lens.push(0); }
+          else { const c = getBits(7) + 11; for (let k = 0; k < c; k++) lens.push(0); }
+        }
+        lt = buildTree(lens.slice(0, hlit)); dt = buildTree(lens.slice(hlit, hlit + hdist));
+      }
+      for (;;) {
+        const s = decSym(lt[0], lt[1]);
+        if (s < 256) out.push(s);
+        else if (s === 256) break;
+        else {
+          const li = s - 257;
+          let mlen = DEF_LEN_BASE[li] + (DEF_LEN_EXTRA[li] ? getBits(DEF_LEN_EXTRA[li]) : 0);
+          const di = decSym(dt[0], dt[1]);
+          let dist = DEF_DIST_BASE[di] + (DEF_DIST_EXTRA[di] ? getBits(DEF_DIST_EXTRA[di]) : 0);
+          for (let k = 0; k < mlen; k++) out.push(out[out.length - dist]);
+        }
+      }
+    }
+    return Uint8Array.from(out);
+  }
+  function encodeW3Frame(raw, xorKey, enableDeflate) {
+    const lz = encodeLz4HC(raw, xorKey);
+    if (enableDeflate && raw.length >= 16) {
+      const df = encodeDeflateFrame(raw, xorKey);
+      if (df.length < lz.length) return df;
+    }
+    return lz;
+  }
+
   function decodeLz4Block(comp, xorKey) {
+    if (comp.length >= 3 && (comp[0] ^ xorKey) === DEFLATE_MAGIC_0 && (comp[1] ^ xorKey) === DEFLATE_MAGIC_1) {
+      return decodeDeflateFrame(comp, xorKey);
+    }
     const n = comp.length;
     const d = new Uint8Array(n);
     for (let i = 0; i < n; i++) d[i] = comp[i] ^ xorKey;
@@ -1001,7 +1421,7 @@
     return out;
   }
 
-  function repackLz4Frames(blob, newB5, newPalU16, rawFrames) {
+  function repackLz4Frames(blob, newB5, newPalU16, rawFrames, enableDeflate) {
     const fr = rawFrames.length;
     const ftblSz = fr * 8;
     const origDoff = rd32(blob, 20);
@@ -1013,7 +1433,7 @@
     const seen = new BytesMap();
 
     for (let f = 0; f < fr; f++) {
-      const enc = encodeLz4HC(rawFrames[f], 0x53);
+      const enc = encodeW3Frame(rawFrames[f], 0x53, enableDeflate);
       const hit = seen.get(enc);
       if (hit) {
         wr32(ftbl, f * 8, hit[0]);
@@ -1051,7 +1471,7 @@
     return out;
   }
 
-  function reencodeLz4SpriteOpt(blob) {
+  function reencodeLz4SpriteOpt(blob, enableDeflate) {
     if (blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
     const fr = rd16(blob, 6);
     const datOff = rd32(blob, 20);
@@ -1071,11 +1491,11 @@
       }
       raws[f] = raw;
     }
-    const cand = repackLz4Frames(blob, blob[5], null, raws);
+    const cand = repackLz4Frames(blob, blob[5], null, raws, enableDeflate);
     return cand.length < blob.length ? cand : blob;
   }
 
-  function tryLosslessBitdepthDrop(blob) {
+  function tryLosslessBitdepthDrop(blob, enableDeflate) {
     if (blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
     const b5 = blob[5];
     if (b5 !== 2 && b5 !== 3) return blob;
@@ -1121,7 +1541,7 @@
         }
         nraws[f] = packed;
       }
-      const cand = repackLz4Frames(blob, 2, npal, nraws);
+      const cand = repackLz4Frames(blob, 2, npal, nraws, enableDeflate);
       return cand.length < blob.length ? cand : blob;
     }
 
@@ -1154,11 +1574,11 @@
       }
       nraws[f] = packed;
     }
-    const cand = repackLz4Frames(blob, 1, npal, nraws);
+    const cand = repackLz4Frames(blob, 1, npal, nraws, enableDeflate);
     return cand.length < blob.length ? cand : blob;
   }
 
-  function tryRdLossySprite(blob, preset) {
+  function tryRdLossySprite(blob, preset, enableDeflate) {
     const mseLimit = LOSSY_MSE_LIMIT_X1000[preset] || 0;
     if (!mseLimit || blob.length < 24 || (blob[4] & 0x08) === 0) return blob;
     const b5 = blob[5];
@@ -1210,8 +1630,9 @@
       let sse = 0n;
       for (let idx = 1; idx < expectedPal; idx++) {
         if (!hist[idx]) continue;
-        let bestJ = 0, bestD2 = 0x7FFFFFFF;
-        for (let j = 0; j < npalRgb.length; j++) {
+        // Solid pixels cannot use the transparent palette slot.
+        let bestJ = 1, bestD2 = 0x7FFFFFFF;
+        for (let j = 1; j < npalRgb.length; j++) {
           const d2 = percDist2(palRgb[idx], npalRgb[j]);
           if (d2 < bestD2) { bestD2 = d2; bestJ = j; }
         }
@@ -1257,7 +1678,7 @@
           nraws[f] = out;
         }
       }
-      const cand = repackLz4Frames(blob, nb5, npalFull, nraws);
+      const cand = repackLz4Frames(blob, nb5, npalFull, nraws, enableDeflate);
       if (cand.length < best.length) best = cand;
     }
     return best;
@@ -1392,7 +1813,7 @@
     return out;
   }
 
-  function optimizeSpriteToLz4(blob) {
+  function optimizeSpriteToLz4(blob, enableDeflate) {
     if (blob.length < 24) return blob;
     const b4 = blob[4];
     if ((b4 & 0x08) !== 0 || (b4 & 0x20) === 0) return blob;
@@ -1418,7 +1839,7 @@
       if (datOff + foff + flen > blob.length) return blob;
       const origComp = blob.subarray(datOff + foff, datOff + foff + flen);
       const raw = decodeRle8(origComp, stride, 0x53);
-      const enc = encodeLz4HC(raw, 0x53);
+      const enc = encodeW3Frame(raw, 0x53, enableDeflate);
       const hit = seen.get(enc);
       if (hit) {
         wr32(ftbl, f * 8, hit[0]);
@@ -1472,7 +1893,7 @@
     return groups;
   }
 
-  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, lossyPreset, fontKeepSets) {
+  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, enableDeflateSprites, lossyPreset, fontKeepSets) {
     const offs = readSpriteOffsets(sec1);
     const nSpr = offs.length;
     const firstOff = nSpr * 4;
@@ -1517,7 +1938,7 @@
         const isW3 = working.length >= 5 && (working[4] & 0x08) !== 0;
         if (isW3) {
           const d = dedupLz4Sprite(working);
-          const opt = !isFont ? reencodeLz4SpriteOpt(d) : d;
+          const opt = !isFont ? reencodeLz4SpriteOpt(d, false) : d;
           const chosen = opt.length < d.length ? opt : d;
           if (chosen.length < working.length) {
             lz4BytesSaved += working.length - chosen.length;
@@ -1528,7 +1949,7 @@
           const best = rleOpt.length < working.length ? rleOpt : working;
           const rleGain = working.length - best.length;
           if (sec1HasLz4 && (!isChar || enableWave3Lz4Chars)) {
-            const lz4Opt = optimizeSpriteToLz4(working);
+            const lz4Opt = optimizeSpriteToLz4(working, false);
             if (lz4Opt.length < best.length) {
               lz4BytesSaved += best.length - lz4Opt.length;
               rleBytesSaved += rleGain;
@@ -1544,17 +1965,25 @@
         }
 
         if (sec1HasLz4 && !isChar && !isFont && working.length >= 24 && (working[4] & 0x08) !== 0) {
-          const bd = tryLosslessBitdepthDrop(working);
+          const bd = tryLosslessBitdepthDrop(working, false);
           if (bd.length < working.length) {
             bitdropBytesSaved += working.length - bd.length;
             working = bd;
           }
           if (effLossy !== 'off') {
-            const lo = tryRdLossySprite(working, effLossy);
+            const lo = tryRdLossySprite(working, effLossy, false);
             if (lo.length < working.length) {
               lossyBytesSaved += working.length - lo.length;
               working = lo;
             }
+          }
+        }
+
+        if (enableDeflateSprites && sec1HasLz4 && working.length >= 24 && (working[4] & 0x08) !== 0) {
+          const df = reencodeLz4SpriteOpt(working, true);
+          if (df.length < working.length) {
+            lz4BytesSaved += working.length - df.length;
+            working = df;
           }
         }
       }
@@ -2197,6 +2626,68 @@
     }
 
     const qol = resolveQolSymbols(xip, saveBase, fn_sfx_play);
+    // Wave-3 LZ4_decompress_safe XIP veneer & callers (`mov.w r3, #0x4000; ... b.w <veneer>`)
+    let lz4_call_plain_va = 0, lz4_call_xor_va = 0, fn_lz4_decompress = 0;
+    {
+      const calls = [];
+      for (let o = 0; o + 16 <= xip.length; o += 2) {
+        if (rd16(xip, o) === 0xF44F && rd16(xip, o + 2) === 0x4380) {
+          for (let delta = 4; delta <= 14; delta += 2) {
+            const bVa = (XIP_VA_BASE + o + delta) >>> 0;
+            const veneer = decodeT32Branch(xip, bVa);
+            if (veneer && veneer >= XIP_VA_BASE) {
+              const voff = veneer - XIP_VA_BASE;
+              if (voff + 10 <= xip.length && rd16(xip, voff + 8) === 0x4760) {
+                const target = decodeMovwMovt(xip, veneer);
+                if (target !== null && target < 0x10000 && (target & 1) === 1) {
+                  calls.push([bVa, target >>> 0]);
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (calls.length >= 2 && calls[0][1] === calls[1][1] && (calls[0][1] & 1) === 1) {
+        lz4_call_plain_va = calls[0][0];
+        lz4_call_xor_va = calls[1][0];
+        fn_lz4_decompress = calls[0][1];
+      }
+    }
+    // v1.9.0: fn_str_lookup inner BL (Sitter 0 GP & PROGRAMS title), PRAM SPI flash veneers, & LZ4 staging RAM
+    let str_lookup_inner_bl = 0, fn_str_lookup_lang = 0;
+    if (fn_str_lookup) {
+      for (let d = 0; d < 32; d += 2) {
+        const va = (fn_str_lookup + d) >>> 0;
+        const tgt = decodeT32Bl(xip, va);
+        if (tgt && tgt > fn_str_lookup && tgt < fn_str_lookup + 0x100) {
+          str_lookup_inner_bl = va; fn_str_lookup_lang = tgt; break;
+        }
+      }
+    }
+    let reg_lz4_stage_buf = 0;
+    if (lz4_call_plain_va) {
+      for (let va = (lz4_call_plain_va - 0x60) >>> 0; va + 8 <= lz4_call_plain_va; va = (va + 2) >>> 0) {
+        const addr = decodeMovwMovt(xip, va);
+        if (addr !== null && addr >= 0x18000800 && addr < 0x18010000) { reg_lz4_stage_buf = addr >>> 0; break; }
+      }
+    }
+    let fn_flash_read = 0, fn_flash_erase = 0, fn_flash_write = 0;
+    if (fn_save_flash >= XIP_VA_BASE) {
+      const sfOff = fn_save_flash - XIP_VA_BASE;
+      if (sfOff + 10 <= xip.length && rd16(xip, sfOff + 8) === 0x4760 && decodeMovwMovt(xip, fn_save_flash) === 0x8FCD) {
+        const lo = Math.max(0, sfOff - 0x200), hi = Math.min(xip.length - 10, sfOff + 0x400);
+        for (let o = lo; o <= hi; o += 2) {
+          if (rd16(xip, o + 8) === 0x4760) {
+            const vva = (XIP_VA_BASE + o) >>> 0;
+            const tgt = decodeMovwMovt(xip, vva);
+            if (tgt === 0x3B7D) fn_flash_read = vva;
+            else if (tgt === 0x3919) fn_flash_erase = vva;
+            else if (tgt === 0x3D91) fn_flash_write = vva;
+          }
+        }
+      }
+    }
     const wave = pram_main_mode ? 'Wave1' : (stock_bl_max_duty >= 310 ? 'Wave3' : 'Wave2');
     return {
       wave, is_mylab: false, xip_file_start: XIP_FILE_START,
@@ -2210,7 +2701,9 @@
       fn_substate_set, fn_scene_draw, fn_spr_clear_all, fn_spr_spawn, fn_dma_busy, fn_dma_busy_inner, fn_dma_start,
       fn_te_wait, fn_audio_step, fn_save_flash, fn_spi_ready, fn_spi_reconf, fn_spi_tx, fn_gpio_set,
       fn_set_next_scene, fn_menu_get_item, fn_menu_create, fn_menu_set_cursor, fn_menu_poll,
-      fn_menu_is_ok, fn_str_lookup, fn_malloc, fn_free, render_page_str_bl, fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end,
+      fn_menu_is_ok, fn_str_lookup, str_lookup_inner_bl, fn_str_lookup_lang,
+      fn_flash_read, fn_flash_erase, fn_flash_write, reg_lz4_stage_buf,
+      fn_malloc, fn_free, render_page_str_bl, fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end,
       main_adc_call, dma_clear_entry, te_wait_loop1_nop, fb_clear_rgb, fb_layer0, fb_layer0_ret, fb_layer1,
       uart0_bx_lr_sites, uart0_printf_sites, boot_printf_va, dial_systick_va, audio_systick_va, idle_epilogue_va,
       idle_timeouts_va, fn_bl_set, fn_bl_on_ubfx, boot_contrast_site, boot_contrast_sound_combined: false,
@@ -2220,6 +2713,7 @@
       set_item_sel_patch: [set_item_sel_va, set_item_sel_end, set_item_sel_branch],
       set_switch_tail_patch: [set_switch_tail_va, (set_switch_tail_va + 12) >>> 0, set_switch_exit],
       set_ui_draw,
+      lz4_call_plain_va, lz4_call_xor_va, fn_lz4_decompress,
       qol,
     };
   }
@@ -2559,6 +3053,7 @@
       fn_spr_spawn, fn_dma_busy, fn_dma_busy_inner, fn_dma_start, fn_te_wait, fn_audio_step, fn_save_flash,
       fn_spi_ready, fn_spi_reconf, fn_spi_tx, fn_gpio_set, fn_set_next_scene, fn_menu_get_item: 0,
       fn_menu_create: 0, fn_menu_set_cursor: 0, fn_menu_poll: 0, fn_menu_is_ok: 0, fn_str_lookup: 0,
+      str_lookup_inner_bl: 0, fn_str_lookup_lang: 0, fn_flash_read: 0, fn_flash_erase: 0, fn_flash_write: 0, reg_lz4_stage_buf: 0,
       fn_malloc: 0, fn_free: 0, render_page_str_bl: 0,
       fn_fb_zero_fill, fn_fb_get_ptr, main_sync_start, main_sync_end, main_adc_call, dma_clear_entry,
       te_wait_loop1_nop, fb_clear_rgb, fb_layer0, fb_layer0_ret, fb_layer1, uart0_bx_lr_sites,
@@ -2748,13 +3243,21 @@
     } else {
       wr16(payload, 0x0B8 + 15 * 2, syms.stock_bl_max_duty);
       for (let r = 0; r < 3; r++) {
-        for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (r * 6 + c) * 2, syms.stock_settings_rows[r][c]);
+        for (let c = 0; c < 6; c++) {
+          wr16(payload, OFF_SETTINGS_MENU_TABLE + (r * 6 + c) * 2, syms.stock_settings_rows[r][c]);
+          wr16(payload, OFF_SETTINGS_MENU_TABLE_EXT + (r * 6 + c) * 2, syms.stock_settings_rows[r][c]);
+        }
       }
       const ecoRow = [49, 0, 0, 0, 0, 0];
-      for (let c = 0; c < 6; c++) wr16(payload, OFF_SETTINGS_MENU_TABLE + (3 * 6 + c) * 2, ecoRow[c]);
+      const progRow = [0x80FF, 0, 0, 0, 0, 0];
+      for (let c = 0; c < 6; c++) {
+        wr16(payload, OFF_SETTINGS_MENU_TABLE + (3 * 6 + c) * 2, ecoRow[c]);
+        wr16(payload, OFF_SETTINGS_MENU_TABLE_EXT + (3 * 6 + c) * 2, ecoRow[c]);
+        wr16(payload, OFF_SETTINGS_MENU_TABLE_EXT + (4 * 6 + c) * 2, progRow[c]);
+      }
     }
 
-    if (!syms.is_mylab && anyQolEnabled(opts)) {
+    if (!syms.is_mylab && (anyQolEnabled(opts) || opts.app_totp_vault || opts.app_pico8)) {
       const q = syms.qol;
       if (!q) throw new Error('Paradise QoL symbols unavailable.');
       wr32(payload, OFF_QOL_FLAGS, qolFlagsMask(opts));
@@ -2780,6 +3283,16 @@
       wr32(payload, OFF_FN_IS_EV_REQUESTED, thumb(q.fn_is_ev_requested));
       wr32(payload, OFF_FN_IS_EV_PENDING, thumb(q.fn_is_ev_pending));
     }
+    let appsFlags = 0;
+    if (opts.deflate_sprites && syms.fn_lz4_decompress && syms.lz4_call_plain_va && syms.lz4_call_xor_va) {
+      wr32(payload, OFF_FN_LZ4_DECOMPRESS, syms.fn_lz4_decompress >>> 0);
+      appsFlags |= APP_F_DEFLATE_CODEC;
+    }
+    if (!syms.is_mylab && opts.fine_ui_eco) {
+      if (opts.app_totp_vault) appsFlags |= APP_F_TOTP_VAULT;
+      if (opts.app_pico8) appsFlags |= APP_F_PICO8;
+    }
+    wr32(payload, OFF_APPS_FLAGS, appsFlags >>> 0);
     if (!syms.is_mylab && opts.fine_ui_eco) {
       wr32(payload, OFF_FN_MENU_CREATE, thumb(syms.fn_menu_create));
       wr32(payload, OFF_FN_MENU_SET_CURSOR, thumb(syms.fn_menu_set_cursor));
@@ -2788,7 +3301,183 @@
       wr32(payload, OFF_FN_STR_LOOKUP, thumb(syms.fn_str_lookup));
       wr32(payload, OFF_FN_MALLOC, thumb(syms.fn_malloc));
       wr32(payload, OFF_FN_FREE, thumb(syms.fn_free));
+      if (syms.fn_str_lookup_lang) wr32(payload, OFF_FN_STR_LOOKUP_LANG, thumb(syms.fn_str_lookup_lang));
+      if (syms.fn_flash_read) wr32(payload, OFF_FN_FLASH_READ, thumb(syms.fn_flash_read));
+      if (syms.fn_flash_erase) wr32(payload, OFF_FN_FLASH_ERASE, thumb(syms.fn_flash_erase));
+      if (syms.fn_flash_write) wr32(payload, OFF_FN_FLASH_WRITE, thumb(syms.fn_flash_write));
+      wr32(payload, OFF_REG_LZ4_STAGE_BUF, syms.reg_lz4_stage_buf >>> 0);
+      wr32(payload, OFF_TOTP_VAULT_FLASH_ADDR, TOTP_VAULT_FLASH_ADDR >>> 0);
+      payload[OFF_TOTP_PIN_ENABLED] = opts.totp_pin_enabled ? 1 : 0;
+      const utcOff = typeof opts.totp_utc_off === 'number' ? opts.totp_utc_off : -8;
+      payload[OFF_TOTP_UTC_OFF] = utcOff & 0xFF;
+      const pinArr = parsePin4(opts.totp_pin || '0000');
+      const chk = sha1PinKdf(pinArr, 0x43); // 'C'
+      for (let i = 0; i < 4; i++) payload[OFF_TOTP_PIN_HASH + i] = chk[i];
     }
+  }
+
+  // ---- Clean-Room SHA-1 + HMAC-SHA1 + RFC 6238 TOTP + Base32 + CRC32 (matches patcher.rs & eco_totp.h) ----
+  function sha1Raw(msg) {
+    let h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    const len = msg.length;
+    const padLen = ((len + 9 + 63) & ~63);
+    const buf = new Uint8Array(padLen);
+    buf.set(msg);
+    buf[len] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(padLen - 8, Math.floor((len * 8) / 0x100000000), false);
+    dv.setUint32(padLen - 4, (len * 8) >>> 0, false);
+    const w = new Uint32Array(80);
+    const rol = (v, n) => ((v << n) | (v >>> (32 - n))) >>> 0;
+    for (let o = 0; o < padLen; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4, false);
+      for (let i = 16; i < 80; i++) w[i] = rol(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+      let a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        const t = (rol(a, 5) + f + e + k + w[i]) >>> 0;
+        e = d; d = c; c = rol(b, 30); b = a; a = t;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+    }
+    const out = new Uint8Array(20);
+    const odv = new DataView(out.buffer);
+    odv.setUint32(0, h0, false); odv.setUint32(4, h1, false); odv.setUint32(8, h2, false);
+    odv.setUint32(12, h3, false); odv.setUint32(16, h4, false);
+    return out;
+  }
+
+  function hmacSha1(key, msg) {
+    const kbuf = new Uint8Array(64);
+    if (key.length > 64) kbuf.set(sha1Raw(key));
+    else kbuf.set(key);
+    const inner = new Uint8Array(64 + msg.length);
+    for (let i = 0; i < 64; i++) inner[i] = kbuf[i] ^ 0x36;
+    inner.set(msg, 64);
+    const ih = sha1Raw(inner);
+    const outer = new Uint8Array(84);
+    for (let i = 0; i < 64; i++) outer[i] = kbuf[i] ^ 0x5C;
+    outer.set(ih, 64);
+    return sha1Raw(outer);
+  }
+
+  function parsePin4(s) {
+    const p = [0, 0, 0, 0];
+    let k = 0;
+    for (let i = 0; i < (s || '').length && k < 4; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 48 && c <= 57) p[k++] = c - 48;
+    }
+    return p;
+  }
+
+  function sha1PinKdf(pin, modeByte) {
+    const buf = new Uint8Array(13);
+    const pfx = 'PECO-2FA';
+    for (let i = 0; i < 8; i++) buf[i] = pfx.charCodeAt(i);
+    buf[8] = modeByte;
+    for (let i = 0; i < 4; i++) buf[9 + i] = 48 + (pin[i] % 10);
+    return sha1Raw(buf);
+  }
+
+  function decodeBase32(str) {
+    const normalized = (str || '').replace(/[\s-]/g, '').toUpperCase();
+    if (!/^[A-Z2-7]+={0,6}$/.test(normalized)) return new Uint8Array(0);
+    const key = normalized.replace(/=+$/, '');
+    if (key.length > 32 || [1, 3, 6].includes(key.length % 8)
+        || (normalized.length !== key.length && normalized.length % 8 !== 0)) {
+      return new Uint8Array(0);
+    }
+    let acc = 0, bits = 0;
+    const out = [];
+    for (let i = 0; i < key.length; i++) {
+      const c = key.charCodeAt(i);
+      const v = c >= 65 ? c - 65 : c - 50 + 26;
+      acc = (acc << 5) | v;
+      bits += 5;
+      if (bits >= 8) {
+        bits -= 8;
+        out.push((acc >> bits) & 0xFF);
+      }
+    }
+    return new Uint8Array((acc & ((1 << bits) - 1)) ? [] : out);
+  }
+
+  function computeTotpNow(base32Secret, nowSec) {
+    const sec = decodeBase32(base32Secret);
+    if (!sec.length) return { code: '------', rem: 0, valid: false };
+    const ts = typeof nowSec === 'number' ? nowSec : Math.floor(Date.now() / 1000);
+    const step = Math.floor(ts / 30);
+    const ctr = new Uint8Array(8);
+    const dv = new DataView(ctr.buffer);
+    dv.setUint32(0, Math.floor(step / 0x100000000), false);
+    dv.setUint32(4, step >>> 0, false);
+    const mac = hmacSha1(sec, ctr);
+    const off = mac[19] & 0x0F;
+    const bin = ((mac[off] & 0x7F) << 24) | (mac[off+1] << 16) | (mac[off+2] << 8) | mac[off+3];
+    const code = String((bin >>> 0) % 1000000).padStart(6, '0');
+    return { code, rem: 30 - (ts % 30), valid: true, bytes: sec.length };
+  }
+
+  function crc32Ieee(bytes) {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) {
+      crc ^= bytes[i];
+      for (let b = 0; b < 8; b++) crc = (crc >>> 1) ^ (0xEDB88320 & (-(crc & 1)));
+    }
+    return (~crc) >>> 0;
+  }
+
+  function buildTotpVault512(opts) {
+    const v = new Uint8Array(512);
+    const dv = new DataView(v.buffer);
+    v[0] = 0x54; v[1] = 0x32; v[2] = 0x46; v[3] = 0x41; // "T2FA"
+    v[4] = 2;
+    v[5] = opts.totp_pin_enabled ? 1 : 0;
+    const utcOff = typeof opts.totp_utc_off === 'number' ? opts.totp_utc_off : -8;
+    v[6] = utcOff & 0xFF;
+    const pin = parsePin4(opts.totp_pin || '0000');
+    if (opts.totp_pin_enabled) {
+      const chk = sha1PinKdf(pin, 0x43);
+      for (let i = 0; i < 4; i++) v[8 + i] = chk[i];
+    }
+    const ks = opts.totp_pin_enabled ? sha1PinKdf(pin, 0x4B) : new Uint8Array(20);
+    let cnt = 0;
+    for (const acct of (opts.totp_accounts || []).slice(0, 8)) {
+      const dec = decodeBase32(acct.base32_secret || acct.secret || '');
+      if (!dec.length) throw new Error('Each 2FA account needs a valid Base32 secret of up to 32 characters.');
+      const base = 0x0C + cnt * 36;
+      const lbl = (acct.label || '').trim().toUpperCase().slice(0, 10);
+      for (let j = 0; j < lbl.length; j++) v[base + j] = lbl.charCodeAt(j) & 0xFF;
+      for (let j = 0; j < Math.min(dec.length, 20); j++) v[base + 12 + j] = dec[j] ^ ks[j];
+      v[base + 32] = Math.min(dec.length, 20);
+      cnt++;
+    }
+    v[7] = cnt;
+    dv.setUint32(0x12C, crc32Ieee(v.subarray(0, 0x12C)), true);
+    return v;
+  }
+
+  // Only carry forward the Paradise save region. Never stack patches or copy XIP.
+  function withBackupSave(stock, base, backup, source) {
+    if (stock.length !== ROM_SIZE || backup.length !== ROM_SIZE ||
+        base.wave === 'MyLab' || base.wave !== source.wave || base.edition !== source.edition ||
+        !base.arc2_checksum_ok || !source.arc2_checksum_ok || base.already_patched ||
+        !source.already_patched || !bytesEq(stock, 0, backup, 0, 0x11000) ||
+        !bytesEq(stock, 0x110000, backup, 0x110000, 0x1000)) {
+      throw new Error('Choose the original 16 MiB file from the same Tama. Its edition and protected regions must match the backup.');
+    }
+    const copy = stock.slice();
+    copy.set(backup.subarray(SAVE_AREA_START), SAVE_AREA_START);
+    return copy;
+  }
+
+  async function supportsNightDownload(rom) {
+    return await sha256Hex(rom.subarray(0x11000, 0x110000)) === 'f863691a478729a73b3c7678dc7b1292a985a171c6b8bab560ed1ddd203f0a88';
   }
 
   async function inspectRom(rom) {
@@ -2892,13 +3581,25 @@
     if (mylab && anyQolEnabled(opts)) {
       throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');
     }
-    const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) || (!mylab && anyQolEnabled(opts));
+    if ((opts.app_totp_vault || opts.app_pico8) && (!opts.fine_ui_eco || mylab)) {
+      throw new Error('2FA Vault and PICO-8 apps require Paradise Fine Controls & Native ECO Menu.');
+    }
+    const wantXip = (opts.profile !== 'space_compactor' && opts.power_core)
+      || (!mylab && anyQolEnabled(opts))
+      || (!mylab && (opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
     let syms = null;
     if (wantXip) syms = resolveSymbols(origRom);
     else { try { syms = resolveSymbols(origRom); } catch (_) {} }
 
     let xipSlackAdded = 0;
+    let deflateHookInstalled = false;
     if (wantXip) {
+      if ((opts.app_totp_vault || opts.app_pico8) && (syms.wave !== 'Wave3' || !syms.fn_malloc || !syms.fn_free ||
+          (opts.app_pico8 && syms.reg_lz4_stage_buf !== 0x180013d0) ||
+          (opts.app_totp_vault && (!syms.fn_flash_read || !syms.fn_flash_erase || !syms.fn_flash_write ||
+            !syms.qol?.fn_rtc_read || !syms.qol?.reg_rtc_now)))) {
+        throw new Error('Programs requires the supported Wave 3 memory layout and hardware routines.');
+      }
       const payloadBaseBin = await loadEcoPayload(payloadOverride);
       const xipBase = syms.xip_file_start;
       const va2f = (va) => vaToFileAt(va, xipBase);
@@ -2942,9 +3643,37 @@
 
       while ((curVa & 3) !== 0) { slack.push(0xFF); curVa++; }
       const payloadVa = curVa;
-      const payload = payloadBaseBin.slice();
+      // Buffer.slice aliases the source in Node. Always own the patch buffer.
+      let payload = new Uint8Array(payloadBaseBin);
       populateEcoConfig(payload, syms, opts, w1AdcTrampVa, catchupTrampVa);
+
+      // Optional Real PICO-8 Multi-Cart Bank (`P8BK`) appended right after eco_payload.bin in XIP slack!
+      let p8BankBytes = null;
+      const p8Carts = opts.p8_cart_blobs || [];
+      if (!syms.is_mylab && opts.fine_ui_eco && opts.app_pico8 && p8Carts.length > 0) {
+        const P8 = (typeof root !== 'undefined' && root.ParadiseP8) || (typeof require === 'function' ? require('./p8-compiler.js') : null);
+        if (!P8) throw new Error('p8-compiler.js not loaded');
+        const maps = opts.p8_controls || [];
+        if (maps.length && maps.length !== p8Carts.length) throw new Error('Expected one control map per cartridge.');
+        const compiled = p8Carts.map((item, i) => {
+          const name = Array.isArray(item) ? item[0] : item.name;
+          const blob = Array.isArray(item) ? item[1] : item.bytes;
+          return P8.compileP8Cart(P8.parseP8Cart(blob, name), maps[i]);
+        });
+        p8BankBytes = P8.buildP8Bank(compiled);
+        const pad = (4 - (payload.length & 3)) & 3;
+        if (pad) {
+          const padded = new Uint8Array(payload.length + pad);
+          padded.set(payload); padded.fill(0xFF, payload.length);
+          payload = padded;
+        }
+        wr32(payload, OFF_P8_BANK_VA, (payloadVa + payload.length) >>> 0);
+      }
+
       for (let i = 0; i < payload.length; i++) slack.push(payload[i]);
+      if (p8BankBytes) {
+        for (let i = 0; i < p8BankBytes.length; i++) slack.push(p8BankBytes[i]);
+      }
 
       const idleTramp = [...t32Bl(idleDimTrampVa, payloadVa + OFF_V2_IDLE_DIM_HOOK), 0x06, 0xB0, 0x80, 0xBD];
       for (let i = 0; i < 8; i++) slack[idleTrampIdx + i] = idleTramp[i];
@@ -3042,15 +3771,23 @@
         opt.set([...t32Bl(bus, payloadVa + OFF_V2_BRIGHTNESS_UPDATE_HOOK), ...t16B(bus + 4, bue)], va2f(bus));
         opt.set(t32BW(syms.bl_ui_draw, payloadVa + OFF_V2_BRIGHTNESS_DRAW_HOOK), va2f(syms.bl_ui_draw));
 
+        if (syms.wave === 'Wave3' && await supportsNightDownload(origRom)) {
+          opt.set([0x00, 0xbf], va2f(0x1003bd4a));
+          for (const site of [0x1008f216, 0x1008efbc])
+            opt.set(t32Bl(site, payloadVa + OFF_V2_NIGHT_MENU), va2f(site));
+          hooksApplied.push('Nighttime Connection > Download');
+        }
+
         const [ss, se] = syms.snd_ui_init_patch;
         writePatchPadNops(opt, xipBase, ss, se, [...t32Bl(ss, payloadVa + OFF_V2_SOUND_INIT_HOOK), ...t16MovsImm(0, 0), ...t16MovsImm(1, 0)]);
         const [sus, sue] = syms.snd_ui_update_patch;
         opt.set([...t32Bl(sus, payloadVa + OFF_V2_SOUND_UPDATE_HOOK), ...t16B(sus + 4, sue)], va2f(sus));
         opt.set(t32BW(syms.snd_ui_draw, payloadVa + OFF_V2_SOUND_DRAW_HOOK), va2f(syms.snd_ui_draw));
 
-        const menuTblVa = (payloadVa + (syms.is_mylab ? OFF_SETTINGS_MENU_TABLE_MYLAB : OFF_SETTINGS_MENU_TABLE)) >>> 0;
+        const hasPrograms = !syms.is_mylab && !!(opts.app_totp_vault || opts.app_pico8);
+        const menuTblVa = (payloadVa + (syms.is_mylab ? OFF_SETTINGS_MENU_TABLE_MYLAB : (hasPrograms ? OFF_SETTINGS_MENU_TABLE_EXT : OFF_SETTINGS_MENU_TABLE))) >>> 0;
         opt.set([...t32Movw(1, menuTblVa & 0xFFFF), ...t32Movt(1, menuTblVa >>> 16)], va2f(syms.set_menu_tbl_va));
-        opt.set(t16MovsImm(1, syms.is_mylab ? 5 : 4), va2f(syms.set_menu_cnt_va));
+        opt.set(t16MovsImm(1, (syms.is_mylab || hasPrograms) ? 5 : 4), va2f(syms.set_menu_cnt_va));
         if (syms.set_menu_tbl_ref2_va !== null) {
           opt.set([...t32Movw(1, menuTblVa & 0xFFFF), ...t32Movt(1, menuTblVa >>> 16)], va2f(syms.set_menu_tbl_ref2_va));
         }
@@ -3069,6 +3806,9 @@
         opt.set(t32BW(syms.set_ui_draw, payloadVa + OFF_V2_SETTINGS_DRAW_HOOK), va2f(syms.set_ui_draw));
         if (!syms.is_mylab && syms.render_page_str_bl !== 0) {
           opt.set(t32Bl(syms.render_page_str_bl, payloadVa + OFF_V2_OEM_MENU_STR_HOOK), va2f(syms.render_page_str_bl));
+        }
+        if (!syms.is_mylab && syms.str_lookup_inner_bl !== 0 && syms.fn_str_lookup_lang !== 0) {
+          opt.set(t32Bl(syms.str_lookup_inner_bl, payloadVa + OFF_V2_STR_LOOKUP_LANG_HOOK), va2f(syms.str_lookup_inner_bl));
         }
 
         hooksApplied.push('16-step Brightness, 11-step Sound & 5-row native ECO UI');
@@ -3113,6 +3853,19 @@
         if (opts.qol_telemetry_hud) hooksApplied.push('Stock-styled Battery %, Voltage, Care Miss & Fuel in ECO menu');
         if (opts.qol_travel_freeze) hooksApplied.push('Travel Freeze pause toggle in ECO menu');
       }
+      if (!syms.is_mylab && opts.deflate_sprites && syms.lz4_call_plain_va && syms.lz4_call_xor_va && syms.fn_lz4_decompress) {
+        const tgtVa = (payloadVa + OFF_V2_LZ4_OR_DEFLATE_DISPATCH) >>> 0;
+        opt.set(t32BW(syms.lz4_call_plain_va, tgtVa), va2f(syms.lz4_call_plain_va));
+        opt.set(t32BW(syms.lz4_call_xor_va, tgtVa), va2f(syms.lz4_call_xor_va));
+        deflateHookInstalled = true;
+        hooksApplied.push('Wave-3 XIP RFC 1951 Raw Deflate sprite codec hook (tinf, 100% lossless)');
+      }
+      if (!syms.is_mylab && opts.fine_ui_eco && opts.app_totp_vault) {
+        hooksApplied.push('TOTP authenticator in SETTINGS -> PROGRAMS');
+      }
+      if (!syms.is_mylab && opts.fine_ui_eco && opts.app_pico8) {
+        hooksApplied.push(`Experimental PICO-8 runtime in SETTINGS -> PROGRAMS (${(opts.p8_cart_blobs || []).length} cart(s))`);
+      }
 
       // Hard invariant: Bandai's original framebuffer clear routines must remain 100% unmodified
       for (const [name, va] of [['fb_clear_rgb', syms.fb_clear_rgb], ['fb_layer0', syms.fb_layer0], ['fb_layer1', syms.fb_layer1]]) {
@@ -3134,10 +3887,11 @@
       ? stripDeadSec0Tables(origArc.sections[0].data)
       : { sec0: origArc.sections[0].data.slice(), saved: 0 };
     const enableW3Lz4Chars = opts.wave3_lz4_all_sprites === true;
+    const enableDeflate = opts.compact_arc2 && opts.deflate_sprites === true && deflateHookInstalled;
     const lossyPreset = opts.compact_arc2 ? normalizeLossyPreset(opts.lossy_preset) : 'off';
     const { newSec2, fontKeepSets, stats: locStats } = buildPrunedLocale(newSec0, origArc.sections[2].data, opts.keep_languages, opts.prune_dead_glyphs);
     const { sec1: newSec1, stats: sec1Stats } = compactSec1(
-      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, lossyPreset, fontKeepSets,
+      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, enableDeflate, lossyPreset, fontKeepSets,
     );
     if (sec1Stats.lz4_bytes_saved > 0) {
       hooksApplied.push(`Optimal DP-LZ4 sprite compaction (+${Math.round(sec1Stats.lz4_bytes_saved / 1024)} KB)`);
@@ -3164,6 +3918,23 @@
     if (newArcEnd > saveStart) throw new Error(`ARC2 overflow past save boundary 0x${saveStart.toString(16)}`);
     opt.set(newArcBytes, arcOff);
     if (newArcEnd < origArcEnd) opt.fill(0xFF, newArcEnd, origArcEnd);
+    if (!mylab && opts.fine_ui_eco && opts.app_totp_vault) {
+      if (newArcEnd > TOTP_VAULT_FLASH_ADDR) {
+        throw new Error(`ARC2 end 0x${newArcEnd.toString(16)} overlaps isolated 2FA Vault sector 0x${TOTP_VAULT_FLASH_ADDR.toString(16)}`);
+      }
+      const sector = opt.subarray(TOTP_VAULT_FLASH_ADDR, TOTP_VAULT_FLASH_ADDR + 4096);
+      if (sector.some(b => b !== 255) && !(rd32(sector, 0) === 0x41463254 && sector[4] === 2 &&
+          sector[7] <= 8 && sector.subarray(512).every(b => b === 255) &&
+          rd32(sector, 0x12c) === crc32Ieee(sector.subarray(0, 0x12c)))) {
+        throw new Error('2FA sector contains unknown or damaged data.');
+      }
+      const utc = opts.totp_utc_off ?? -8;
+      if (opts.totp_accounts?.length > 8 || !Number.isInteger(utc) || utc < -12 || utc > 14 ||
+          (opts.totp_pin_enabled && !/^[0-9]{4}$/.test(opts.totp_pin))) {
+        throw new Error('Invalid account count, UTC offset or four-digit PIN.');
+      }
+      if (opts.totp_accounts?.length) sector.set(buildTotpVault512(opts));
+    }
     if (mylab) {
       hooksApplied.push(`MyLab 24-section lossless ARC2 compaction + ${locStats.kept_languages.length} language(s) kept (21 DLC packs preserved verbatim; Stage-1 Bootloader, SD Loader & Saves untouched)`);
     }
@@ -3323,6 +4094,56 @@
       return { blobDedup, bytesAfterDedup, rleSaved, lz4Saved, dedupSaved };
     }
 
+    // Reuse the exact lossless inputs from analysis. Compare complete screen-sized
+    // frames, retaining only the most changed frame of each distinct image.
+    const screens = [];
+    function pixels(blob, frame) {
+      const bits = 1 << blob[5], data = rd32(blob, 20), entry = data + frame * 8;
+      const offset = rd32(blob, entry), size = rd32(blob, entry + 4);
+      if (offset >>> 31 || data + offset + size > blob.length || bits > 8) return null;
+      const block = blob.subarray(data + offset, data + offset + size);
+      const raw = blob[4] & 8 ? decodeLz4Block(block, 0x53) :
+        blob[4] & 32 ? decodeRle8(block, 2048 * bits, 0x53) : null;
+      if (raw?.length !== 2048 * bits || data < 24 + (2 << bits)) return null;
+      const palette = Array.from({length:1 << bits}, (_, i) => rgb565ToRgb8Int(rd16(blob, 24 + 2*i)));
+      const rgba = new Uint8ClampedArray(128 * 128 * 4);
+      for (let i = 0; i < 16384; i++) {
+        const index = (raw[(i*bits) >> 3] >> ((i*bits) & 7)) & ((1 << bits)-1);
+        if (!index) continue;
+        rgba.set(palette[index], i*4);
+        rgba[i*4+3] = 255;
+      }
+      return rgba;
+    }
+
+    async function compareScreens(preset, progress, checkFrame) {
+      if (!warmed) throw new Error('Wait for image analysis to finish.');
+      const results = [];
+      let frames = 0;
+      for (const [i, {id, raw, packed}] of screens.entries()) {
+        if (cancelled || progress(i, screens.length) === false) return null;
+        const output = tryRdLossySprite(packed, normalizeLossyPreset(preset), false);
+        let best;
+        for (let frame = 0; frame < rd16(raw, 6); frame++) {
+          const before = pixels(raw, frame), after = pixels(output, frame);
+          if (!before || !after) continue;
+          if (checkFrame) checkFrame(id, frame, before, after);
+          frames++;
+          let error = 0, changed = 0;
+          for (let k = 0; k < before.length; k += 4) {
+            const delta = (before[k]-after[k])**2 + (before[k+1]-after[k+1])**2 +
+              (before[k+2]-after[k+2])**2 + (before[k+3]-after[k+3])**2;
+            error += delta;
+            if (delta) changed++;
+          }
+          if (!best || error > best.error) best = {id, frame, before, after, error, changed};
+        }
+        if (best) results.push(best);
+        if (i % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      return {frames, results: results.sort((a,b) => b.error - a.error)};
+    }
+
     async function warmUp(onProgress) {
       if (warmed || warming) return;
       warming = true;
@@ -3377,6 +4198,8 @@
             }
           }
         }
+        if (sec1HasLz4 && !isChar && !isFont && raw[8] === 128 && raw[9] === 128)
+          screens.push({id: sids[0], raw, packed});
         if (packed.length % 4) {
           const padded = new Uint8Array((packed.length + 3) & ~3);
           padded.set(packed);
@@ -3491,16 +4314,13 @@
         opts.prune_dead_glyphs
       );
       const enableW3CharLz4 = opts.wave3_lz4_all_sprites === true;
+      const enableDeflate = !mylab && sec1HasLz4 && opts.compact_arc2 && opts.deflate_sprites === true;
       const lossyPreset = opts.compact_arc2 ? normalizeLossyPreset(opts.lossy_preset) : 'off';
       if (opts.compact_arc2 && !enableW3CharLz4) checkFidelityArchive(origSec1, offs, nextMap, charSids);
 
-      const estLossyExtra = sec1HasLz4 && opts.compact_arc2
-        ? (lossyPreset === 'hifi' ? 641748 : (lossyPreset === 'balanced' ? 1105120 : (lossyPreset === 'extreme' ? 1419976 : 0)))
-        : 0;
-
       let sec1Len = origSec1.length;
-      let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0, lossySaved = estLossyExtra;
-      let isExact = lossyPreset === 'off';
+      let rleSaved = 0, lz4Saved = 0, dedupSaved = 0, fontSaved = 0, lossySaved = 0;
+      let isExact = lossyPreset === 'off' && !enableDeflate;
 
       if (!opts.compact_arc2 && fontKeepSets.size === 0) {
         sec1Len = origSec1.length;
@@ -3513,19 +4333,14 @@
       } else if (warmed && modeSafe && modeMax) {
         const mode = enableW3CharLz4 ? modeMax : modeSafe;
         const fc = computeFontContribution(fontKeepSets, true, enableW3CharLz4, mode.blobDedup);
-        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + mode.bytesAfterDedup + fc.fontBytes - estLossyExtra);
+        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + mode.bytesAfterDedup + fc.fontBytes);
         rleSaved = mode.rleSaved + fc.fontRleSaved;
         lz4Saved = mode.lz4Saved + fc.fontLz4Saved;
         dedupSaved = mode.dedupSaved + fc.fontDedupSaved;
         fontSaved = fc.fontPrunedSaved;
       } else {
-        // Pre-warmup immediate estimate using exact locale + font pruning + wave compaction baseline
+        // Show progress until all images have been measured.
         isExact = false;
-        const fc = computeFontContribution(fontKeepSets, false, false, null);
-        const estCompaction = mylab ? 365000 : (sec1HasLz4 ? (enableW3CharLz4 ? 1980000 : 760000) : (nSpr < 1900 ? 310000 : 570000));
-        sec1Len = Math.max(firstOff + fc.fontBytes, firstOff + nonFontRawAlignedSum + fc.fontBytes - estCompaction - estLossyExtra);
-        rleSaved = estCompaction;
-        fontSaved = fc.fontPrunedSaved;
       }
 
       const newArcBytes = 16 + nsec * 16 + ((sec0.length + 3) & ~3) + ((sec1Len + 3) & ~3) + ((newSec2.length + 3) & ~3) + extraAlignedSum;
@@ -3540,8 +4355,7 @@
         const safeNonFont = modeSafe.bytesAfterDedup;
         const maxNonFont = modeMax.bytesAfterDedup;
         charLz4ExtraSaved = Math.max(0, safeNonFont - maxNonFont);
-      } else if (sec1HasLz4) {
-        charLz4ExtraSaved = 1001260;
+
       }
 
       return {
@@ -3573,7 +4387,11 @@
     }
 
     return {
-      warmUp,
+      warmUp, compareScreens,
+      screenFrame(id, frame) {
+        const offset = offs[id];
+        return pixels(origSec1.subarray(offset, nextMap.get(offset)), frame);
+      },
       cancel() { cancelled = true; },
       isWarmed() { return warmed; },
       compute,
@@ -3584,10 +4402,13 @@
     ALL_LANG_CODES,
     ROM_SIZE,
     SAVE_AREA_START,
-    inspectRom,
+    inspectRom, withBackupSave, supportsNightDownload,
     patchRom,
     resolveSymbols,
     createSpaceAnalyzer,
+    computeTotpNow,
+    decodeBase32,
+    buildTotpVault512,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.ParadiseEcoEngine;
 })(typeof window !== 'undefined' ? window : globalThis);
