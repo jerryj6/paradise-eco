@@ -1806,27 +1806,28 @@
       lbl.addEventListener('change', () => {
         const next = lbl.value.trim().toUpperCase();
         if (!/^[A-Z0-9 -]{1,10}$/.test(next)) {
-          lbl.setCustomValidity('Use 1–10 letters, digits, spaces or hyphens.');
-          lbl.reportValidity();
+          lbl.value = acct.label;
+          sub.textContent = 'Name kept. Use letters, numbers, spaces or hyphens.';
           return;
         }
         acct.label = next;
         lbl.value = next;
+        sub.textContent = 'Account name';
         rm.setAttribute('aria-label', `Remove ${acct.label}`);
         invalidateBuildAndPreflight();
         refreshUI();
       });
-      lbl.addEventListener('input', () => lbl.setCustomValidity(''));
+      lbl.addEventListener('input', () => { sub.textContent = 'Account name'; });
       lbl.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') lbl.blur();
         if (event.key === 'Escape') {
           lbl.value = acct.label;
-          lbl.setCustomValidity('');
           lbl.blur();
         }
       });
       const sub = document.createElement('span');
       sub.className = 'totp-item-sub';
+      sub.setAttribute('role', 'status');
       sub.textContent = 'Account name';
       meta.classList.add('field-heading');
       meta.append(sub, lbl);
