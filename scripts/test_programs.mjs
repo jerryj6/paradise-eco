@@ -5,6 +5,11 @@ import assert from 'node:assert/strict';
 import './build_orbit.mjs';
 import P8 from '../web/p8-compiler.js';
 import engine from '../web/engine-web.js';
+// RFC 6238 test secret, truncated to the six digits shown in Studio.
+const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+assert.equal(engine.computeTotpNow(secret, 59).code, '287082');
+assert.equal(engine.computeTotpNow(secret, 59).rem, 1);
+assert.equal(engine.computeTotpNow(secret, 60).rem, 30);
 const png = fs.readFileSync('dist/Orbit.p8.png');
 const parsed = P8.parseP8Cart(png, 'Orbit.p8.png');
 assert.equal(parsed.cover.width, 160);

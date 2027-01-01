@@ -1873,7 +1873,7 @@
       const codeEl = li.querySelector('.totp-code');
       const remEl = li.querySelector('.totp-rem');
       if (codeEl && res) codeEl.textContent = `${res.code.slice(0, 3)} ${res.code.slice(3)}`;
-      if (remEl && res) remEl.textContent = `${res.remaining}s`;
+      if (remEl && res) remEl.textContent = `${res.rem}s`;
     });
   }
 
@@ -1938,7 +1938,7 @@
       code.textContent = res ? `${res.code.slice(0, 3)} ${res.code.slice(3)}` : '------';
       const rem = document.createElement('span');
       rem.className = 'totp-rem';
-      rem.textContent = res ? `${res.remaining}s` : '';
+      rem.textContent = res ? `${res.rem}s` : '';
       const rm = document.createElement('button');
       rm.type = 'button';
       rm.className = 'mini-chip';
