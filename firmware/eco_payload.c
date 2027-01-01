@@ -295,7 +295,8 @@ typedef struct __attribute__((packed, aligned(4))) {
     uint32_t totp_vault_flash_addr;/* 0x44C: isolated 4 KiB 2FA vault sector (0x00D20000) */
     uint8_t  totp_pin_enabled;     /* 0x450: 0 = PIN OFF, 1 = PIN ON */
     char     str_prog_title[10];   /* 0x451: "PROGRAMS" */
-    uint8_t  _pad4[5];             /* 0x45B..0x45F (4-byte align -> 0x460 total) */
+    uint8_t  _pad4;
+    uint32_t program_font;         /* 0x45C: optional local 12 px menu font */
 } EcoConfig;
 
 __attribute__((section(".eco_cfg"), used))
@@ -411,7 +412,9 @@ typedef struct {
     uint32_t sitter_str_buf;   /* +0x9C: lazily allocated 160B Sitter 0 GP string buf */
     uint32_t app_buf[22];      /* +0xA0..0xF7 (88 B, modal app state for 2FA/PICO-8) */
     uint16_t lcd_cmd;          /* +0xF8: persistent until SPI is ready again */
-    uint16_t reserved[3];
+    uint16_t sleep_limit;      /* Original frame deadline before animation grace */
+    uint16_t motion_ticks;     /* Elapsed 80 Hz ticks since the dim threshold */
+    uint16_t motion_frame;     /* Last counted idle frame, zero outside grace */
 } EcoScratch;
 
 _Static_assert(sizeof(EcoScratch) <= 256u, "EcoScratch exceeds 256B UART0 scratch block");
@@ -540,7 +543,7 @@ static void compute_dirty_strips(const EcoConfig *c, const uint16_t *fb, uint32_
         /* A brief blink or a single moving strip should not defer dimming. */
         uint32_t score = sc->anim_score;
         if (dirty_cnt >= 6u) {
-            if (score < 12u) score += 2u;
+            score = score < 10u ? score + 2u : 12u;
         } else if (score != 0u) {
             --score;
         }
@@ -585,13 +588,17 @@ void v2_dirty_sync_and_blit(void) {
     uint32_t tick_hz     = is_mylab ? 60u : 80u;
     uint32_t strip_rows  = is_mylab ? 5u : 4u;
 
+    /* A bright panel still needs normal animation pacing. Only count time
+     * during an actual hold, once per advancing stock inactivity frame. */
+    uint32_t hold = !is_mylab && sc->motion_frame != 0u && !sc->prev_idle &&
+        (*idle_flags & dim_mask) != 0u && (*bypass_flags & bypass_mask) == 0u;
     uint32_t slept = 0u;
     for (;;) {
         if ((*bypass_flags & bypass_mask) != 0u) break;
         uint32_t cfg = *save_cfg;
         uint32_t stock = c->feature_flags & FEAT_STOCK_VISUALS;
         uint32_t target = stock ? 3u : get_active_fps_div(cfg);
-        if (!stock && (*idle_flags & dim_mask) != 0u) {
+        if (!stock && !hold && (*idle_flags & dim_mask) != 0u) {
             uint32_t imode = (cfg >> V2_IDLE_SHIFT) & 3u;
             if (imode <= 1u) target = idle_div;
         }
@@ -604,6 +611,19 @@ void v2_dirty_sync_and_blit(void) {
     if (ticks == 0u) ticks = 1u;
     *reg32(c->reg_fps_stat) = tick_hz / ticks;
     *tick_hz_reg = 0u;
+    if (hold && sc->motion_frame == *reg16(c->reg_idle_base + 10u)) {
+        uint32_t elapsed = sc->motion_ticks + (ticks > 160u ? 160u : ticks);
+        sc->motion_ticks = (uint16_t)elapsed;
+        uint32_t dim = *reg16(c->reg_idle_base + 16u);
+        if (((*save_cfg >> V2_IDLE_SHIFT) & 3u) <= 1u && sc->sleep_limit > dim) {
+            /* Convert only the remaining tail to 10 FPS. Stock still owns
+             * the counter, scene exclusions and the actual sleep request. */
+            uint32_t tail = (sc->sleep_limit - dim) * 8u;
+            uint32_t left = elapsed < tail ? (tail - elapsed + 7u) / 8u : 0u;
+            *reg16(c->reg_idle_base + 14u) = (uint16_t)(sc->motion_frame + 1u + left);
+        }
+        sc->motion_frame = 0u;
+    }
 
     if (s_min > s_max) {
         return;
@@ -807,6 +827,10 @@ void v2_bl_set(uint32_t level) {
     volatile uint16_t *bl_st = reg16(c->reg_bl_state);
     uint16_t st = *bl_st;
     uint32_t duty = (st & 1u) ? (uint32_t)c->fine_bl_lut[lv] : 0u;
+    if (eco_scratch(c)->prev_idle && !(c->feature_flags & FEAT_STOCK_VISUALS)) {
+        uint32_t floor = (*reg32(c->reg_save_cfg) >> V2_FLOOR_SHIFT) & 3u;
+        if (floor < 3u && duty > c->dim_floor_duty[floor]) duty = c->dim_floor_duty[floor];
+    }
     uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
     tcfg[8] = duty;
     ((timer_apply_fn)c->fn_timer_apply)(2u);
@@ -894,6 +918,10 @@ void v2_apply_idle_timeouts(void) {
 
     *reg16(c->reg_idle_base + 0x10u) = (uint16_t)dim_frames;
     *reg16(c->reg_idle_base + 0x0Eu) = (uint16_t)dpd_frames;
+    volatile EcoScratch *sc = eco_scratch(c);
+    sc->sleep_limit = (uint16_t)dpd_frames;
+    sc->motion_ticks = 0u;
+    sc->motion_frame = 0u;
 }
 
 __attribute__((used))
@@ -936,12 +964,19 @@ void v2_idle_dim_hook(void) {
         /* Delay the panel transition only. Sleep counts paced frames using
          * the stock dim flag, so clearing it would change the sleep deadline. */
         const uint32_t dim_lim = *reg16(c->reg_idle_base + 0x10u);
-        const uint32_t paced_idle = imode <= 1u && (c->feature_flags & FEAT_WAVE1_PRAM) == 0u;
-        const uint32_t grace = 160u / (paced_idle ? 8u : get_active_fps_div(cfg));
+        const uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
+        sc->motion_frame = 0u;
+        if (!panel_idle || idle_cnt < dim_lim) {
+            if (!wave1 && sc->motion_ticks && sc->sleep_limit)
+                *reg16(c->reg_idle_base + 14u) = sc->sleep_limit;
+            sc->motion_ticks = 0u;
+        }
+        uint32_t grace = 160u / get_active_fps_div(cfg);
         if (panel_idle && !sc->prev_idle && !near_dpd && !bypass_on &&
-            idle_cnt >= dim_lim && idle_cnt - dim_lim < grace &&
+            idle_cnt >= dim_lim && idle_cnt - dim_lim < grace && sc->motion_ticks < 160u &&
             (sc->anim_score >= 6u || sc->sfx_hold_frames)) {
             panel_idle = 0u;
+            if (!wave1) sc->motion_frame = (uint16_t)idle_cnt;
         }
     }
 
@@ -950,18 +985,16 @@ void v2_idle_dim_hook(void) {
     /* Restore 96 MHz PLL BEFORE waking LCD/BL or entering DPD / audio / bypass */
     if (!want_ihrc && eco_clk_set_ihrc(c, 0u) == 0u) return;
 
+    if (panel_idle && floor_i < 3u && (*reg16(c->reg_bl_state) & 1u)) {
+        uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
+        if (tcfg[8] > c->dim_floor_duty[floor_i]) {
+            tcfg[8] = c->dim_floor_duty[floor_i];
+            ((timer_apply_fn)c->fn_timer_apply)(2u);
+        }
+    }
     if (panel_idle != sc->prev_idle) {
         sc->prev_idle = panel_idle;
         if (panel_idle != 0u) {
-            uint16_t bl_st = *reg16(c->reg_bl_state);
-            if (floor_i < 3u && (bl_st & 1u) != 0u) {
-                uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
-                uint32_t flr_duty = c->dim_floor_duty[floor_i];
-                if (flr_duty < tcfg[8]) {
-                    tcfg[8] = flr_duty;
-                    ((timer_apply_fn)c->fn_timer_apply)(2u);
-                }
-            }
             if (imode == 0u && sc->idmon_act == 0u) {
                 /* A timed-out transfer may still arrive. Schedule IDMOFF on wake. */
                 sc->idmon_act = 1u;
@@ -1879,13 +1912,14 @@ const uint16_t *v2_str_lookup_lang_hook(uint32_t str_id, uint32_t lang) {
         if (sc->sitter_str_buf != 0u) {
             uint16_t *dst = (uint16_t *)(uintptr_t)sc->sitter_str_buf;
             uint32_t k = 0u;
-            while (c->str_prog_title[k] != '\0' && k < 12u) {
+            while (k < 12u && c->str_prog_title[k] != '\0') {
                 dst[k] = oem_ascii_to_glyph(c->str_prog_title[k]);
                 k++;
             }
             dst[k] = 0u;
             return dst;
         }
+        str_id = 49u; /* Never send a synthetic ID to the stock table. */
     }
     const uint16_t *res = ((str_lookup_lang_fn)c->fn_str_lookup_lang)(str_id, lang);
     if (str_id == 220u && (c->feature_flags & FEAT_MYLAB) == 0u) {
@@ -1940,6 +1974,8 @@ const uint16_t *v2_oem_menu_str_hook(uint32_t str_id) {
             c->str_fps_val[fps_i],
         };
         val = pwr_vals[rid];
+        if (rid == 0u && dim_i != 5u && c->dim_delay_ds[dim_i] >= c->sleep_delay_ds[sleep_i])
+            lbl = "SKIP";
     } else if (rid <= 11u) {
         lbl = c->str_qol_lbl[rid - 5u];
         if (rid == 5u)      val = c->str_sitter_val[sit_i];
@@ -1990,11 +2026,24 @@ const uint16_t *v2_oem_menu_str_hook(uint32_t str_id) {
 
 /* ---- Native 4th "ECO" Item + Native Bandai OEM POWER SETTINGS UI ---- */
 
+static void menu_open_failed(const EcoConfig *c, uint32_t *obj, uint16_t row) {
+    volatile EcoScratch *sc = eco_scratch(c);
+    if (sc->oem_str_buf) {
+        ((free_fn)c->fn_free)((void *)(uintptr_t)sc->oem_str_buf);
+        sc->oem_str_buf = 0u;
+    }
+    obj[0x24 / 4] = 0u;
+    *(volatile int16_t *)((uintptr_t)obj + 0x28u) = row;
+    ((state_set_fn)c->fn_state_set)(obj, 0x3E8u);
+    ((substate_set_fn)c->fn_substate_set)(obj, 0);
+}
+
 __attribute__((used))
 uint32_t v2_settings_select_hook(void) {
     const EcoConfig *c = eco_cfg();
     uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
     uint32_t is_mylab = (c->feature_flags & FEAT_MYLAB) != 0u;
+    if (!obj) return 0u;
     int16_t cur = *(volatile int16_t *)((uintptr_t)obj + (is_mylab ? 0x24u : 0x28u));
     int16_t eco_idx = is_mylab ? 4 : 3;
     if (cur == eco_idx) {
@@ -2050,6 +2099,7 @@ static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
             if (sc->oem_str_buf == 0u) {
                 sc->oem_str_buf = (uint32_t)(uintptr_t)((malloc_fn)c->fn_malloc)(448u, 0u);
             }
+            if (!sc->oem_str_buf) return menu_open_failed(c, obj, 3u);
             uint16_t items[14 * 6];
             for (uint32_t i = 0u; i < 14u * 6u; ++i) {
                 items[i] = 0u;
@@ -2058,6 +2108,7 @@ static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
                 items[i * 6u] = (uint16_t)(0x8000u | (i << 4) | (uint32_t)row_ids[i]);
             }
             void *menu = ((menu_create_fn)c->fn_menu_create)(spr_mgr, 0, 0u, 0u, (int16_t)rows, items, 6u);
+            if (!menu) return menu_open_failed(c, obj, 3u);
             obj[0x24 / 4] = (uint32_t)(uintptr_t)menu;
             ((menu_set_cursor_fn)c->fn_menu_set_cursor)(menu, 0);
             ((substate_set_fn)c->fn_substate_set)(obj, 1);
@@ -2169,12 +2220,14 @@ static void v2_programs_ui_update(const EcoConfig *c, uint32_t *obj) {
         if (sc->oem_str_buf == 0u) {
             sc->oem_str_buf = (uint32_t)(uintptr_t)((malloc_fn)c->fn_malloc)(448u, 0u);
         }
+        if (!sc->oem_str_buf) return menu_open_failed(c, obj, 4u);
         uint16_t items[4 * 6];
         for (uint32_t i = 0u; i < 4u * 6u; ++i) items[i] = 0u;
         for (uint32_t i = 0u; i < rows && i < 4u; ++i) {
             items[i * 6u] = (uint16_t)(0x8000u | (i << 4) | (uint32_t)row_ids[i]);
         }
         void *menu = ((menu_create_fn)c->fn_menu_create)(spr_mgr, 0, 0u, 0u, (int16_t)rows, items, 6u);
+        if (!menu) return menu_open_failed(c, obj, 4u);
         obj[0x24 / 4] = (uint32_t)(uintptr_t)menu;
         ((menu_set_cursor_fn)c->fn_menu_set_cursor)(menu, 0);
         ((substate_set_fn)c->fn_substate_set)(obj, 1);
@@ -2220,6 +2273,7 @@ __attribute__((used))
 void v2_settings_switch_tail(void) {
     const EcoConfig *c = eco_cfg();
     uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
+    if (!obj) return;
     uint32_t st = obj[0];
     if (st == 0x7FF0u) {
         obj[0x0C / 4] = 1u;
@@ -2360,7 +2414,7 @@ uint32_t v2_settings_draw_hook(void) {
             return 0u;
         }
     }
-    ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+    if (obj) ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
     return 0u;
 }
 

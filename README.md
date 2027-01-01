@@ -46,7 +46,9 @@ The patch uses the original bedtime check. It leaves the other Connection choice
 
 Open **Storage**. Turn on **Compress graphics**. Choose a color setting on Wave 3. Studio compares 128 × 128 image layers from your file. It ranks frames by the sum of squared color differences. Each example shows the original and the selected setting.
 
-The menu includes up to three large differences and three everyday backgrounds on the tested Neon revision. Other revisions use additional samples. The pet and changing text appear separately during play. The pixel count measures how many pixels changed. A small color shift can affect many pixels.
+On the supported Neon revision, select a thumbnail to compare the English Connection menu, up to three of the largest changes or three everyday backgrounds. Studio assembles the menu from your own file. The background samples omit the pet and live overlays. A small shift in color can affect many pixels.
+
+For smooth playback, leave **Extra lossless compression** off. If you need space, try it on still images first (`--deflate-static-only`). **Include animations and fonts** (`--deflate-sprites`) saves more space but can slow down some scenes. Both options preserve the colors selected above.
 
 Keep character compression off for playdates. Solo compression can repack bodies, mouths and eyes. Physical playdate and breeding compatibility still need testing. If you remove languages, omitted slots use the primary retained language. Removing unused letters can hide names, visitor text and downloaded content.
 
@@ -54,9 +56,9 @@ Keep character compression off for playdates. Solo compression can repack bodies
 
 Programs require a supported Wave 3 Neon Planets firmware layout and the native ECO menu. Other editions retain their existing patch options.
 
-- **Experimental PICO-8 runtime.** Import your own local .p8 or .p8.png files, or try Orbit and Button Check. Set [individual cartridge controls](docs/cartridge-controls.md) for the dial, buttons, A+B and dial hold. C opens pause. A successful import does not guarantee complete game, audio or timing support.
-- **Optional TOTP vault.** Keep a separate recovery method. PIN protection is limited, and a power interruption during a save can erase the vault. Preloading accounts can replace existing ones. Never share a backup or firmware image containing personal accounts.
-- **Power and display.** Activity can delay dimming. LCD command polling is bounded. See the [hardware audit](docs/chipset-audit.md) for remaining DMA, flash and physical-device risks.
+- **Experimental PICO-8 runtime.** Import your own local .p8 or .p8.png files, or try Orbit and Button Check. Set [individual cartridge controls](docs/cartridge-controls.md) for the dial, buttons, A+B and dial hold. C opens pause. Highlight the current control layout and press B to switch layouts. A successful import does not guarantee complete game, audio or timing support.
+- **Optional TOTP vault.** Select an account, press B and select Rename. Turn the dial to choose a character, press B to set it and click the dial to save. Keep a separate recovery method. PIN protection is limited, and a power interruption during a save can erase the vault. Preloading accounts can replace existing ones. Never share a backup or firmware image containing personal accounts.
+- **Power and display.** In ECO, set DIM earlier than SLEEP. SKIP means the selected dim time falls at or after sleep. A FLOOR setting of OFF leaves the backlight unchanged. On Neon, sustained motion or sound can keep the display bright for up to two extra seconds while the sleep countdown continues. LCD command polling is bounded. See the [hardware audit](docs/chipset-audit.md) for remaining DMA, flash and physical-device risks.
 
 Back up the unit before flashing. These Programs features have emulator coverage and still need physical testing.
 

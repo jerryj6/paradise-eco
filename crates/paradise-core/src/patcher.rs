@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::arc2::{
-    build_arc2, compact_sec1, parse_arc2, parse_sec0_subtables, strip_dead_sec0_tables, wr_u16,
+    build_arc2, compact_sec1_with_policy, parse_arc2, parse_sec0_subtables, strip_dead_sec0_tables, wr_u16,
     wr_u32, LossySpritePreset,
 };
 use crate::locale::{build_pruned_locale, parse_font_tables, ALL_LANG_CODES};
@@ -71,39 +71,39 @@ const TOTP_VAULT_FLASH_ADDR: usize = 0x00D20000;
 
 const OFF_V2_DMA_START_GUARD: u32 = 1244;
 const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1324;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 1950;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 1968;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 2088;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2676;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 2942;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3030;
-const OFF_V2_BL_SET: u32 = 3176;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3238;
-const OFF_V2_AUDIO_SET: u32 = 3256;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 3312;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3472;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3622;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3664;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 3896;
-const OFF_V2_NIGHT_MENU: u32 = 22532;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 4360;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4424;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 4700;
-const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5050;
-const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5178;
-const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5218;
-const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5336;
-const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5432;
-const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5484;
-const OFF_V2_QOL_TICK_HOOK: u32 = 5588;
-const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6184;
-const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6222;
-const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7192;
-const OFF_V2_OEM_MENU_STR_HOOK: u32 = 7636;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 8652;
-const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 8880;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 11356;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 15476;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 2088;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 2106;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 2226;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2818;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 3084;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3172;
+const OFF_V2_BL_SET: u32 = 3318;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3416;
+const OFF_V2_AUDIO_SET: u32 = 3434;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 3490;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3652;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3818;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3860;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 4092;
+const OFF_V2_NIGHT_MENU: u32 = 21220;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 4556;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4620;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 4896;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5246;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5374;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5414;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5532;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5628;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5680;
+const OFF_V2_QOL_TICK_HOOK: u32 = 5784;
+const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6380;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6418;
+const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7388;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 7812;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 8886;
+const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 9118;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 11708;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 15904;
 
 const APP_F_DEFLATE_CODEC: u32 = 1 << 0;
 const APP_F_TOTP_VAULT: u32 = 1 << 1;
@@ -153,6 +153,8 @@ pub struct PatchOptions {
     pub wave3_lz4_all_sprites: bool,
     #[serde(default)]
     pub deflate_sprites: bool,
+    #[serde(default)]
+    pub deflate_static_only: bool,
     #[serde(default)]
     pub lossy_preset: LossySpritePreset,
     pub prune_dead_glyphs: bool,
@@ -243,6 +245,7 @@ impl Default for PatchOptions {
             compact_arc2: true,
             wave3_lz4_all_sprites: false,
             deflate_sprites: false,
+            deflate_static_only: false,
             lossy_preset: LossySpritePreset::Off,
             prune_dead_glyphs: false,
             keep_languages: ALL_LANG_CODES.iter().map(|s| s.to_string()).collect(),
@@ -895,6 +898,42 @@ pub fn inspect_rom(rom: &[u8]) -> Result<RomInspection> {
     })
 }
 
+// Keep the large menu typeface local to the owner's image. Decode once during
+// the build so drawing a menu never borrows the cartridge's LZ4 staging RAM.
+fn program_font(sec0: &[u8], sec1: &[u8]) -> Option<Vec<u8>> {
+    use crate::arc2::{decode_lz4_block, rd_u32};
+    let fonts = parse_font_tables(sec0).ok()?;
+    let font = fonts.get(2)?;
+    let slot = font.spr_id * 4;
+    if font.w != 12 || font.h != 12 || slot + 4 > sec1.len() {
+        return None;
+    }
+    let b = sec1.get(rd_u32(sec1, slot) as usize..)?;
+    if b.len() < 24 || b[4] & 8 == 0 || b[5] != 1 || b[8..10] != [16, 16] {
+        return None;
+    }
+    let data = b.get(rd_u32(b, 20) as usize..)?;
+    let mut rows = Vec::with_capacity(38 * 24);
+    for frame in 0x131..0x157 {
+        let entry = data.get(frame * 8..frame * 8 + 8)?;
+        let off = rd_u32(entry, 0) as usize;
+        let size = rd_u32(entry, 4) as usize;
+        if size > 128 { return None; }
+        let raw = decode_lz4_block(data.get(off..off + size)?, 0x53).ok()?;
+        if raw.len() != 64 { return None; }
+        for y in 3..15 {
+            let mut row = 0u16;
+            for x in 2..14 {
+                if (raw[y * 4 + x / 4] >> ((x % 4) * 2)) & 3 == 2 {
+                    row |= 1 << (x - 2);
+                }
+            }
+            rows.extend_from_slice(&row.to_le_bytes());
+        }
+    }
+    Some(rows)
+}
+
 /// Apply Paradise Eco patches cleanly to a stock 16 MiB Tamagotchi Paradise or MyLab ROM.
 pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, PatchReport)> {
     validate_sonix_rom(orig_rom)?;
@@ -923,6 +962,14 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             "2FA Vault and PICO-8 apps require Paradise Fine Controls & Native ECO Menu.".into(),
         ));
     }
+    let orig_arc = parse_arc2(&orig_rom[..save_start], arc_off)?;
+    if !orig_arc.checksum_ok() || orig_arc.sections.len() < 3 {
+        return Err(EcoError::InvalidArc2 { offset: arc_off, reason: "Invalid resource archive checksum or section count".into() });
+    }
+    let orig_sec0 = &orig_arc.sections[0].data;
+    let orig_sec1 = &orig_arc.sections[1].data;
+    let orig_sec2 = &orig_arc.sections[2].data;
+
     let want_xip = (opts.profile != PatchProfile::SpaceCompactor && opts.power_core)
         || (!mylab && opts.any_qol_enabled())
         || (!mylab && (opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
@@ -938,6 +985,11 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
     if want_xip {
         let syms = syms_opt.as_ref().expect("resolved above");
+        if opts.power_core && !syms.pram_main_mode && opts.profile != PatchProfile::StockVisuals
+            && syms.idle_timeouts_va.is_none()
+        {
+            return Err(EcoError::BrickSafetyViolation("Cannot verify the dim and sleep routines in this firmware.".into()));
+        }
         if (opts.app_totp_vault || opts.app_pico8) && (syms.wave != Wave::Wave3
             || syms.fn_malloc == 0 || syms.fn_free == 0
             || (opts.app_pico8 && syms.reg_lz4_stage_buf != 0x1800_13d0)
@@ -1051,6 +1103,18 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             wr_u32(&mut payload, OFF_P8_BANK_VA, p8_bank_va);
         }
 
+        if (opts.app_totp_vault || opts.app_pico8)
+            && slack_file_start + slack.len() + payload.len() + 38 * 24 + p8_bank_bytes.len() <= slack_file_end
+        {
+            if let Some(font) = program_font(orig_sec0, orig_sec1) {
+                let font_va = payload_va + payload.len() as u32;
+                wr_u32(&mut payload, 0x45c, font_va);
+                payload.extend_from_slice(&font);
+                if !p8_bank_bytes.is_empty() {
+                    wr_u32(&mut payload, OFF_P8_BANK_VA, font_va + font.len() as u32);
+                }
+            }
+        }
         slack.extend_from_slice(&payload);
         if !p8_bank_bytes.is_empty() {
             slack.extend_from_slice(&p8_bank_bytes);
@@ -1489,14 +1553,6 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
     }
 
     // ---- ARC2 Compaction + Selective 1-9 Language & Font Pruning ----
-    let orig_arc = parse_arc2(&orig_rom[..save_start], arc_off)?;
-    if !orig_arc.checksum_ok() || orig_arc.sections.len() < 3 {
-        return Err(EcoError::InvalidArc2 { offset: arc_off, reason: "Invalid resource archive checksum or section count".into() });
-    }
-    let orig_sec0 = &orig_arc.sections[0].data;
-    let orig_sec1 = &orig_arc.sections[1].data;
-    let orig_sec2 = &orig_arc.sections[2].data;
-
     let (new_sec0, sec0_bytes_saved) = if opts.compact_arc2 {
         strip_dead_sec0_tables(orig_sec0)?
     } else {
@@ -1512,12 +1568,13 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
     let effective_lossy = if opts.compact_arc2 { opts.lossy_preset } else { LossySpritePreset::Off };
     let effective_deflate = opts.compact_arc2 && opts.deflate_sprites && deflate_hook_installed;
-    let (new_sec1, sec1_stats) = compact_sec1(
+    let (new_sec1, sec1_stats) = compact_sec1_with_policy(
         orig_sec0,
         orig_sec1,
         opts.compact_arc2,
         opts.wave3_lz4_all_sprites,
         effective_deflate,
+        opts.deflate_static_only,
         effective_lossy,
         &font_keep_sets,
     )?;

@@ -42,6 +42,10 @@ if (process.env.CHECK_MAPS) {
   options.p8_controls = maps;
 }
 const patch = (rom, extra={}) => engine.patchRom(rom, {...options,...extra}, payload);
+const changed = base.slice();
+const symbols = engine.resolveSymbols(base);
+changed[symbols.idle_epilogue_va - 0x10000000 + symbols.xip_file_start] ^= 1;
+await assert.rejects(patch(changed), /Cannot verify the dim/);
 const result = await patch(base);
 assert.ok(Object.values(result.report.safety_audit).every(Boolean));
 console.log(result.report.output_sha256);

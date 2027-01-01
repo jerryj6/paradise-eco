@@ -199,6 +199,7 @@
       compact_arc2: Boolean(opts.compact_arc2),
       wave3_lz4_all_sprites: Boolean(opts.wave3_lz4_all_sprites),
       deflate_sprites: Boolean(opts.deflate_sprites),
+      deflate_static_only: Boolean(opts.deflate_static_only),
       lossy_preset: opts.lossy_preset || 'off',
       prune_dead_glyphs: Boolean(opts.prune_dead_glyphs),
       keep_languages: [...opts.keep_languages],
@@ -262,6 +263,7 @@
     if (opts.compact_arc2) {
       const selected = document.querySelector('[data-lossy][aria-pressed=true]');
       lines.push('Colors  ' + selected.textContent);
+      if (opts.deflate_sprites) lines.push(opts.deflate_static_only ? 'Deflate  Still images' : 'Deflate  All images');
     }
     lines.push('Languages  ' + opts.keep_languages.join(', '));
     if (opts.app_totp_vault)
@@ -395,7 +397,7 @@
         status.textContent = `Comparing image ${i+1} of ${total}…`;
       });
       if (!scan || key !== previewKey) return;
-      const {results, frames} = scan;
+      const {results, frames, menu} = scan;
       if (!frames) { status.textContent = 'This file has no supported full-size images.'; return; }
 
       const selector = document.createElement('select');
@@ -403,6 +405,10 @@
       const pair = document.createElement('div');
       pair.className = 'comparison';
       const items = [];
+      const thumbnails = document.createElement('div');
+      thumbnails.className = 'preview-thumbnails';
+      thumbnails.setAttribute('role', 'group');
+      thumbnails.setAttribute('aria-label', 'All examples');
       function group(title, examples) {
         examples.forEach((item,i) => {
           selector.add(new Option(title + ' ' + (i+1), items.length));
@@ -411,6 +417,9 @@
       }
       function draw() {
         const item = items[selector.selectedIndex];
+        Array.from(thumbnails.children).forEach((button, index) => {
+          button.setAttribute('aria-pressed', String(index === selector.selectedIndex));
+        });
         pair.replaceChildren();
         for (const original of [true,false]) {
           const figure = document.createElement('figure');
@@ -424,7 +433,9 @@
           pair.append(figure);
         }
         const count = item.changed.toLocaleString();
-        status.textContent = `Studio compared ${frames} frames across ${results.length} images. ` +
+        const context = item === menu ? 'English Connection menu assembled from this file. ' :
+          `Studio scanned ${frames} frames. `;
+        status.textContent = context +
           (item.changed ? `${count} of 16,384 pixels changed in this frame.` : 'No visible changes in this frame.');
       }
       const largest = [];
@@ -441,12 +452,43 @@
         });
         if (!similar) largest.push(item);
       }
-      group('Largest color difference', largest);
+      if (state.neonLayout && menu) {
+        selector.add(new Option('Connection menu', items.length));
+        items.push(menu);
+      }
+      group('Most changed', largest);
       const regular = state.neonLayout ? [2511,2513,2515,2512,2514,1303,2267]
         .map(id => results.find(r => r.id === id)).filter(Boolean) : results.slice(Math.floor(results.length/2));
-      group(state.neonLayout ? 'Everyday background' : 'Other example', regular.filter(r => !items.includes(r)).slice(0,3));
+      group(state.neonLayout ? 'Everyday' : 'Other example', regular.filter(r => !items.includes(r)).slice(0,3));
+      items.forEach((item, i) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.title = selector.options[i].text;
+        button.setAttribute('aria-label', button.title);
+        button.onclick = () => { selector.selectedIndex = i; draw(); };
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 128;
+        canvas.setAttribute('aria-hidden', 'true');
+        canvas.getContext('2d').putImageData(new ImageData(item.after,128,128),0,0);
+        button.append(canvas);
+        thumbnails.append(button);
+      });
+      const controls = document.createElement('div');
+      controls.className = 'preview-controls';
+      function step(amount, label) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = amount < 0 ? '‹' : '›';
+        button.setAttribute('aria-label', label);
+        button.onclick = () => {
+          selector.selectedIndex = (selector.selectedIndex + items.length + amount) % items.length;
+          draw();
+        };
+        return button;
+      }
+      controls.append(step(-1, 'Previous image'), selector, step(1, 'Next image'));
       selector.onchange = draw;
-      list.append(selector, pair);
+      list.append(thumbnails, controls, pair);
       draw();
     } catch (error) {
       if (key === previewKey) status.textContent = 'Image comparison failed. ' + error.message;
@@ -487,6 +529,8 @@
     el.rowWave3Lz4.classList.toggle('disabled', !state.compactArc2);
     if (el.optDeflateSprites) {
       el.optDeflateSprites.disabled = limited;
+      document.getElementById('row-deflate-all').hidden = limited || !state.deflateSprites;
+      if (!state.deflateSprites) document.getElementById('opt-deflate-all').checked = false;
       el.rowDeflateSprites.classList.toggle('disabled', !state.compactArc2);
       el.valDeflateEst.textContent = state.compactArc2 && state.deflateSprites ? 'Build to measure' : 'Off';
     }
@@ -516,10 +560,13 @@
     }
     if (sp) {
       if (opts.app_pico8) {
-        const capacity = Math.max(0, sp.xip_slack_total_bytes - sp.xip_slack_added_bytes);
+        // Match the builder's small-font fallback when the bank just fits.
+        const free = sp.xip_slack_total_bytes - sp.xip_slack_added_bytes;
+        const fallback = bankSize() > free ? sp.optional_font_bytes || 0 : 0;
+        const capacity = Math.max(0, free + fallback);
         if (renderP8Budget(capacity)) buildError = true;
-        sp = { ...sp, xip_slack_added_bytes: sp.xip_slack_added_bytes + bankSize(),
-          total_space_saved_bytes: sp.total_space_saved_bytes - bankSize() };
+        sp = { ...sp, xip_slack_added_bytes: sp.xip_slack_added_bytes + bankSize() - fallback,
+          total_space_saved_bytes: sp.total_space_saved_bytes - bankSize() + fallback };
       }
       const lz4Supported = sp.has_lz4_sprites;
 
@@ -611,6 +658,7 @@
       compact_arc2: state.compactArc2,
       wave3_lz4_all_sprites: state.wave3Lz4All,
       deflate_sprites: !isMylab && state.compactArc2 && state.deflateSprites,
+      deflate_static_only: state.deflateSprites && !document.getElementById('opt-deflate-all').checked,
       lossy_preset: state.compactArc2 ? state.lossyPreset : 'off',
       prune_dead_glyphs: state.pruneFonts,
       keep_languages: ALL_LANGS.filter((c) => state.keepLangs.has(c)),
@@ -1368,6 +1416,7 @@
     el.optCompact.addEventListener('change', () => { state.compactArc2 = el.optCompact.checked; invalidateBuildAndPreflight(); refreshUI(); });
     el.optWave3Lz4.addEventListener('change', () => { state.wave3Lz4All = el.optWave3Lz4.checked; invalidateBuildAndPreflight(); refreshUI(); });
     if (el.optDeflateSprites) {
+      document.getElementById('opt-deflate-all').onchange = () => { invalidateBuildAndPreflight(); refreshUI(); };
       el.optDeflateSprites.addEventListener('change', () => { state.deflateSprites = el.optDeflateSprites.checked; invalidateBuildAndPreflight(); refreshUI(); });
     }
     if (el.optAppTotp) {

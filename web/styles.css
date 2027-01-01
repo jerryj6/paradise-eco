@@ -84,17 +84,18 @@ input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 3px 0 0 }
 .workspace nav {
   position: sticky; top: 0; z-index: 2; display: flex; gap: 7px; padding: 12px 14px 14px;
   border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--rim);
-  background: repeating-linear-gradient(-45deg, #fce1f4 0 5px, #f9d4ef 5px 10px);
+  background: repeating-linear-gradient(-45deg, #ffa2de 0 5px, #ff8ae7 5px 10px);
 }
 .workspace nav button {
   flex: 1 1 0; position: relative; padding-inline: 7px; background: var(--paper);
-  border-color: #818dc1; box-shadow: 0 2px 0 #43457c;
+  border-color: #4a85bd; box-shadow: 0 3px 0 #000063; border-radius: 14px; color: #000063;
 }
 .workspace nav button:hover:enabled { background: #fff1fb; border-color: var(--pink) }
-.workspace nav button[aria-pressed=true] { color: var(--ink); background: #fff5fc; border-color: var(--pink); box-shadow: 0 2px 0 var(--pink) }
-.workspace nav button[aria-pressed=true]::after {
-  position: absolute; bottom: -2px; left: 20%; right: 20%; height: 3px;
-  background: var(--pink); content: "";
+.workspace nav button[aria-pressed=true] { border-color: #000063; font-weight: 760 }
+.workspace nav button[aria-pressed=true]::before {
+  display: inline-block; margin-right: 6px; width: 8px; height: 12px; vertical-align: -1px;
+  background: #e416a5; content: "";
+  clip-path: polygon(0 0,25% 0,25% 16%,50% 16%,50% 33%,75% 33%,75% 42%,100% 42%,100% 58%,75% 58%,75% 67%,50% 67%,50% 84%,25% 84%,25% 100%,0 100%);
 }
 .workspace>section { padding: 20px 22px 25px }
 .mini-chip, .lang-chip, #btn-max-mods { min-height: 33px; padding: 4px 10px; font-size: .85rem }
@@ -164,10 +165,18 @@ ul { padding: 0; list-style: none }
 .totp-item-lbl { width: 100% }
 .totp-item-sub, .p8-cart-sub, .p8-dropzone strong { display: block }
 #comparisons h3 { margin: 22px 0 6px }
-#comparisons select { display: block; margin: 12px 0 }
+#preview { margin-top: 18px }
+#scan-status { margin: 4px 0 12px; color: var(--muted); font-size: .9rem }
+.preview-thumbnails { display: flex; max-width: 530px; gap: 5px; margin-bottom: 10px }
+.preview-thumbnails button { flex: 1; padding: 2px; max-width: 72px; min-height: 34px; background: var(--quiet) }
+.preview-thumbnails canvas { display: block; width: 100%; image-rendering: pixelated; border-radius: 3px }
+.preview-thumbnails button[aria-pressed=true] { border-color: var(--pink); box-shadow: inset 0 0 0 1px var(--pink) }
+.preview-controls { display: grid; grid-template-columns: 42px minmax(0,1fr) 42px; gap: 7px; max-width: 530px }
+.preview-controls button { padding: 0; font-size: 1.55rem; line-height: 1 }
+.preview-controls select { width: 100%; padding-inline: 8px }
 .comparison { max-width: 530px; margin: 12px 0 20px }
 .comparison canvas { width: 100%; image-rendering: pixelated; background: #eef1fc; display: block; border-radius: 6px }
-.comparison figcaption { margin-top: 5px; font-size: .86rem }
+.comparison figcaption { margin-top: 5px; text-align: center; font-size: .9rem; font-weight: 650 }
 dialog { width: min(700px,94%); max-height: 90dvh; padding: 24px; color: inherit; background: var(--paper); border: 1px solid var(--rim); border-radius: 11px }
 dialog::backdrop { background: rgb(21 26 77 / 62%) }
 dialog h1 { font-size: 1.42rem }
@@ -218,4 +227,12 @@ dialog h1 { font-size: 1.42rem }
   .totp-item { flex-wrap: wrap }
   .dialog-actions>* { width: 100% }
   .dialog-actions button { width: 100% }
+}
+
+@media (max-width: 440px) {
+  .workspace nav button[aria-pressed=true]::before { width: 5px; height: 9px; margin-right: 3px }
+  .workspace nav button { flex-basis: auto; font-size: .8rem }
+  .preview-controls select { font-size: .84rem }
+  .preview-thumbnails { gap: 3px }
+  .lossy-seg { display: grid; grid-template-columns: 1fr 1fr }
 }

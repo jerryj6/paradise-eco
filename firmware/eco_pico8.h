@@ -1727,6 +1727,32 @@ static void pico8_app_update(const EcoConfig *c, uint32_t *obj) {
 }
 
 __attribute__((noinline))
+static void p8_draw_entry(const EcoConfig *c, const P8CartHdr *ch, uint32_t slot, uint32_t selected) {
+    uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
+    /* A full-width title need not have a terminator in the bank. */
+    char title[sizeof(ch->title) + 1u];
+    uint32_t len = 0u;
+    while (len < sizeof(ch->title) && ch->title[len]) {
+        char ch0 = ch->title[len];
+        if (ch0 >= 'a' && ch0 <= 'z') ch0 -= 'a' - 'A';
+        title[len++] = (ch0 >= ' ' && ch0 <= '~') ? ch0 : '?';
+    }
+    title[len] = 0;
+    app_row(c, slot, selected, len ? title : "UNTITLED");
+    /* Show the imported cart's own thumbnail when it fits beside its name. */
+    if (len && len <= 8u) {
+        const uint8_t *gfx = ((const uint8_t *)ch) + ch->off_gfx;
+        for (uint32_t py = 0; py < 8u; ++py) {
+            for (uint32_t px = 0; px < 8u; ++px) {
+                uint8_t b = gfx[py * 64u + 4u + (px >> 1)];
+                uint8_t col = (px & 1u) ? (b >> 4) : (b & 15u);
+                if (col) eco_fb_px(fb, 110 + px, 22 + slot * 25u + py, p8_rgb565(col));
+            }
+        }
+    }
+}
+
+__attribute__((noinline))
 static void pico8_app_draw(const EcoConfig *c) {
     uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
     if (fb == 0) return;
@@ -1738,74 +1764,33 @@ static void pico8_app_draw(const EcoConfig *c) {
         return;
     }
 
+    app_background(fb);
     if (st->mode == 2u) {
-        /* Pause overlay drawn on top of frozen game frame */
-        eco_fb_rectfill(fb, 14, 24, 113, 102, p8_rgb565(1u));
-        eco_fb_rect(fb, 14, 24, 113, 102, p8_rgb565(7u));
-        eco_fb_text(fb, 36, 30, p8_rgb565(10u), 1u, "PICO-8 PAUSE");
-        const char *items[4];
-        items[0] = "RESUME CART";
-        items[1] = st->ctrl_mode == 2u ? "CTRL: CART" : (st->ctrl_mode ? "CTRL: DPAD" : "CTRL: PLATFORM");
-        items[2] = "RESET CART";
-        items[3] = "EXIT TO SPLORE";
-        for (uint32_t i = 0u; i < 4u; ++i) {
-            int32_t y = 44 + (int32_t)i * 13;
-            uint32_t sel = (i == st->pause_sel);
-            eco_fb_rectfill(fb, 20, y - 2, 107, y + 7, sel ? p8_rgb565(2u) : p8_rgb565(0u));
-            eco_fb_text(fb, 24, y, sel ? p8_rgb565(7u) : p8_rgb565(6u), 1u, items[i]);
-        }
+        app_heading(c, "PAUSED");
+        app_row(c, 0u, st->pause_sel == 0u, "RESUME");
+        app_row(c, 1u, st->pause_sel == 1u, st->ctrl_mode == 2u ? "CART MAP" :
+                (st->ctrl_mode ? "D-PAD" : "PLATFORM"));
+        app_row(c, 2u, st->pause_sel == 2u, "RESET CART");
+        app_row(c, 3u, st->pause_sel == 3u, "CART LIST");
+        app_center(c, 117, st->pause_sel == 1u ? "B CHANGE  C BACK" : "B OK    C RESUME");
         return;
     }
 
-    /* Authentic PICO-8 SPLORE Multi-Cart Browser */
-    eco_fb_rectfill(fb, 0, 0, 127, 127, p8_rgb565(1u));
-    eco_fb_rectfill(fb, 0, 0, 127, 19, p8_rgb565(0u));
-    static const uint8_t rb[8] = { 8u, 9u, 10u, 11u, 12u, 13u, 14u, 7u };
-    for (uint32_t i = 0u; i < 8u; ++i) {
-        eco_fb_rectfill(fb, (int32_t)(i * 16u), 19, (int32_t)(i * 16u + 15u), 20, p8_rgb565(rb[i]));
-    }
-    eco_fb_text(fb, 6, 5, p8_rgb565(7u), 2u, "PICO-8");
-    eco_fb_text(fb, 68, 7, p8_rgb565(14u), 1u, "REAL .P8 VM");
-
-    if (bk == 0 || bk->cart_count == 0u) {
-        eco_fb_rectfill(fb, 8, 32, 119, 92, p8_rgb565(0u));
-        eco_fb_rect(fb, 8, 32, 119, 92, p8_rgb565(8u));
-        eco_fb_text(fb, 18, 46, p8_rgb565(10u), 1u, "NO .P8 CARTS");
-        eco_fb_text(fb, 14, 62, p8_rgb565(7u), 1u, "LOAD .P8/.P8.PNG");
-        eco_fb_text(fb, 14, 72, p8_rgb565(6u), 1u, "IN WEB STUDIO");
-        eco_fb_text(fb, 6, 118, p8_rgb565(6u), 1u, "C:EXIT");
+    if (bk == 0) {
+        app_heading(c, "PICO-8");
+        app_notice(c, "NO CARTS", "ADD CARTS IN", "ECO STUDIO", "C BACK");
         return;
     }
 
     uint32_t n = bk->cart_count;
     uint32_t top = st->first_cart;
-    for (uint32_t slot = 0u; slot < 4u && (top + slot) < n; ++slot) {
+    app_list_heading(c, "PICO-8", st->sel_cart, n);
+    for (uint32_t slot = 0u; slot < 4u && top + slot < n; ++slot) {
         uint32_t idx = top + slot;
         const P8CartHdr *ch = (const P8CartHdr *)(((const uint8_t *)bk) + bk->cart_offsets[idx]);
-        int32_t y = 26 + (int32_t)slot * 22;
-        uint32_t sel = (idx == st->sel_cart);
-        eco_fb_rectfill(fb, 6, y, 121, y + 18, sel ? p8_rgb565(2u) : p8_rgb565(0u));
-        eco_fb_rect(fb, 6, y, 121, y + 18, sel ? p8_rgb565(10u) : p8_rgb565(5u));
-        /* Draw live 8x8 icon from sprite #1 of the real cartridge spritesheet! */
-        const uint8_t *cgfx = ((const uint8_t *)ch) + ch->off_gfx;
-        for (int32_t py = 0; py < 8; ++py) {
-            for (int32_t px = 0; px < 8; ++px) {
-                uint8_t b = cgfx[(uint32_t)py * 64u + ((uint32_t)(8 + px) >> 1)];
-                uint8_t col = ((px & 1) != 0) ? (b >> 4) : (b & 0x0Fu);
-                if (col != 0u) {
-                    eco_fb_rectfill(fb, 10 + px * 1, y + 5 + py * 1, 10 + px * 1, y + 5 + py * 1, p8_rgb565(col));
-                }
-            }
-        }
-        eco_fb_text(fb, 24, y + 7, sel ? p8_rgb565(10u) : p8_rgb565(7u), 1u, ch->title);
+        p8_draw_entry(c, ch, slot, idx == st->sel_cart);
     }
-    if (n > 4u) {
-        int32_t thumb = 88 * 4 / (int32_t)n;
-        int32_t y = 26 + (88 - thumb) * (int32_t)top / ((int32_t)n - 4);
-        eco_fb_rectfill(fb, 124, 26, 125, 113, p8_rgb565(5u));
-        eco_fb_rectfill(fb, 124, y, 125, y + thumb - 1, p8_rgb565(10u));
-    }
-    eco_fb_text(fb, 6, 118, p8_rgb565(6u), 1u, "DIAL:SEL B:PLAY C:EXIT");
+    app_center(c, 117, "B PLAY    C BACK");
 }
 #endif /* P8_HOST_TEST */
 

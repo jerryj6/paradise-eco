@@ -32,6 +32,7 @@ typedef struct {
     const uint8_t *src_end;
     uint32_t bitbuf;
     uint32_t bitcnt;
+    uint32_t truncated;
     EcoHuffLit lt;
     EcoHuffDst dt;
     uint8_t lens[320];
@@ -39,7 +40,11 @@ typedef struct {
 
 static inline uint32_t inf_get_bits(EcoInfState *s, uint32_t n) {
     while (s->bitcnt < n) {
-        uint32_t b = (s->src < s->src_end) ? (uint32_t)(*s->src++) : 0u;
+        if (s->src == s->src_end) {
+            s->truncated = 1u;
+            return 0u;
+        }
+        uint32_t b = *s->src++;
         s->bitbuf |= (b << s->bitcnt);
         s->bitcnt += 8u;
     }
@@ -128,8 +133,11 @@ static uint32_t inf_dist_extra(uint32_t idx) {
     return (idx < 30u) ? (uint32_t)tbl[idx] : 0u;
 }
 
+/* Keep the large Huffman tables off the stock LZ4 call path. */
+__attribute__((noinline))
 static int32_t eco_inflate_raw(const uint8_t *src, uint32_t src_len, uint8_t *dst, uint32_t dst_cap) {
     EcoInfState st;
+    st.truncated = 0u;
     st.src = src;
     st.src_end = src + src_len;
     st.bitbuf = 0u;
@@ -243,7 +251,7 @@ static int32_t eco_inflate_raw(const uint8_t *src, uint32_t src_len, uint8_t *ds
             }
         }
     }
-    return (int32_t)out_pos;
+    return st.truncated ? -1 : (int32_t)out_pos;
 }
 
 __attribute__((used))

@@ -91,44 +91,44 @@
 
   const OFF_V2_DMA_START_GUARD = 1244;
   const OFF_V2_DIRTY_SYNC_AND_BLIT = 1324;
-  const OFF_V2_W1_DMA_BUSY_WFI = 1950;
-  const OFF_V2_W1_DMA_START_DIRTY = 1968;
-  const OFF_V2_IDLE_DIM_HOOK = 2088;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2676;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 2942;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 3030;
-  const OFF_V2_BL_SET = 3176;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 3238;
-  const OFF_V2_AUDIO_SET = 3256;
-  const OFF_V2_BOOT_APPLY_SOUND = 3312;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3472;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3622;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3664;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 3896;
-  const OFF_V2_NIGHT_MENU = 22532;
-  const OFF_V2_SOUND_INIT_HOOK = 4360;
-  const OFF_V2_SOUND_UPDATE_HOOK = 4424;
-  const OFF_V2_SOUND_DRAW_HOOK = 4700;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5050;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5178;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5218;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5336;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 5432;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5484;
-  const OFF_V2_QOL_TICK_HOOK = 5588;
-  const OFF_V2_QOL_ROLLOVER_HOOK = 6184;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6222;
-  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7192;
-  const OFF_V2_OEM_MENU_STR_HOOK = 7636;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 8652;
-  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 8880;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 11356;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 15476;
+  const OFF_V2_W1_DMA_BUSY_WFI = 2088;
+  const OFF_V2_W1_DMA_START_DIRTY = 2106;
+  const OFF_V2_IDLE_DIM_HOOK = 2226;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2818;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 3084;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 3172;
+  const OFF_V2_BL_SET = 3318;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 3416;
+  const OFF_V2_AUDIO_SET = 3434;
+  const OFF_V2_BOOT_APPLY_SOUND = 3490;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3652;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3818;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3860;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4092;
+  const OFF_V2_NIGHT_MENU = 21220;
+  const OFF_V2_SOUND_INIT_HOOK = 4556;
+  const OFF_V2_SOUND_UPDATE_HOOK = 4620;
+  const OFF_V2_SOUND_DRAW_HOOK = 4896;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5246;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5374;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5414;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5532;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 5628;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5680;
+  const OFF_V2_QOL_TICK_HOOK = 5784;
+  const OFF_V2_QOL_ROLLOVER_HOOK = 6380;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6418;
+  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7388;
+  const OFF_V2_OEM_MENU_STR_HOOK = 7812;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 8886;
+  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9118;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 11708;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 15904;
 
-  const ECO_PAYLOAD_EXPECTED_LEN = 46560;
+  const ECO_PAYLOAD_EXPECTED_LEN = 46364;
   const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
   const ECO_PAYLOAD_EXPECTED_VER = 12;
-  const ECO_PAYLOAD_EXPECTED_SHA256 = '81545fe59867df204c282f373964c8ce90fcf51863adaf3b65f4914dd0300207';
+  const ECO_PAYLOAD_EXPECTED_SHA256 = 'a32d3011fe6d34c4b4aba80d2c4794b7ef737d19297d8be2436bbef396427592';
 
   const APP_F_DEFLATE_CODEC = 1 << 0;
   const APP_F_TOTP_VAULT = 1 << 1;
@@ -401,6 +401,8 @@
 
   function parseSec0Subtables(sec0) {
     const firstOff = rd32(sec0, 0) * 2;
+    if (sec0.length < 4 || firstOff < 4 || firstOff > sec0.length || firstOff % 4)
+      throw new Error('Invalid resource table size.');
     const n = firstOff / 4;
     const offs = [];
     for (let i = 0; i < n; i++) offs.push(rd32(sec0, i * 4) * 2);
@@ -408,6 +410,7 @@
     for (let i = 0; i < n; i++) {
       const s = offs[i];
       const e = i + 1 < n ? offs[i + 1] : sec0.length;
+      if (s > e || e > sec0.length) throw new Error('Resource table outside archive.');
       tables.push(sec0.slice(s, e));
     }
     return tables;
@@ -1818,13 +1821,14 @@
     const b4 = blob[4];
     if ((b4 & 0x08) !== 0 || (b4 & 0x20) === 0) return blob;
     const b5 = blob[5];
+    if (b5 > 3) return blob;
     const fr = rd16(blob, 6);
     const w = blob[8], h = blob[9];
     const datOff = rd32(blob, 20);
     const bpp = 1 << b5;
     const stride = Math.ceil((w * h * bpp) / 8);
     const ftblSz = fr * 8;
-    if (datOff + ftblSz > blob.length || fr === 0 || stride === 0) return blob;
+    if (datOff + ftblSz > blob.length || fr === 0 || stride === 0 || stride > 0x4000) return blob;
 
     const ftbl = new Uint8Array(ftblSz);
     const chunks = [];
@@ -1893,7 +1897,7 @@
     return groups;
   }
 
-  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, enableDeflateSprites, lossyPreset, fontKeepSets) {
+  function compactSec1(sec0, sec1, enableRleDedup, enableWave3Lz4Chars, enableDeflateSprites, lossyPreset, fontKeepSets, staticOnly) {
     const offs = readSpriteOffsets(sec1);
     const nSpr = offs.length;
     const firstOff = nSpr * 4;
@@ -1979,7 +1983,8 @@
           }
         }
 
-        if (enableDeflateSprites && sec1HasLz4 && working.length >= 24 && (working[4] & 0x08) !== 0) {
+        if (enableDeflateSprites && sec1HasLz4 && working.length >= 24 && (working[4] & 0x08) !== 0 &&
+            (!staticOnly || (!isChar && !isFont && rd16(working, 6) === 1))) {
           const df = reencodeLz4SpriteOpt(working, true);
           if (df.length < working.length) {
             lz4BytesSaved += working.length - df.length;
@@ -2083,6 +2088,12 @@
       if (tgt !== null && tgt >= XIP_VA_BASE && tgt < XIP_VA_BASE + 0xF0000) out.push([va, tgt]);
     }
     return out;
+  }
+
+  function idleTimeoutSite(xip) {
+    const hits = findExact(xip, [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81]);
+    const off = hits[0] - XIP_VA_BASE - 0x40;
+    return hits.length === 1 && off >= 0 && rd32(xip, off) === 0xbd80b006 ? hits[0] : null;
   }
 
   function findExact(buf, pat, baseVa = XIP_VA_BASE) {
@@ -2591,7 +2602,7 @@
       reg_fps_stat = (reg_tick_80hz - 0x14) >>> 0;
       main_sync_end = (main_sync_start + 0x6C) >>> 0;
       main_adc_call = findCallersOf(xip, fn_adc_update).find((c) => c < main_sync_start && main_sync_start - c < 0x140);
-      const idleHit = findExact(xip, [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81])[0];
+      const idleHit = idleTimeoutSite(xip);
       if (idleHit) {
         idle_timeouts_va = idleHit;
         idle_epilogue_va = (idleHit - 0x40) >>> 0;
@@ -3001,7 +3012,7 @@
     const reg_fps_stat = (reg_tick_80hz - 0x14) >>> 0;
     const main_sync_end = (main_sync_start + 0x6C) >>> 0;
     const main_adc_call = findCallersOf(xip, fn_adc_update).find((c) => c < main_sync_start && main_sync_start - c < 0x140);
-    const idleHit = findExact(xip, [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81])[0];
+    const idleHit = idleTimeoutSite(xip);
     const idle_timeouts_va = idleHit || null;
     const idle_epilogue_va = idleHit ? ((idleHit - 0x40) >>> 0) : null;
 
@@ -3563,6 +3574,32 @@
     };
   }
 
+  // Match program_font in patcher.rs. The ROM supplies its own 12 px glyphs.
+  function programFont(sec0, sec1) {
+    const font = parseFontTables(sec0)[2];
+    if (font.w !== 12 || font.h !== 12 || font.spr_id * 4 + 4 > sec1.length) return null;
+    const b = sec1.subarray(rd32(sec1, font.spr_id * 4));
+    if (b.length < 24 || !(b[4] & 8) || b[5] !== 1 || b[8] !== 16 || b[9] !== 16) return null;
+    const data = b.subarray(rd32(b, 20));
+    const rows = new Uint8Array(38 * 24);
+    for (let frame = 0x131; frame < 0x157; frame++) {
+      if (frame * 8 + 8 > data.length) return null;
+      const start = rd32(data, frame * 8), size = rd32(data, frame * 8 + 4);
+      if (size > 128 || start + size > data.length) return null;
+      let raw;
+      try { raw = decodeLz4Block(data.subarray(start, start + size), 0x53); }
+      catch { return null; }
+      if (raw.length !== 64) return null;
+      for (let y = 3; y < 15; y++) {
+        let row = 0;
+        for (let x = 2; x < 14; x++)
+          if (((raw[y * 4 + (x >> 2)] >> ((x % 4) * 2)) & 3) === 2) row |= 1 << (x - 2);
+        wr16(rows, (frame - 0x131) * 24 + (y - 3) * 2, row);
+      }
+    }
+    return rows;
+  }
+
   async function patchRom(origRom, opts, payloadOverride) {
     validateSonixRom(origRom);
     const mylab = isMyLabRom(origRom);
@@ -3584,6 +3621,8 @@
     if ((opts.app_totp_vault || opts.app_pico8) && (!opts.fine_ui_eco || mylab)) {
       throw new Error('2FA Vault and PICO-8 apps require Paradise Fine Controls & Native ECO Menu.');
     }
+    const origArc = parseArc2(origRom.subarray(0, saveStart), arcOff);
+    if (!origArc.checksumOk || origArc.sections.length < 3) throw new Error('Invalid resource archive checksum or section count.');
     const wantXip = (opts.profile !== 'space_compactor' && opts.power_core)
       || (!mylab && anyQolEnabled(opts))
       || (!mylab && (opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
@@ -3600,6 +3639,8 @@
             !syms.qol?.fn_rtc_read || !syms.qol?.reg_rtc_now)))) {
         throw new Error('Programs requires the supported Wave 3 memory layout and hardware routines.');
       }
+      if (opts.power_core && !syms.pram_main_mode && opts.profile !== 'stock_visuals' && !syms.idle_timeouts_va)
+        throw new Error('Cannot verify the dim and sleep routines in this firmware.');
       const payloadBaseBin = await loadEcoPayload(payloadOverride);
       const xipBase = syms.xip_file_start;
       const va2f = (va) => vaToFileAt(va, xipBase);
@@ -3670,6 +3711,18 @@
         wr32(payload, OFF_P8_BANK_VA, (payloadVa + payload.length) >>> 0);
       }
 
+      if ((opts.app_totp_vault || opts.app_pico8) &&
+          slackFileStart + slack.length + payload.length + 38 * 24 + (p8BankBytes?.length || 0) <= slackFileEnd) {
+        const font = programFont(origArc.sections[0].data, origArc.sections[1].data);
+        if (font) {
+          wr32(payload, 0x45c, payloadVa + payload.length);
+          if (p8BankBytes) wr32(payload, OFF_P8_BANK_VA, payloadVa + payload.length + font.length);
+          const extended = new Uint8Array(payload.length + font.length);
+          extended.set(payload);
+          extended.set(font, payload.length);
+          payload = extended;
+        }
+      }
       for (let i = 0; i < payload.length; i++) slack.push(payload[i]);
       if (p8BankBytes) {
         for (let i = 0; i < p8BankBytes.length; i++) slack.push(p8BankBytes[i]);
@@ -3881,8 +3934,6 @@
     }
 
     // ARC2 compaction + multi-language & font pruning
-    const origArc = parseArc2(origRom.subarray(0, saveStart), arcOff);
-    if (!origArc.checksumOk || origArc.sections.length < 3) throw new Error('Invalid resource archive checksum or section count.');
     const { sec0: newSec0, saved: sec0Saved } = opts.compact_arc2
       ? stripDeadSec0Tables(origArc.sections[0].data)
       : { sec0: origArc.sections[0].data.slice(), saved: 0 };
@@ -3891,7 +3942,7 @@
     const lossyPreset = opts.compact_arc2 ? normalizeLossyPreset(opts.lossy_preset) : 'off';
     const { newSec2, fontKeepSets, stats: locStats } = buildPrunedLocale(newSec0, origArc.sections[2].data, opts.keep_languages, opts.prune_dead_glyphs);
     const { sec1: newSec1, stats: sec1Stats } = compactSec1(
-      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, enableDeflate, lossyPreset, fontKeepSets,
+      origArc.sections[0].data, origArc.sections[1].data, opts.compact_arc2, enableW3Lz4Chars, enableDeflate, lossyPreset, fontKeepSets, opts.deflate_static_only,
     );
     if (sec1Stats.lz4_bytes_saved > 0) {
       hooksApplied.push(`Optimal DP-LZ4 sprite compaction (+${Math.round(sec1Stats.lz4_bytes_saved / 1024)} KB)`);
@@ -4065,7 +4116,8 @@
       curVa += 8;
       if (!syms.is_mylab && opts && needsCatchupHook(opts)) curVa += 8;
       while ((curVa & 3) !== 0) curVa++;
-      return (curVa - syms.xip_slack_va) + payLen;
+      const fontBytes = (opts?.app_totp_vault || opts?.app_pico8) && menuFont ? menuFont.length : 0;
+      return (curVa - syms.xip_slack_va) + payLen + fontBytes;
     }
 
     let cancelled = false;
@@ -4096,24 +4148,91 @@
 
     // Reuse the exact lossless inputs from analysis. Compare complete screen-sized
     // frames, retaining only the most changed frame of each distinct image.
+    const menuFont = sec1HasLz4 && programFont(origSec0, origSec1);
     const screens = [];
     function pixels(blob, frame) {
+      if (blob.length < 24 || blob[5] > 3 || frame < 0 || frame >= rd16(blob, 6)) return null;
+      const count = blob[8] * blob[9];
       const bits = 1 << blob[5], data = rd32(blob, 20), entry = data + frame * 8;
+      if (!count || entry + 8 > blob.length) return null;
+      const bytes = Math.ceil(count * bits / 8);
       const offset = rd32(blob, entry), size = rd32(blob, entry + 4);
       if (offset >>> 31 || data + offset + size > blob.length || bits > 8) return null;
       const block = blob.subarray(data + offset, data + offset + size);
       const raw = blob[4] & 8 ? decodeLz4Block(block, 0x53) :
-        blob[4] & 32 ? decodeRle8(block, 2048 * bits, 0x53) : null;
-      if (raw?.length !== 2048 * bits || data < 24 + (2 << bits)) return null;
+        blob[4] & 32 ? decodeRle8(block, bytes, 0x53) : null;
+      if (raw?.length !== bytes || data < 24 + (2 << bits)) return null;
       const palette = Array.from({length:1 << bits}, (_, i) => rgb565ToRgb8Int(rd16(blob, 24 + 2*i)));
-      const rgba = new Uint8ClampedArray(128 * 128 * 4);
-      for (let i = 0; i < 16384; i++) {
+      const rgba = new Uint8ClampedArray(count * 4);
+      for (let i = 0; i < count; i++) {
         const index = (raw[(i*bits) >> 3] >> ((i*bits) & 7)) & ((1 << bits)-1);
-        if (!index) continue;
+        if (!index && (blob[4] & 4)) continue;
         rgba.set(palette[index], i*4);
         rgba[i*4+3] = 255;
       }
       return rgba;
+    }
+
+    // Neon Connection, composed from the local menu tile, navigation sprites
+    // and the owner's large menu font. No stock graphics are shipped in Studio.
+    const menuParts = new Map();
+    function connectionMenu(getFrame) {
+      if (!menuFont) return null;
+      const tile = getFrame(207, 0), cursor = getFrame(91, 1);
+      const up = getFrame(90, 0), down = getFrame(90, 1);
+      if (tile?.length !== 64*64*4 || [cursor, up, down].some(f => f?.length !== 16*16*4)) return null;
+      const rgba = new Uint8ClampedArray(128*128*4);
+      const color = v => [...rgb565ToRgb8Int(v), 255];
+      const ink = color(0x000c), rim = color(0x4c37), white = color(0xffff), faded = color(0x8fbb);
+      const put = (x, y, pixel) => rgba.set(pixel, 4*(y*128+x));
+      for (let y=0; y<128; y++) for (let x=0; x<128; x++) {
+        const offset = 4*((y%64)*64 + x%64);
+        put(x,y,tile.subarray(offset,offset+4));
+      }
+      const inset = [6,4,3,2,1,1,0,0,0,0,0,0,0,0,0,0,0,1,1,2,3,4,6];
+      for (const [i,label] of ['PLAYDATE','GIFTS','PLANETS','DOWNLOAD'].entries()) {
+        const y = 7 + 28*i;
+        for (let row=0; row<23; row++) {
+          const edge = inset[row];
+          const inner = row >= 16 ? [2,2,3,4,6][row-16] : Math.max(inset[row-1] || 0, edge+1);
+          for (let x=edge; x<128-edge; x++) {
+            const outline = !row || row>=21 || x<inner || x>=128-inner;
+            put(x,y+row,outline ? (row>=15 ? ink : rim) : white);
+          }
+        }
+        let pen = 14;
+        for (let k=0; k<label.length; k++) {
+          const idx = label.charCodeAt(k)-65+12;
+          for (let row=0; row<12; row++) {
+            const mask = rd16(menuFont, 24*idx+row*2);
+            for (let x=0; x<12; x++) if (mask & (1<<x))
+              put(pen+x-(label[k] === 'I' ? 1 : 0), y+6+row, i===2 ? faded : ink);
+          }
+          pen += label[k] === 'I' ? 8 : 10;
+        }
+      }
+      for (const [frame,x,y] of [[cursor,-2,10],[up,88,114],[down,108,112]]) {
+        for (let k=0; k<256; k++) {
+          const px=x+k%16, py=y+(k>>4);
+          if (frame[4*k+3] && px>=0 && px<128 && py>=0 && py<128)
+            put(px,py,frame.subarray(k*4,k*4+4));
+        }
+      }
+      return rgba;
+    }
+
+    function menuComparison(preset) {
+      if (menuParts.size !== 3) return null;
+      const before = connectionMenu((id, frame) => pixels(menuParts.get(id).raw, frame));
+      const after = connectionMenu((id, frame) => {
+        const {packed} = menuParts.get(id);
+        return pixels(tryRdLossySprite(packed, normalizeLossyPreset(preset), false), frame);
+      });
+      if (!before || !after) return null;
+      let changed = 0;
+      for (let p=0; p<before.length; p+=4)
+        if (rd32(before,p) !== rd32(after,p)) changed++;
+      return {id:'Connection', before, after, changed};
     }
 
     async function compareScreens(preset, progress, checkFrame) {
@@ -4141,7 +4260,7 @@
         if (best) results.push(best);
         if (i % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       }
-      return {frames, results: results.sort((a,b) => b.error - a.error)};
+      return {frames, menu: menuComparison(preset), results: results.sort((a,b) => b.error - a.error)};
     }
 
     async function warmUp(onProgress) {
@@ -4197,6 +4316,10 @@
               packed = bd;
             }
           }
+        }
+        if (menuFont && !isChar && !isFont) {
+          for (const sid of sids) if (sid === 207 || sid === 90 || sid === 91)
+            menuParts.set(sid, {raw, packed});
         }
         if (sec1HasLz4 && !isChar && !isFont && raw[8] === 128 && raw[9] === 128)
           screens.push({id: sids[0], raw, packed});
@@ -4302,7 +4425,8 @@
       if (mylab && anyQolEnabled(opts)) {
         throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');
       }
-      const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) || (!mylab && anyQolEnabled(opts));
+      const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) ||
+        (!mylab && (anyQolEnabled(opts) || opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
       const xipAdded = wantXip ? calcExactXipSlackAdded(opts) : 0;
 
       const sec0 = opts.compact_arc2 ? strippedSec0 : origSec0;
@@ -4380,6 +4504,7 @@
         sec1_lossy_bytes_saved: lossySaved,
         sec2_lang_bytes_saved: locStats.sec2_bytes_saved,
         char_lz4_extra_saved: charLz4ExtraSaved,
+        optional_font_bytes: wantXip && opts.app_pico8 && menuFont ? menuFont.length : 0,
         xip_slack_added_bytes: xipAdded,
         xip_slack_total_bytes: xipSlackTotal,
         total_space_saved_bytes: arc2Reclaimed - xipAdded,
@@ -4388,6 +4513,9 @@
 
     return {
       warmUp, compareScreens,
+      menuFrame() {
+        return connectionMenu((id, frame) => this.screenFrame(id, frame));
+      },
       screenFrame(id, frame) {
         const offset = offs[id];
         return pixels(origSec1.subarray(offset, nextMap.get(offset)), frame);

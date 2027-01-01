@@ -131,9 +131,12 @@ enum Command {
         /// Add an on-device Travel Freeze pause toggle to the native ECO menu
         #[arg(long)]
         qol_travel_freeze: bool,
-        /// Enable Wave-3 XIP RFC 1951 Raw Deflate lossless sprite codec (+2.1 MiB free, zero distortion)
+        /// Use extra lossless compression on Wave 3, including animated sprites
         #[arg(long)]
         deflate_sprites: bool,
+        /// Use extra compression only on single-frame, non-character images
+        #[arg(long, conflicts_with = "deflate_sprites")]
+        deflate_static_only: bool,
         /// Add Air-Gapped Hardware 2FA (RFC 6238 TOTP) Vault to SETTINGS -> PROGRAMS
         #[arg(long)]
         app_totp: bool,
@@ -264,6 +267,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             qol_telemetry_hud,
             qol_travel_freeze,
             deflate_sprites,
+            deflate_static_only,
             app_totp,
             totp_pin_on,
             totp_pin,
@@ -302,7 +306,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 fine_ui_eco: prof == PatchProfile::SafeMaxV3 && !no_eco_ui,
                 compact_arc2: !no_compact,
                 wave3_lz4_all_sprites: max_compaction,
-                deflate_sprites,
+                deflate_sprites: deflate_sprites || deflate_static_only,
+                deflate_static_only,
                 lossy_preset: lossy.into(),
                 prune_dead_glyphs: prune_fonts,
                 keep_languages: parse_langs(&keep_langs),

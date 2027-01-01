@@ -311,6 +311,85 @@ static void eco_fb_text(uint16_t *fb, int32_t x, int32_t y, uint16_t col, uint32
     }
 }
 
+/* Programs use ECO's ROM text, white rows and arrow. The app scenes don't
+ * have a stock background object, so paint the diagonal stripes directly. */
+static void app_background(uint16_t *fb) {
+    for (uint32_t y = 0; y < 128u; ++y) {
+        for (uint32_t x = 0; x < 128u; ++x)
+            *fb++ = ((x + y) & 4u) ? 0xFC5Cu : 0xFD1Bu;
+    }
+}
+
+static void app_center(const EcoConfig *c, int32_t y, const char *text) {
+    fb_draw_stock_text(c, 64, y, COL_BANDAI_NAVY, 1u, 0u, text);
+}
+
+static void app_heading(const EcoConfig *c, const char *text) {
+    fb_draw_stock_text(c, 64, 4, COL_BANDAI_NAVY, 1u, 1u, text);
+}
+
+/* Selected position, including the two-digit end of a 16-cart bank. */
+static void app_list_heading(const EcoConfig *c, const char *text, uint32_t pos, uint32_t count) {
+    char page[6];
+    char *p = append_u_compact(page, pos + 1u);
+    *p++ = '/';
+    *append_u_compact(p, count) = 0;
+    fb_draw_stock_text(c, 7, 4, COL_BANDAI_NAVY, 0u, 1u, text);
+    fb_draw_stock_text(c, 121, 4, COL_BANDAI_NAVY, 2u, 1u, page);
+}
+
+static void app_row(const EcoConfig *c, uint32_t slot, uint32_t selected, const char *text) {
+    int32_t y = 15 + 25 * (int32_t)slot;
+    fb_draw_stock_pill(c, y);
+    if (selected) fb_draw_stock_arrow(c, y);
+    uint32_t len = 0;
+    while (text[len]) ++len;
+    const uint16_t *font = (const uint16_t *)(uintptr_t)c->program_font;
+    if (font && len <= 11u) {
+        for (uint32_t i = 0; i < len; ++i) {
+            uint16_t g = oem_ascii_to_glyph(text[i]);
+            if (g < 0x132u || g > 0x157u) {
+                if (text[i] != ' ') font = 0;
+            }
+        }
+    }
+    if (font && len <= 11u) {
+        uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
+        for (uint32_t i = 0; i < len; ++i) {
+            if (text[i] == ' ') continue;
+            const uint16_t *glyph = font + (oem_ascii_to_glyph(text[i]) - 0x132u) * 12u;
+            for (uint32_t row = 0; row < 12u; ++row) {
+                uint32_t bits = glyph[row];
+                for (uint32_t x = 0; x < 12u; ++x)
+                    if (bits & (1u << x)) fb[(y + 6 + row) * 128 + 14 + i * 10 + x] = COL_BANDAI_NAVY;
+            }
+        }
+    } else {
+        fb_draw_stock_text(c, 13, y + 7, COL_BANDAI_NAVY, 0u, len <= 13u, text);
+    }
+}
+
+/* Taller panels retain the same stepped corners as the 23px menu rows. */
+static void app_panel(const EcoConfig *c, int32_t top, int32_t bottom) {
+    for (int32_t y = top; y <= bottom; ++y) {
+        int32_t d = (y - top < bottom - y) ? y - top : bottom - y;
+        int32_t inset = 2 + (d < 6 ? c->pill_inset[d] : 0);
+        uint16_t edge = y >= bottom - 5 ? COL_BANDAI_NAVY : COL_PILL_RIM;
+        fb_hline(c, inset, 127 - inset, y, edge);
+        if (y > top && y < bottom - 1)
+            fb_hline(c, inset + 1, 126 - inset, y, COL_WHITE);
+    }
+}
+
+static void app_notice(const EcoConfig *c, const char *title, const char *line1,
+                       const char *line2, const char *buttons) {
+    app_panel(c, 26, 96);
+    fb_draw_stock_text(c, 64, 39, COL_BANDAI_NAVY, 1u, 1u, title);
+    app_center(c, 60, line1);
+    app_center(c, 74, line2);
+    app_center(c, 117, buttons);
+}
+
 /* ---- Shared Hardware Input Helpers ---- */
 static int32_t app_poll_dial_delta(const EcoConfig *c, uint8_t *last_det) {
     if (c->reg_dial_prev == 0u) return 0;
@@ -885,176 +964,123 @@ static void totp_app_draw(const EcoConfig *c) {
     EcoTotpVault *v = (EcoTotpVault *)(uintptr_t)st->vault_ptr;
     if (v == 0) return;
 
-    const uint16_t C_BG     = 0x0842u;
-    const uint16_t C_CARD   = 0x10A4u;
-    const uint16_t C_RIM    = 0x29AAu;
-    const uint16_t C_MINT   = 0x07F3u;
-    const uint16_t C_AMBER  = 0xFD60u;
-    const uint16_t C_CORAL  = 0xF9A6u;
-    const uint16_t C_CYAN   = 0x2D7Fu;
-    const uint16_t C_MUTED  = 0x8430u;
-    const uint16_t C_WHITE  = 0xFFFFu;
-
-    eco_fb_rectfill(fb, 0, 0, 127, 127, C_BG);
-    eco_fb_rectfill(fb, 0, 0, 127, 15, C_CARD);
-    eco_fb_rectfill(fb, 0, 15, 127, 15, C_RIM);
-    eco_fb_text(fb, 5, 5, C_MINT, 1u, "ECO 2FA VAULT");
+    app_background(fb);
     if (st->mode == TOTP_M_ERROR) {
-        eco_fb_text(fb, 9, 44, C_CORAL, 1u, "VAULT ERROR");
-        eco_fb_text(fb, 9, 64, C_WHITE, 1u, "CHECK BACKUP");
-        eco_fb_text(fb, 9, 99, C_MUTED, 1u, "C BACK");
+        app_heading(c, "2FA VAULT");
+        app_notice(c, "VAULT ERROR", "CHECK YOUR", "BACKUP", "C BACK");
         return;
     }
-    if (st->mode == TOTP_M_PIN_LOCK) eco_fb_text(fb, 98, 5, C_AMBER, 1u, "LOCK");
-    else if (st->mode == TOTP_M_SET_PIN) eco_fb_text(fb, 98, 5, C_AMBER, 1u, "PIN");
-    else eco_fb_text(fb, 98, 5, v->pin_enabled ? C_CYAN : C_MINT, 1u, v->pin_enabled ? "OPEN" : "FREE");
 
-    /* PIN LOCK or SET PIN screen */
     if (st->mode == TOTP_M_PIN_LOCK || st->mode == TOTP_M_SET_PIN) {
-        const uint8_t *p = (st->mode == TOTP_M_SET_PIN) ? st->new_pin : st->pin;
-        eco_fb_text(fb, 14, 24, C_WHITE, 1u, (st->mode == TOTP_M_SET_PIN) ? "SET NEW 4-PIN" : "ENTER VAULT PIN");
-        eco_fb_text(fb, 14, 33, C_MUTED, 1u, "DIAL/A:NUM  B:OK");
+        uint32_t setting = st->mode == TOTP_M_SET_PIN;
+        const uint8_t *p = setting ? st->new_pin : st->pin;
+        app_heading(c, setting ? "SET NEW PIN" : "ENTER PIN");
+        app_panel(c, 18, 95);
+        app_center(c, 27, "DIAL/A TO CHANGE");
         for (uint32_t i = 0u; i < 4u; ++i) {
-            int32_t bx = 10 + (int32_t)i * 28;
-            uint32_t active = (i == st->pin_pos);
-            eco_fb_rectfill(fb, bx, 48, bx + 22, 82, C_CARD);
-            eco_fb_rect(fb, bx, 48, bx + 22, 82, active ? C_MINT : C_RIM);
-            if (active) eco_fb_rect(fb, bx + 1, 49, bx + 21, 81, C_MINT);
-            char dbuf[2];
-            dbuf[0] = (char)('0' + (p[i] % 10u));
-            dbuf[1] = '\0';
-            eco_fb_text(fb, bx + 6, 56, active ? C_WHITE : C_CYAN, 3u, dbuf);
+            int32_t bx = 11 + (int32_t)i * 28;
+            uint32_t active = i == st->pin_pos;
+            eco_fb_rect(fb, bx, 43, bx + 21, 75, active ? COL_VAL_ACCENT : COL_PILL_RIM);
+            if (active) eco_fb_rect(fb, bx + 1, 44, bx + 20, 74, COL_VAL_ACCENT);
+            char digit[2] = {i < st->pin_pos ? '*' : (char)('0' + (p[i] % 10u)), 0};
+            eco_fb_text(fb, bx + 5, 50, COL_BANDAI_NAVY, 4u, digit);
         }
-        if (st->err_timer > 0u) {
-            eco_fb_rectfill(fb, 14, 92, 113, 106, C_CORAL);
-            eco_fb_text(fb, 28, 97, C_BG, 1u, "WRONG PIN!");
-        } else {
-            eco_fb_text(fb, 14, 94, C_MUTED, 1u, "AIR-GAPPED SHA-1");
-            eco_fb_text(fb, 14, 104, C_MUTED, 1u, "FLASH 0XD20000");
-        }
-        eco_fb_text(fb, 12, 118, C_RIM, 1u, "C:BACK   B:NEXT");
+        if (st->err_timer && !setting)
+            fb_draw_stock_text(c, 64, 82, COL_VAL_ACCENT, 1u, 1u, "WRONG PIN");
+        app_center(c, 104, st->pin_pos < 3u ? "B NEXT DIGIT" : (setting ? "B SAVE PIN" : "B UNLOCK"));
+        app_center(c, 117, st->pin_pos ? "C PREVIOUS" : (setting ? "C CANCEL" : "C BACK"));
         return;
     }
 
-    /* ADD ACCOUNT: LABEL */
     if (st->mode == TOTP_M_ADD_LABEL || st->mode == TOTP_M_RENAME) {
-        const uint32_t rename = st->mode == TOTP_M_RENAME;
-        eco_fb_text(fb, 8, 22, C_CYAN, 1u, rename ? "RENAME ACCOUNT" : "ADD 1/2: LABEL");
-        eco_fb_rectfill(fb, 8, 34, 119, 52, C_CARD);
-        eco_fb_rect(fb, 8, 34, 119, 52, C_MINT);
+        uint32_t rename = st->mode == TOTP_M_RENAME;
+        app_heading(c, rename ? "RENAME ACCOUNT" : "1/2 NAME");
+        app_panel(c, 16, 76);
         for (uint32_t slot = 0u; slot < 10u; ++slot) {
-            int32_t x = 14 + (int32_t)slot * 10;
-            char glyph[2] = {slot < st->lbl_len ? st->lbl_buf[slot] : '.', '\0'};
-            eco_fb_text(fb, x, 40, slot < st->lbl_len ? C_WHITE : C_MUTED, 1u, glyph);
-            if (slot == st->lbl_pos) eco_fb_rectfill(fb, x, 47, x + 4, 48, C_AMBER);
+            int32_t x = 10 + (int32_t)slot * 11;
+            char glyph[2] = {slot < st->lbl_len ? st->lbl_buf[slot] : '.', 0};
+            fb_draw_stock_text(c, x, 25, COL_BANDAI_NAVY, 0u, 1u, glyph);
+            if (slot == st->lbl_pos) eco_fb_rectfill(fb, x, 35, x + 7, 36, COL_VAL_ACCENT);
         }
-        eco_fb_rectfill(fb, 46, 62, 82, 88, C_CARD);
-        eco_fb_rect(fb, 46, 62, 82, 88, C_AMBER);
-        if (st->char_idx >= 37u) {
-            eco_fb_text(fb, 51, 72, C_MINT, 1u, st->char_idx == 37u ? "SPACE" : "DELETE");
+        if (st->err_timer && rename) {
+            fb_draw_stock_text(c, 64, 51, COL_VAL_ACCENT, 1u, 1u, "ENTER A NAME");
+        } else if (st->char_idx >= 37u) {
+            app_center(c, 51, st->char_idx == 37u ? "SPACE" : "DELETE");
         } else {
-            char cbuf[2] = {totp_lbl_char(st->char_idx), '\0'};
-            eco_fb_text(fb, 60, 68, C_WHITE, 3u, cbuf);
+            char choice[2] = {totp_lbl_char(st->char_idx), 0};
+            eco_fb_text(fb, 58, 45, COL_BANDAI_NAVY, 4u, choice);
         }
-        eco_fb_text(fb, 6, 92, C_MUTED, 1u, "DIAL:LETTER  A:MOVE");
-        eco_fb_text(fb, 6, 103, C_WHITE, 1u, rename ? "B:SET  CLICK:SAVE" : "B:SET  CLICK:NEXT");
-        eco_fb_text(fb, 6, 116, C_MUTED, 1u, st->err_timer ? "ENTER A NAME" : (rename ? "C:CANCEL" : "C:BACKSPACE"));
+        app_center(c, 81, "DIAL TO CHOOSE");
+        app_center(c, 93, "A MOVE    B SET");
+        app_center(c, 105, rename ? "CLICK TO SAVE" : "CLICK FOR KEY");
+        app_center(c, 117, (rename || !st->lbl_len) ? "C CANCEL" : "C BACKSPACE");
         return;
     }
 
-    /* ADD ACCOUNT: REAL BASE32 SECRET */
     if (st->mode == TOTP_M_ADD_B32) {
-        eco_fb_text(fb, 6, 22, C_CYAN, 1u, "ADD 2/2: BASE32 KEY");
-        eco_fb_rectfill(fb, 6, 32, 121, 56, C_CARD);
-        eco_fb_rect(fb, 6, 32, 121, 56, C_MINT);
-        /* Show up to 2 lines of 16 Base32 chars */
-        char line1[17], line2[17];
-        for (uint32_t i = 0u; i < 16u; ++i) {
-            line1[i] = (i < st->b32_len) ? st->b32_buf[i] : '\0';
-            line2[i] = (i + 16u < st->b32_len) ? st->b32_buf[i + 16u] : '\0';
+        app_heading(c, "2/2 BASE32 KEY");
+        app_panel(c, 16, 83);
+        for (uint32_t row = 0; row < 2u; ++row) {
+            char line[17];
+            uint32_t start = 16u * row;
+            for (uint32_t i = 0; i < 16u; ++i)
+                line[i] = start + i < st->b32_len ? st->b32_buf[start + i] : '.';
+            line[16] = 0;
+            app_center(c, 23 + 12 * (int32_t)row, line);
         }
-        line1[16] = '\0'; line2[16] = '\0';
-        eco_fb_text(fb, 10, 36, C_WHITE, 1u, line1);
-        eco_fb_text(fb, 10, 46, C_WHITE, 1u, line2);
-
-        /* Live decoded bit count */
-        uint8_t tmp_d[20];
-        uint32_t dbytes = eco_base32_decode(st->b32_buf, st->b32_len, tmp_d, 20u);
-        for (uint32_t i = 0u; i < 20u; ++i) tmp_d[i] = 0u;
-        char binfo[16];
-        uint32_t bits = dbytes * 8u;
-        binfo[0] = (char)('0' + (bits / 100u) % 10u);
-        binfo[1] = (char)('0' + (bits / 10u) % 10u);
-        binfo[2] = (char)('0' + (bits % 10u));
-        binfo[3] = 'B'; binfo[4] = 'I'; binfo[5] = 'T'; binfo[6] = '\0';
-        eco_fb_text(fb, 8, 66, (dbytes > 0u) ? C_MINT : C_MUTED, 1u, binfo);
-
-        /* Wheel box */
-        eco_fb_rectfill(fb, 52, 62, 118, 88, C_CARD);
-        eco_fb_rect(fb, 52, 62, 118, 88, C_AMBER);
-        if (st->char_idx == 32u) {
-            eco_fb_text(fb, 60, 71, C_MINT, 2u, "SAVE");
+        uint32_t n = st->b32_len;
+        char count[6] = {(char)('0' + n / 10u), (char)('0' + n % 10u), '/', '3', '2', 0};
+        fb_draw_stock_text(c, 13, 58, COL_BANDAI_NAVY, 0u, 0u, count);
+        if (st->char_idx == 32u || n == 32u) {
+            fb_draw_stock_text(c, 87, 58, COL_VAL_ACCENT, 1u, 1u, n == 32u ? "FULL" : "SAVE");
         } else {
-            char cbuf[2];
-            cbuf[0] = totp_b32_char(st->char_idx); cbuf[1] = '\0';
-            eco_fb_text(fb, 80, 68, C_WHITE, 3u, cbuf);
+            char choice[2] = {totp_b32_char(st->char_idx), 0};
+            eco_fb_text(fb, 81, 52, COL_BANDAI_NAVY, 4u, choice);
         }
-        if (st->err_timer > 0u) {
-            eco_fb_text(fb, 8, 96, C_CORAL, 1u, "NEED >=2 B32 CHARS");
-        } else {
-            eco_fb_text(fb, 6, 96, C_MUTED, 1u, "A-Z 2-7 RFC4648");
-        }
-        eco_fb_text(fb, 6, 108, C_MUTED, 1u, "B:ADD  CLICK:SAVE");
-        eco_fb_text(fb, 6, 118, C_RIM, 1u, "C:BACKSPACE");
+        app_center(c, 89, st->err_timer ? "NEED 2+ LETTERS" : "DIAL/A TO CHOOSE");
+        app_center(c, 103, st->char_idx == 32u ? "B SAVE" : (n == 32u ? "CLICK TO SAVE" : "B ADD CLICK SAVE"));
+        app_center(c, 117, n ? "C BACKSPACE" : "C BACK");
         return;
     }
 
-    /* VAULT ACTIONS MENU and UTC offset picker. */
-    if (st->mode == TOTP_M_MENU || st->mode == TOTP_M_TIMEZONE) {
-        uint32_t timezone = st->mode == TOTP_M_TIMEZONE;
-        int32_t offset = timezone ? st->pending_utc : v->utc_off;
-        uint32_t hours = (uint32_t)(offset < 0 ? -offset : offset);
-        char tzbuf[7];
-        tzbuf[0] = 'U'; tzbuf[1] = 'T'; tzbuf[2] = 'C'; tzbuf[6] = '\0';
-        tzbuf[3] = offset < 0 ? '-' : '+';
-        tzbuf[4] = (char)('0' + (hours / 10u));
-        tzbuf[5] = (char)('0' + (hours % 10u));
-        if (timezone) {
-            eco_fb_text(fb, 8, 22, C_CYAN, 1u, "TIME ZONE");
-            eco_fb_text(fb, 26, 52, C_WHITE, 2u, tzbuf);
-            eco_fb_text(fb, 8, 94, C_MUTED, 1u, "DIAL/A:OFFSET");
-            eco_fb_text(fb, 8, 115, C_WHITE, 1u, "B:SAVE    C:CANCEL");
-            return;
-        }
-        eco_fb_text(fb, 8, 21, C_CYAN, 1u, "VAULT SETTINGS");
+    int32_t offset = st->mode == TOTP_M_TIMEZONE ? st->pending_utc : v->utc_off;
+    uint32_t hours = (uint32_t)(offset < 0 ? -offset : offset);
+    char tzbuf[7] = {'U','T','C',offset < 0 ? '-' : '+',
+                     (char)('0' + hours / 10u), (char)('0' + hours % 10u), 0};
+    if (st->mode == TOTP_M_TIMEZONE) {
+        app_heading(c, "TIME ZONE");
+        app_panel(c, 21, 94);
+        app_center(c, 32, "LOCAL OFFSET");
+        eco_fb_text(fb, 30, 51, COL_BANDAI_NAVY, 3u, tzbuf);
+        app_center(c, 77, "DIAL/A TO CHANGE");
+        app_center(c, 117, "B SAVE  C CANCEL");
+        return;
+    }
 
+    if (st->mode == TOTP_M_MENU) {
+        app_list_heading(c, "2FA MENU", st->menu_sel, 6u);
         const char *labels[6];
-        labels[0] = "+ ADD BASE32 KEY";
-        labels[1] = "- DELETE CURRENT";
-        labels[2] = v->pin_enabled ? "PIN LOCK: ON" : "PIN LOCK: OFF";
-        labels[3] = "CHANGE 4-PIN";
-        labels[4] = tzbuf;
-        labels[5] = v->count ? "RENAME CURRENT" : "NO NAME TO EDIT";
-
-        for (uint32_t i = 0u; i < 6u; ++i) {
-            int32_t ry = 32 + (int32_t)i * 14;
-            uint32_t sel = (i == st->menu_sel);
-            eco_fb_rectfill(fb, 6, ry, 121, ry + 11, sel ? C_RIM : C_CARD);
-            if (sel) eco_fb_rect(fb, 6, ry, 121, ry + 11, C_MINT);
-            eco_fb_text(fb, 12, ry + 3, sel ? C_WHITE : C_MUTED, 1u, labels[i]);
+        labels[0] = v->count < TOTP_MAX_ACCOUNTS ? "ADD ACCOUNT" : "VAULT FULL";
+        labels[1] = "DELETE";
+        labels[2] = v->pin_enabled ? "DISABLE PIN" : "ENABLE PIN";
+        labels[3] = "CHANGE PIN";
+        labels[4] = "ZONE";
+        labels[5] = "RENAME";
+        uint32_t top = st->menu_sel > 3u ? st->menu_sel - 3u : 0u;
+        for (uint32_t slot = 0u; slot < 4u; ++slot) {
+            uint32_t idx = top + slot;
+            app_row(c, slot, idx == st->menu_sel, labels[idx]);
+            if (idx == 4u)
+                fb_draw_stock_text(c, 119, 22 + 25 * (int32_t)slot, COL_VAL_ACCENT, 2u, 1u, tzbuf);
         }
-        eco_fb_text(fb, 8, 118, C_RIM, 1u, "B:SELECT   C:BACK");
+        uint32_t empty_action = !v->count && (st->menu_sel == 1u || st->menu_sel == 5u);
+        app_center(c, 117, empty_action ? "NO ACCOUNT" : "B OK     C BACK");
         return;
     }
 
-    /* LIVE TOTP DASHBOARD */
+    app_heading(c, "2FA VAULT");
     if (v->count == 0u) {
-        eco_fb_rectfill(fb, 8, 28, 119, 90, C_CARD);
-        eco_fb_rect(fb, 8, 28, 119, 90, C_RIM);
-        eco_fb_text(fb, 18, 44, C_AMBER, 1u, "NO 2FA ACCOUNTS");
-        eco_fb_text(fb, 16, 62, C_WHITE, 1u, "PRESS B TO ADD");
-        eco_fb_text(fb, 16, 72, C_MUTED, 1u, "A REAL BASE32 KEY");
-        eco_fb_text(fb, 8, 116, C_RIM, 1u, "B:MENU   C:EXIT");
+        app_notice(c, "NO ACCOUNTS", "OPEN MENU TO", "ADD AN ACCOUNT", "B MENU   C BACK");
         return;
     }
 
@@ -1068,8 +1094,7 @@ static void totp_app_draw(const EcoConfig *c) {
         valid = eco_civil_to_unix(rn[0], rn[1], rn[2], rn[3], rn[4], rn[5], v->utc_off, &unix_sec);
     }
     if (!valid) {
-        eco_fb_text(fb, 10, 50, C_CORAL, 1u, "CHECK DATE AND TIME");
-        eco_fb_text(fb, 10, 90, C_MUTED, 1u, "C BACK");
+        app_notice(c, "CLOCK ERROR", "CHECK DATE", "AND TIME", "B MENU   C BACK");
         return;
     }
     uint32_t rem_sec = 30u - (unix_sec % 30u);
@@ -1089,8 +1114,7 @@ static void totp_app_draw(const EcoConfig *c) {
     uint32_t code = eco_totp_compute(secret, slen, unix_sec);
     for (uint32_t i = 0u; i < 20u; ++i) { secret[i] = 0u; kstream[i] = 0u; }
 
-    eco_fb_rectfill(fb, 6, 22, 121, 96, C_CARD);
-    eco_fb_rect(fb, 6, 22, 121, 96, C_RIM);
+    app_panel(c, 16, 97);
 
     char idx_buf[8];
     idx_buf[0] = (char)('1' + idx);
@@ -1106,8 +1130,8 @@ static void totp_app_draw(const EcoConfig *c) {
         if (ch != ' ') label = name;
     }
     name[10] = '\0';
-    eco_fb_text(fb, 12, 28, C_CYAN, 1u, label);
-    eco_fb_text(fb, 102, 28, C_MUTED, 1u, idx_buf);
+    fb_draw_stock_text(c, 10, 24, COL_BANDAI_NAVY, 0u, 1u, label);
+    fb_draw_stock_text(c, 118, 24, COL_BANDAI_NAVY, 2u, 0u, idx_buf);
 
     char cbuf[8];
     uint32_t tmp = code;
@@ -1120,16 +1144,12 @@ static void totp_app_draw(const EcoConfig *c) {
     cbuf[0] = (char)('0' + (tmp % 10u));
     cbuf[7] = '\0';
 
-    uint16_t code_col = (rem_sec <= 5u) ? C_CORAL : ((rem_sec <= 10u) ? C_AMBER : C_WHITE);
-    eco_fb_text(fb, 23, 44, code_col, 3u, cbuf);
+    uint16_t code_col = rem_sec <= 5u ? COL_VAL_ACCENT : COL_BANDAI_NAVY;
+    eco_fb_text(fb, 10, 42, code_col, 4u, cbuf);
 
-    eco_fb_rectfill(fb, 12, 74, 115, 81, C_BG);
-    eco_fb_rect(fb, 12, 74, 115, 81, C_RIM);
+    eco_fb_rect(fb, 12, 70, 115, 77, COL_BANDAI_NAVY);
     int32_t fill_w = (int32_t)((rem_sec * 100u) / 30u);
-    if (fill_w > 0) {
-        uint16_t bar_col = (rem_sec <= 5u) ? C_CORAL : ((rem_sec <= 10u) ? C_AMBER : C_MINT);
-        eco_fb_rectfill(fb, 14, 76, 13 + fill_w, 79, bar_col);
-    }
+    eco_fb_rectfill(fb, 14, 72, 13 + fill_w, 75, rem_sec <= 5u ? COL_VAL_ACCENT : 0x04F3u);
 
     char tbuf[16];
     tbuf[0]  = (char)('0' + (rn[3] / 10u) % 10u);
@@ -1144,27 +1164,17 @@ static void totp_app_draw(const EcoConfig *c) {
     tbuf[10] = (char)('0' + (rem_sec / 10u));
     tbuf[11] = (char)('0' + (rem_sec % 10u));
     tbuf[12] = 'S'; tbuf[13] = '\0';
-    eco_fb_text(fb, 12, 86, C_MUTED, 1u, tbuf);
-
-    if (st->msg_timer > 0u) {
-        const char *m = (st->msg_code == 1u) ? "SAVED TO FLASH!"
-                      : (st->msg_code == 2u) ? "DELETED!"
-                      : (st->msg_code == 3u) ? "PIN LOCK ENABLED"
-                      : "PIN LOCK OFF";
-        eco_fb_text(fb, 10, 104, C_MINT, 1u, m);
+    app_center(c, 84, tbuf);
+    if (st->msg_timer) {
+        const char *msg = st->msg_code == 1u ? "SAVED" :
+                          st->msg_code == 2u ? "DELETED" :
+                          st->msg_code == 3u ? "PIN ENABLED" : "PIN OFF";
+        app_center(c, 103, msg);
     } else {
-        char ubuf[8];
-        ubuf[0] = 'U'; ubuf[1] = 'T'; ubuf[2] = 'C';
-        int32_t uo = (int32_t)v->utc_off;
-        ubuf[3] = (uo < 0) ? '-' : '+';
-        uint32_t au = (uint32_t)(uo < 0 ? -uo : uo);
-        ubuf[4] = (char)('0' + (au / 10u));
-        ubuf[5] = (char)('0' + (au % 10u));
-        ubuf[6] = '\0';
-        eco_fb_text(fb, 8, 104, C_CYAN, 1u, ubuf);
-        eco_fb_text(fb, 46, 104, C_MUTED, 1u, "DIAL:NEXT  B:OPT");
+        fb_draw_stock_text(c, 6, 103, COL_BANDAI_NAVY, 0u, 0u, tzbuf);
+        fb_draw_stock_text(c, 122, 103, COL_BANDAI_NAVY, 2u, 0u, "DIAL NEXT");
     }
-    eco_fb_text(fb, 8, 116, C_RIM, 1u, v->pin_enabled ? "C:LOCK & EXIT" : "C:EXIT");
+    app_center(c, 117, v->pin_enabled ? "B MENU    C LOCK" : "B MENU    C BACK");
 }
 
 #endif /* ECO_TOTP_H */

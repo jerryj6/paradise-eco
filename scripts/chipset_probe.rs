@@ -13,6 +13,9 @@ fn call(m: &mut Machine, addr: u32, args: [u32; 3], mock: (u32, u32, usize)) -> 
     for (i, v) in args.into_iter().enumerate() {
         m.cpu.regs.set_reg(i as _, v);
     }
+    // An injected function call must not inherit a conditional Thumb IT
+    // block from the interrupted code. Restore it with the saved registers.
+    m.cpu.regs.itstate = 0;
     m.cpu.regs.pc = addr & !1;
     m.cpu.regs.lr = 0x10000001;
     for _ in 0..15_000_000 {
@@ -109,6 +112,42 @@ fn check_download(m: &mut Machine, stock: bool) {
     assert!(checks >= 5);
 }
 
+// Boot the adult Neon fixture and stop pressing B on arrival at Planet.
+// Observe actual stock counters and transitions, without injecting a call.
+fn check_planet_idle(m: &mut Machine, base: usize) {
+    let mut planet = false;
+    let mut dimmed = false;
+    let mut sleep_requested = false;
+    for n in 0..7900 {
+        if (1200..3500).contains(&n) && !planet && n % 130 == 30 {
+            m.appuyer(Machine::BOUTON_B);
+        }
+        if n % 130 == 60 || planet { m.relacher(Machine::BOUTON_B); }
+        assert!(!matches!(m.run_frame(), StepResult::Undefined(_) | StepResult::Halt));
+        assert!(m.last_stop.is_none());
+        let ram = &m.bus.sram.data;
+        let scene = word(ram, base) as u16;
+        if scene == 0x1d {
+            planet = true;
+            let count = word(ram, base + 10) as u16;
+            if !dimmed && m.periph.display.idle_mode {
+                assert!(count >= word(ram, base + 16) as u16);
+                println!("Planet entered panel idle at {count}");
+                dimmed = true;
+            }
+            if !sleep_requested && ram[base + 6] & 64 != 0 {
+                assert!(dimmed && count >= word(ram, base + 14) as u16);
+                println!("Planet requested sleep at {count}");
+                sleep_requested = true;
+            }
+        } else if scene == 0x75 && sleep_requested {
+            println!("Planet reached sleep scene after inactivity");
+            return;
+        }
+    }
+    panic!("incomplete idle sequence, planet={planet} dimmed={dimmed} requested={sleep_requested}");
+}
+
 fn main() {
     let mut args = env::args().skip(1);
     let image = args.next().unwrap();
@@ -124,6 +163,7 @@ fn main() {
     let (timeouts, idle, adc) = (next(), next(), next());
     let (controls, map, p8_update, totp_update) = (next(), next(), next(), next());
     let care_tick = next();
+    let (bl_set, settings_draw) = (next(), next());
     let mut m = Machine::new();
     m.instructions_per_frame = 400000;
     let key = fs::read_to_string(env::var("CAPY_KEY").unwrap()).unwrap();
@@ -131,6 +171,11 @@ fn main() {
     let baseline = env::var("BASELINE").ok();
     m.load_firmware_file(Path::new(baseline.as_ref().unwrap_or(&image)))
         .unwrap();
+    if env::var_os("CHECK_PLANET_IDLE").is_some() {
+        assert!(baseline.is_none(), "Use a patched Neon image with the default ECO settings");
+        check_planet_idle(&mut m, (field(0x18) - 0x18000000) as usize);
+        return;
+    }
     if env::var_os("CHECK_DOWNLOAD").is_some() {
         check_download(&mut m, baseline.is_some());
         return;
@@ -200,7 +245,7 @@ fn main() {
             }
         }
     }
-    m.bus.sram.data[cfg..cfg + 4].copy_from_slice(&(saved & !(3 << 23)).to_le_bytes());
+    m.bus.sram.data[cfg..cfg + 4].copy_from_slice(&(saved & !(63 << 21)).to_le_bytes());
     m.bus.sram.data[sc..sc + 2].fill(0);
     for n in 0..=32usize {
         if n > 0 {
@@ -225,34 +270,78 @@ fn main() {
     m.bus.sram.data[base + 6] &= !0x40;
     m.bus.sram.data[base + 0x10..base + 0x12].copy_from_slice(&1000u16.to_le_bytes());
     m.bus.sram.data[base + 0x0e..base + 0x10].copy_from_slice(&1200u16.to_le_bytes());
-    for (idle_count, sleep_due, expect_dim) in [
-        (1000u16, false, false),
-        (1019, false, false),
-        (1020, false, true),
-        (1001, true, true),
-        (1198, false, true),
-    ] {
-        call(&mut m, spi, [0x38, 0, 0], none);
-        m.bus.sram.data[sc + 7..sc + 9].fill(0);
-        m.bus.sram.data[base + 0x0a..base + 0x0c].copy_from_slice(&idle_count.to_le_bytes());
-        m.bus.sram.data[base + 6] = (m.bus.sram.data[base + 6] & !0x40) | (u8::from(sleep_due) << 6);
+    let duty = off(call(&mut m, field(0x60), [2, 0, 0], none).0) + 32;
+    m.bus.sram.data[off(field(0x1c))] = 25;
+    call(&mut m, bl_set, [12, 0, 0], none);
+    let bright = delay(0xb8 + 24);
+    assert_eq!(word(&m.bus.sram.data, duty), bright);
+    // Simulate advancing stock inactivity frames with continuous motion.
+    // The same two-second grace must work at every active frame divisor.
+    for div in 3..=5u16 {
+        let cfg_value = (saved & !(63 << 21)) | (u32::from(div - 3) << 25);
+        m.bus.sram.data[cfg..cfg + 4].copy_from_slice(&cfg_value.to_le_bytes());
+        m.bus.sram.data[sc + 250..sc + 252].copy_from_slice(&1200u16.to_le_bytes());
+        m.bus.sram.data[sc + 252..sc + 256].fill(0);
+        m.bus.sram.data[base + 7] |= 16;
+        let mut elapsed = 0;
+        let mut held = 0;
+        for n in 0..=160 / div {
+            let frame = 1000 + n;
+            m.bus.sram.data[sc + 12] = 12;
+            m.bus.sram.data[base + 10..base + 12].copy_from_slice(&frame.to_le_bytes());
+            call(&mut m, idle, [0; 3], none);
+            assert_ne!(m.bus.sram.data[base + 7] & 16, 0);
+            let dimmed = n == 160 / div || elapsed >= 160;
+            assert_eq!(m.periph.display.idle_mode, dimmed, "div={div} frame={n} elapsed={elapsed}");
+            assert_eq!(word(&m.bus.sram.data, base + 10) as u16, frame);
+            let ticks = if dimmed { 8 } else { div };
+            m.bus.sram.data[off(field(0x34))] = ticks as u8;
+            call(&mut m, dma, [0; 3], none);
+            let fps = word(&m.bus.sram.data, off(field(0x30)));
+            if dimmed {
+                assert!(fps <= 10);
+                break;
+            }
+            // A real timer interrupt may fire during the ARM strip hash.
+            let measured = word(&m.bus.sram.data, sc + 252) as u16;
+            let dt = measured - elapsed;
+            assert!((div..=div+1).contains(&dt), "div={div} delta={dt}");
+            assert_eq!(fps, u32::from(80 / dt));
+            elapsed = measured;
+            held += 1;
+        }
+        let due = word(&m.bus.sram.data, base + 14) as u16;
+        assert!((158..=165).contains(&elapsed));
+        let total = elapsed + (due - 1000 - held) * 8;
+        assert!((1600..1608).contains(&total), "sleep drift {total}");
+        let floor = u32::from(b[p + 0xfc]);
+        assert_eq!(word(&m.bus.sram.data, duty), floor);
+        call(&mut m, bl_set, [12, 0, 0], none);
+        assert_eq!(word(&m.bus.sram.data, duty), floor);
+        m.bus.sram.data[duty..duty + 4].copy_from_slice(&bright.to_le_bytes());
+        call(&mut m, idle, [0; 3], none);
+        assert_eq!(word(&m.bus.sram.data, duty), floor);
+        m.bus.sram.data[base + 7] &= !16;
+        call(&mut m, idle, [0; 3], none);
+        assert_eq!(word(&m.bus.sram.data, duty), bright);
+        assert_eq!(word(&m.bus.sram.data, base + 14) as u16, 1200);
+        assert!(!m.periph.display.idle_mode);
+    }
+    for (count, pending) in [(1001u16, true), (1198, false)] {
+        m.bus.sram.data[sc + 12] = 12;
+        m.bus.sram.data[base + 10..base + 12].copy_from_slice(&count.to_le_bytes());
+        m.bus.sram.data[base + 6] |= u8::from(pending) << 6;
         m.bus.sram.data[base + 7] |= 16;
         call(&mut m, idle, [0; 3], none);
-        assert_ne!(m.bus.sram.data[base + 7] & 16, 0, "motion must preserve idle pacing");
-        assert_eq!(m.bus.sram.data[sc + 7] != 0, expect_dim);
-        assert_eq!(m.periph.display.idle_mode, expect_dim);
-        assert_eq!(m.bus.sram.data[base + 0x0a..base + 0x0c], idle_count.to_le_bytes());
-        m.bus.sram.data[sc + 7] = 0;
-    }
-    m.bus.sram.data[base + 6] &= !0x40;
-    m.bus.sram.data[sc + 12] = 0;
-    for on in [1, 0, 1, 0] {
-        m.bus.sram.data[base + 7] = (m.bus.sram.data[base + 7] & !16) | (on << 4);
+        assert!(m.periph.display.idle_mode);
+        m.bus.sram.data[base + 6] &= !0x40;
+        m.bus.sram.data[base + 7] &= !16;
         call(&mut m, idle, [0; 3], none);
-        assert_eq!(m.bus.sram.data[sc + 8], on);
-        assert_eq!(m.periph.display.idle_mode, on != 0);
+        assert!(!m.periph.display.idle_mode);
     }
-    println!("two-second motion grace, idle pacing, sleep priority and panel idle/wake cycles OK");
+    m.bus.sram.data[cfg..cfg + 4].copy_from_slice(&saved.to_le_bytes());
+    call(&mut m, timeouts, [0; 3], none);
+    println!("3 active rates, bounded motion grace, sleep timing, PWM cap and wake OK");
     if field(0x22c) & (1 << 3) != 0 && field(0x26c) != 0 {
         let sitter = off(field(0x234));
         let old_sitter = m.bus.sram.data[sitter];
@@ -377,6 +466,22 @@ fn main() {
         println!("Two control maps, dial expiry, A+B, six panel lights OK");
     }
     let modal = sc + 0xa0;
+    // Direct scene draws on the disposable machine with a synthetic settings
+    // object and test accounts. Save the raw ARM framebuffer only on request.
+    let draw = |m: &mut Machine, state: u32, label: &str| {
+        let obj = vm + 16000;
+        let ptr = off(field(0x40));
+        let old = word(&m.bus.sram.data, ptr);
+        m.bus.sram.data[ptr..ptr + 4].copy_from_slice(&obj.to_le_bytes());
+        m.bus.sram.data[off(obj)..off(obj) + 4].copy_from_slice(&state.to_le_bytes());
+        call(m, settings_draw, [0; 3], none);
+        m.bus.sram.data[ptr..ptr + 4].copy_from_slice(&old.to_le_bytes());
+        let frame = &m.bus.sram.data[off(fb)..off(fb) + 32768];
+        assert!(frame.chunks_exact(2).any(|px| px != &frame[..2]));
+        if let Some(dir) = env::var_os("CAPTURE_DIR") {
+            fs::write(Path::new(&dir).join(format!("{label}.rgb565")), frame).unwrap();
+        }
+    };
     let dial = off(field(0x24)) + 3;
     let buttons_released = (field(0x6c), 0, 3);
     if word(&b, (bank - 0x10000000 + 0x11000 + 4) as usize) >> 16 >= 6 {
@@ -387,9 +492,15 @@ fn main() {
             call(&mut m, p8_update, [va, 0, 0], buttons_released);
             assert_eq!(m.bus.sram.data[modal + 5], selected);
             assert_eq!(m.bus.sram.data[modal + 12], first_row);
+            if detent == 5 || detent == 0 {
+                draw(&mut m, 0xbc8, if detent == 5 { "scrolled" } else { "launcher" });
+            }
         }
         println!("six-cart launcher, dial counter rollover, selection clamp and stable viewport OK");
     }
+    m.bus.sram.data[modal + 4] = 2;
+    m.bus.sram.data[modal + 6] = 1;
+    draw(&mut m, 0xbc8, "pause");
     let flash = m.bus.flash.data.clone();
     let v = [va, vm, 0];
     assert_eq!(call(&mut m, load, v, none).0, 1, "blank");
@@ -415,13 +526,17 @@ fn main() {
     assert_eq!(call(&mut m, save, v, none).0, 1);
     m.bus.sram.data[modal..modal + 76].fill(0);
     m.bus.sram.data[modal..modal + 4].copy_from_slice(&vm.to_le_bytes());
+    m.bus.sram.data[modal + 4] = 1;
+    draw(&mut m, 0xbc0, "vault");
     m.bus.sram.data[modal + 4] = 2; // Vault settings
     m.bus.sram.data[modal + 17] = 5; // Rename current
     m.bus.sram.data[modal + 21] = m.bus.sram.data[dial];
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
+    draw(&mut m, 0xbc0, "accounts");
     m.appuyer(Machine::BOUTON_MOLETTE);
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     assert_eq!(m.bus.sram.data[modal + 4], 7);
+    draw(&mut m, 0xbc0, "rename");
     assert_eq!(&m.bus.sram.data[modal + 30..modal + 35], b"TEST\0");
     m.relacher(Machine::BOUTON_MOLETTE);
     m.bus.sram.data[dial] = m.bus.sram.data[dial].wrapping_add(1);
@@ -434,6 +549,7 @@ fn main() {
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     m.relacher(Machine::BOUTON_MOLETTE);
     assert_eq!(m.bus.sram.data[modal + 4], 7);
+    draw(&mut m, 0xbc0, "blank-name");
     assert!(m.bus.sram.data[modal + 18] > 0);
     assert_eq!(m.bus.flash.data[0xd20000..0xd21000], before_rename);
     call(&mut m, totp_update, [va, 0, 0], buttons_released);

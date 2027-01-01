@@ -1505,6 +1505,9 @@ fn optimize_sprite_to_lz4(blob: &[u8], enable_deflate: bool) -> Result<Vec<u8>> 
         return Ok(blob.to_vec());
     }
     let b5 = blob[5];
+    if b5 > 3 {
+        return Ok(blob.to_vec());
+    }
     let fr = rd_u16(blob, 6) as usize;
     let w = blob[8] as usize;
     let h = blob[9] as usize;
@@ -1512,7 +1515,7 @@ fn optimize_sprite_to_lz4(blob: &[u8], enable_deflate: bool) -> Result<Vec<u8>> 
     let bpp = 1usize << b5;
     let stride = (w * h * bpp).div_ceil(8);
     let ftbl_sz = fr * 8;
-    if dat_off + ftbl_sz > blob.len() || fr == 0 || stride == 0 {
+    if dat_off + ftbl_sz > blob.len() || fr == 0 || stride == 0 || stride > 0x4000 {
         return Ok(blob.to_vec());
     }
 
@@ -1607,6 +1610,20 @@ pub fn compact_sec1(
     enable_rle_dedup: bool,
     enable_wave3_lz4_chars: bool,
     enable_deflate_sprites: bool,
+    lossy_preset: LossySpritePreset,
+    font_keep_sets: &HashMap<usize, HashSet<usize>>,
+) -> Result<(Vec<u8>, Sec1CompactStats)> {
+    compact_sec1_with_policy(sec0, sec1, enable_rle_dedup, enable_wave3_lz4_chars,
+        enable_deflate_sprites, false, lossy_preset, font_keep_sets)
+}
+
+pub(crate) fn compact_sec1_with_policy(
+    sec0: &[u8],
+    sec1: &[u8],
+    enable_rle_dedup: bool,
+    enable_wave3_lz4_chars: bool,
+    enable_deflate_sprites: bool,
+    deflate_static_only: bool,
     lossy_preset: LossySpritePreset,
     font_keep_sets: &HashMap<usize, HashSet<usize>>,
 ) -> Result<(Vec<u8>, Sec1CompactStats)> {
@@ -1734,7 +1751,9 @@ pub fn compact_sec1(
             }
 
             // Single final pass: 2-pass Zopfli-Lite RFC 1951 Raw Deflate (100% lossless on top of LZ4/bitdrop/R-D)
-            if enable_deflate_sprites && sec1_has_lz4 && working.len() >= 24 && (working[4] & 0x08) != 0 {
+            if enable_deflate_sprites && sec1_has_lz4 && working.len() >= 24 && (working[4] & 0x08) != 0
+                && (!deflate_static_only || (!is_char && !is_font && rd_u16(&working, 6) == 1))
+            {
                 let df = reencode_lz4_sprite_opt(&working, true)?;
                 if df.len() < working.len() {
                     lz4_bytes_saved += working.len() - df.len();

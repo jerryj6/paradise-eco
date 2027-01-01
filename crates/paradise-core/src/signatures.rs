@@ -561,6 +561,27 @@ fn resolve_qol_symbols(xip: &[u8], save_base: u32, fn_sfx_play: u32) -> Result<Q
     })
 }
 
+// Both sites are replaced together. Require a unique timeout sequence and
+// verify the exact instructions the idle trampoline will replay.
+fn idle_timeout_site(xip: &[u8]) -> Option<u32> {
+    let hits = find_exact(xip, &[0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81]);
+    let &[va] = hits.as_slice() else { return None };
+    let off = va.checked_sub(XIP_VA_BASE + 0x40)? as usize;
+    (xip.get(off..off + 4)? == [0x06, 0xb0, 0x80, 0xbd]).then_some(va)
+}
+
+#[test]
+fn idle_sites_must_be_unique_and_match_the_trampoline() {
+    let mut xip = vec![0; 0x100];
+    let timeout = [0xc8, 0x20, 0x08, 0x82, 0x4f, 0xf4, 0x16, 0x70, 0xc8, 0x81];
+    xip[0x50..0x5a].copy_from_slice(&timeout);
+    assert_eq!(idle_timeout_site(&xip), None);
+    xip[0x10..0x14].copy_from_slice(&[6, 0xb0, 0x80, 0xbd]);
+    assert_eq!(idle_timeout_site(&xip), Some(XIP_VA_BASE + 0x50));
+    xip[0x90..0x9a].copy_from_slice(&timeout);
+    assert_eq!(idle_timeout_site(&xip), None);
+}
+
 fn find_exact(xip: &[u8], pat: &[u8]) -> Vec<u32> {
     let mut out = Vec::new();
     if pat.is_empty() || pat.len() > xip.len() {
@@ -1227,8 +1248,7 @@ pub fn resolve_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
                 .find(|&c| c < sync_va && sync_va - c < 0x140)
                 .ok_or_else(|| err_sig("main_adc_call", "Main-loop BL to fn_adc_update not found"))?;
             // Idle timeouts (`movs r0,#0xc8; strh r0,[r1,#0x10]; mov.w r0,#0x258; strh r0,[r1,#0xe]`)
-            let idle_to_sig: [u8; 10] = [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81];
-            let idle_to = find_exact(xip, &idle_to_sig).into_iter().next();
+            let idle_to = idle_timeout_site(xip);
             let idle_epi = idle_to.map(|va| va - 0x40);
             (Some(sync_va), Some(sync_end), Some(adc_call), tick_80hz, fps_stat, idle_epi, idle_to)
         } else {
@@ -2000,8 +2020,7 @@ fn resolve_mylab_symbols(rom: &[u8]) -> Result<ResolvedRomSymbols> {
         .into_iter()
         .find(|&c| c < main_sync_start && main_sync_start - c < 0x140)
         .ok_or_else(|| err_sig("main_adc_call", "MyLab main-loop ADC call not found"))?;
-    let idle_to_sig: [u8; 10] = [0xC8, 0x20, 0x08, 0x82, 0x4F, 0xF4, 0x16, 0x70, 0xC8, 0x81];
-    let idle_timeouts_va = find_exact(xip, &idle_to_sig).into_iter().next();
+    let idle_timeouts_va = idle_timeout_site(xip);
     let idle_epilogue_va = idle_timeouts_va.map(|va| va - 0x40);
 
     // 12. Boot/wake contrast + sound restore sites & safe setup movs r0, #3 sites (ONLY immediate co-2 == 0x2003!)

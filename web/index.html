@@ -6,7 +6,7 @@
   <title>Paradise Eco Studio</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.9.0-rc.2">
+  <link rel="stylesheet" href="./styles.css?v=1.9.0-rc.3">
 </head>
 <body>
 <div class="app-shell">
@@ -17,7 +17,7 @@
 <h1>Paradise Eco <span class="brand-studio">Studio</span></h1>
 </div>
 </div>
-<div class="header-pills"><span class="ver-pill">v1.9.0-rc.2</span>
+<div class="header-pills"><span class="ver-pill">v1.9.0-rc.3</span>
 <button class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide" type="button"><span id="runtime-badge-text">Connection help</span></button>
 </div>
 </header>
@@ -70,7 +70,7 @@
 <input disabled="" id="opt-fine-ui" type="checkbox">
 <span>
 <span class="opt-title">ECO menu and fine controls</span>
-<span class="opt-desc">The ECO menu adds 16 brightness levels, 11 volume levels and automatic dimming. This option requires power saving.</span><span class="opt-desc" hidden="" id="night-note"></span>
+<span class="opt-desc">Set brightness, volume and dimming in ECO. Choose a shorter DIM time than SLEEP. If the screen would sleep first, ECO shows SKIP.</span><span class="opt-desc" hidden="" id="night-note"></span>
 </span>
 </label>
 </div>
@@ -244,9 +244,14 @@
 <input id="opt-deflate-sprites" type="checkbox">
 <span>
 <span class="opt-title">Extra lossless compression</span>
-<span class="opt-desc">Wave 3 can use Deflate to save more space. This option adds a decoder to the firmware.</span>
+<span class="opt-desc">Use Deflate on still images. Leave animations and fonts out for faster playback.</span>
 </span>
 <span class="opt-savings"><span class="opt-val" id="val-deflate-est"></span></span>
+</label>
+<label class="opt-pill" id="row-deflate-all" hidden>
+<input type="checkbox" id="opt-deflate-all">
+<span><span class="opt-title">Include animations and fonts</span>
+<span class="opt-desc">Saves more space. Some scenes can load or play more slowly.</span></span>
 </label><div class="opt-pill lossy-pill" id="row-lossy-preset">
 <div class="lossy-head">
 <span>
@@ -260,7 +265,7 @@
 <button aria-pressed="false" class="mini-chip" data-lossy="hifi" type="button">High quality</button>
 <button aria-pressed="false" class="mini-chip" data-lossy="balanced" type="button">Balanced</button>
 <button aria-pressed="false" class="mini-chip" data-lossy="extreme" type="button">Smallest</button>
-</div><div hidden="" id="preview"><p>Studio ranks 128 × 128 layers by color difference. Your Tama adds the pet and text during play.</p><p id="scan-status" role="status"></p><div id="comparisons"></div></div>
+</div><div hidden="" id="preview"><h3>Compare images</h3><p id="scan-status" role="status"></p><div id="comparisons"></div></div>
 </div><label class="opt-pill" for="opt-prune-fonts">
 <input id="opt-prune-fonts" type="checkbox">
 <span>
@@ -419,9 +424,9 @@
 </div>
 </dialog>
 <script src="./assets/p8-samples.js"></script>
-  <script src="./p8-compiler.js?v=1.9.0-rc.2"></script>
-  <script src="./engine-web.js?v=1.9.0-rc.2"></script>
-  <script src="./flash-web.js?v=1.9.0-rc.2"></script>
-  <script src="./app.js?v=1.9.0-rc.2"></script>
+  <script src="./p8-compiler.js?v=1.9.0-rc.3"></script>
+  <script src="./engine-web.js?v=1.9.0-rc.3"></script>
+  <script src="./flash-web.js?v=1.9.0-rc.3"></script>
+  <script src="./app.js?v=1.9.0-rc.3"></script>
 </body>
 </html>

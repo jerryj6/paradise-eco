@@ -40,6 +40,7 @@ jobs:
           node scripts/test_upgrade.mjs
           node scripts/test_palette.mjs
           python3 scripts/test_vault_clock.py
+          python3 scripts/test_inflate.py
 
       - name: Test browser flash safeguards with synthetic data
         run: node scripts/test_web_flash.mjs
