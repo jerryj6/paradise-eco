@@ -1,37 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Paradise Eco logo">
-  <defs>
-    <linearGradient id="eggGrad" x1="0.18" y1="0.08" x2="0.82" y2="0.95">
-      <stop offset="0%" stop-color="#FF8AD0"/>
-      <stop offset="55%" stop-color="#FF47AC"/>
-      <stop offset="100%" stop-color="#D91F87"/>
-    </linearGradient>
-    <linearGradient id="scrGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFCE0"/>
-      <stop offset="100%" stop-color="#FFE873"/>
-    </linearGradient>
-    <linearGradient id="boltGrad" x1="0.2" y1="0" x2="0.8" y2="1">
-      <stop offset="0%" stop-color="#3AE09A"/>
-      <stop offset="100%" stop-color="#0E8A58"/>
-    </linearGradient>
-  </defs>
-  <!-- Navy drop shadow -->
-  <ellipse cx="64" cy="116" rx="34" ry="7" fill="#0B1254" opacity="0.22"/>
-  <!-- Paradise egg silhouette -->
-  <path d="M64 10 C92 10 110 42 110 74 C110 101 90 116 64 116 C38 116 18 101 18 74 C18 42 36 10 64 10 Z"
-        fill="url(#eggGrad)" stroke="#0B1254" stroke-width="6" stroke-linejoin="round"/>
-  <!-- Top specular highlight -->
-  <path d="M44 25 C50 18 62 16 70 18" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity="0.55"/>
-  <!-- Side Paradise dial nub -->
-  <rect x="106" y="54" width="10" height="22" rx="5" fill="#4886BC" stroke="#0B1254" stroke-width="4.5"/>
-  <!-- Rounded sky-blue bezel -->
-  <rect x="33" y="37" width="62" height="50" rx="12" fill="#FFFFFF" stroke="#4886BC" stroke-width="4.5"/>
-  <!-- Inner LCD screen -->
-  <rect x="40" y="44" width="48" height="36" rx="7" fill="url(#scrGrad)" stroke="#0B1254" stroke-width="4"/>
-  <!-- Crisp eco lightning bolt -->
-  <polygon points="67,48 53,64 63,64 59,76 75,59 65,59"
-           fill="url(#boltGrad)" stroke="#0B1254" stroke-width="3" stroke-linejoin="round"/>
-  <!-- Classic 3 buttons (A / B / C) -->
-  <circle cx="46" cy="100" r="5.5" fill="#FFE033" stroke="#0B1254" stroke-width="3.5"/>
-  <circle cx="64" cy="103" r="5.5" fill="#29D9FF" stroke="#0B1254" stroke-width="3.5"/>
-  <circle cx="82" cy="100" r="5.5" fill="#FFE033" stroke="#0B1254" stroke-width="3.5"/>
+  <g stroke="#141e4b" stroke-width="4" stroke-linejoin="round">
+    <rect x="99" y="29" width="17" height="27" rx="5" fill="#344782" transform="rotate(-25 107 43)"/>
+    <path d="M59 6C85 6 103 29 111 58c10 36-11 64-52 64S-3 94 7 58C15 29 33 6 59 6Z" fill="#344782"/>
+    <path d="M25 25C35 13 46 6 59 6s25 7 35 19l-6 7-10-6-10 6-9-6-10 6-10-6-9 6Z" fill="#dfee72"/>
+    <rect x="106" y="23" width="12" height="31" rx="3" fill="#dfee72" transform="rotate(-25 112 39)"/>
+    <path d="m24 49 11-6 13 1 10-6 11 6 13-3 12 9-3 13 7 12-9 14-12 1-17 5-12-5-17 1-8-10 4-14Z" fill="#8c59ff"/>
+  </g>
+  <rect x="35" y="48" width="48" height="41" rx="3" fill="#00006b"/>
+  <path d="M52 58h12v4h6v5h4v9h-5v5H47v-5h-4v-9h4v-5h5Z" fill="#8c59ff"/>
+  <path d="M71 65h7v8h-5v4h-9v4H40v-4h-4v-7h5v6h21v-4h9Z" fill="#31aeff"/>
+  <path d="M73 52h4v3h3v4h-3v3h-4v-3h-3v-4h3Z" fill="#ffff8c"/>
+  <g fill="#dfee72" stroke="#141e4b" stroke-width="2.5">
+    <circle cx="39" cy="102" r="5.5"/>
+    <circle cx="59" cy="107" r="5.5"/>
+    <circle cx="79" cy="102" r="5.5"/>
+  </g>
 </svg>
