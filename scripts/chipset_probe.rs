@@ -294,14 +294,10 @@ fn main() {
             let dimmed = n == 160 / div || elapsed >= 160;
             assert_eq!(m.periph.display.idle_mode, dimmed, "div={div} frame={n} elapsed={elapsed}");
             assert_eq!(word(&m.bus.sram.data, base + 10) as u16, frame);
-            let ticks = if dimmed { 8 } else { div };
+            let ticks = div;
             m.bus.sram.data[off(field(0x34))] = ticks as u8;
             call(&mut m, dma, [0; 3], none);
             let fps = word(&m.bus.sram.data, off(field(0x30)));
-            if dimmed {
-                assert!(fps <= 10);
-                break;
-            }
             // A real timer interrupt may fire during the ARM strip hash.
             let measured = word(&m.bus.sram.data, sc + 252) as u16;
             let dt = measured - elapsed;
@@ -309,9 +305,10 @@ fn main() {
             assert_eq!(fps, u32::from(80 / dt));
             elapsed = measured;
             held += 1;
+            if dimmed { assert!(fps > 10); break; }
         }
         let due = word(&m.bus.sram.data, base + 14) as u16;
-        assert!((158..=165).contains(&elapsed));
+        assert!((158..=171).contains(&elapsed));
         let total = elapsed + (due - 1000 - held) * 8;
         assert!((1600..1608).contains(&total), "sleep drift {total}");
         let floor = u32::from(b[p + 0xfc]);
@@ -482,12 +479,12 @@ fn main() {
             fs::write(Path::new(&dir).join(format!("{label}.rgb565")), frame).unwrap();
         }
     };
-    let dial = off(field(0x24)) + 3;
+    let dial = off(field(0x24)) - 1;
     let buttons_released = (field(0x6c), 0, 3);
     if word(&b, (bank - 0x10000000 + 0x11000 + 4) as usize) >> 16 >= 6 {
         m.bus.sram.data[modal..modal + 28].fill(0);
-        m.bus.sram.data[modal + 8] = 254;
-        for (detent, selected, first_row) in [(3u8, 5, 2), (5, 5, 2), (4, 4, 2), (3, 3, 2), (2, 2, 2), (1, 1, 1), (0, 0, 0), (255, 0, 0)] {
+        m.bus.sram.data[modal + 8] = 22;
+        for (detent, selected, first_row) in [(3u8, 5, 2), (5, 5, 2), (4, 4, 2), (3, 3, 2), (2, 2, 2), (1, 1, 1), (0, 0, 0), (23, 0, 0), (0, 1, 0), (23, 0, 0)] {
             m.bus.sram.data[dial] = detent;
             call(&mut m, p8_update, [va, 0, 0], buttons_released);
             assert_eq!(m.bus.sram.data[modal + 5], selected);
@@ -539,7 +536,7 @@ fn main() {
     draw(&mut m, 0xbc0, "rename");
     assert_eq!(&m.bus.sram.data[modal + 30..modal + 35], b"TEST\0");
     m.relacher(Machine::BOUTON_MOLETTE);
-    m.bus.sram.data[dial] = m.bus.sram.data[dial].wrapping_add(1);
+    m.bus.sram.data[dial] = (m.bus.sram.data[dial] + 1) % 24;
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     assert_eq!(m.bus.sram.data[modal + 22], b'U' - b'A');
 

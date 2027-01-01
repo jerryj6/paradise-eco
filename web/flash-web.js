@@ -1,5 +1,5 @@
 /**
- * Paradise Eco — Web Serial UART Dumper & Delta Flasher (460800/921600 baud, 8N1)
+ * Paradise Eco — Web Serial UART Dumper & Delta Flasher (460800–2000000 baud, 8N1)
  *
  * Implements the two-stage Paradise download protocol (PDLO RAM loader) and
  * COBS-framed PAU1 flasher protocol spoken by `firmware/flashapp.bin` (GPL-3.0-or-later,
@@ -30,8 +30,8 @@
     { baud: 1500000, div: 8 },
     { baud: 921600, div: 13 },
   ];
-  const FLASHAPP_EXPECTED_LEN = 33068;
-  const FLASHAPP_EXPECTED_SHA256 = '7d482699cf2d6f0ee6cd7bcfc56b501a4a571d3d604e84e98d3e3325344949e1';
+  const FLASHAPP_EXPECTED_LEN = 33092;
+  const FLASHAPP_EXPECTED_SHA256 = 'f2bf76fd461aed81b2a50433c04e19bdc515ef5c0f459bc640c1a1659806bfb9';
   let sessionBestBaud = null;
   const IMAGE_SIZE = 0x10000;
   const CHUNK = 0x1000;
@@ -96,7 +96,7 @@
       cachedFlashApp = decodeB64(EMBEDDED_FLASHAPP_B64);
       return cachedFlashApp;
     }
-    for (const url of ['./assets/flashapp.bin?v=20261231-2', '../firmware/flashapp.bin', './flashapp.bin']) {
+    for (const url of ['./assets/flashapp.bin?v=1.9.0-rc.4', '../firmware/flashapp.bin', './flashapp.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -308,6 +308,8 @@
       this.io = io;
       this.session = ((Math.random() * 0x7FFFFFFF) | 0) + 1;
       this.seq = 0;
+      this.rejectedFrames = 0;
+      this.badCrc = 0;
       this.asm = new Uint8Array(0x10000);
       this.an = 0;
       this.line = [];
@@ -323,6 +325,7 @@
           if (this.an) {
             const f = this.parse(cobsDecode(this.asm, this.an));
             if (f) this.frames.push(f);
+            else this.rejectedFrames++;
           }
           this.an = 0;
         } else if (this.an < this.asm.length) {
@@ -349,7 +352,8 @@
       const plen = d[20] | (d[21] << 8);
       const sess = u32(d, 8);
       // Real firmware/RAM applet always sets reply session=0; reject only a mismatched non-zero session.
-      if ((sess !== 0 && sess !== this.session) || d.length !== 28 + plen || u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) return null;
+      if ((sess !== 0 && sess !== this.session) || d.length !== 28 + plen) return null;
+      if (u32(d, 24 + plen) !== crc32(d, 0, 24 + plen)) { this.badCrc++; return null; }
       return { type: d[6], seq: u32(d, 12), off: u32(d, 16), status: d[22] | (d[23] << 8), payload: d.slice(24, 24 + plen) };
     }
     async until(test, ms, label) {
@@ -443,8 +447,8 @@
     })();
     loop = run();
     io.write = (d) => writer.write(d);
-    io.setBaud = async (baud) => {
-      if (baud === io.baud) return;
+    io.setBaud = async (baud, reopen = false) => {
+      if (!reopen && baud === io.baud) return;
       stop = true;
       try { await reader?.cancel(); } catch (_) {}
       try { await loop; } catch (_) {}
@@ -458,6 +462,7 @@
       io.closed = false;
       loop = run();
     };
+    io.reopen = () => io.setBaud(io.baud, true);
     io.close = async () => {
       stop = true;
       try { await reader?.cancel(); } catch (_) {}
@@ -549,11 +554,17 @@
     return payload.concat(assets, code);
   }
 
+  class ReadExhausted extends Error {}
+
   class WebParadiseDevice {
     constructor(io, link) {
       this.io = io;
       this.link = link;
       this.info = null;
+      this.stats = { timeouts: 0, shortReplies: 0, reopens: 0, readFailures: 0, recoveredReads: 0, completedWrites: 0 };
+    }
+    reportLink() {
+      this.onLink?.({ ...this.stats, baud: this.io.baud, badCrc: this.link.badCrc, rejectedFrames: this.link.rejectedFrames });
     }
     get block() {
       const b = this.info?.maxBlock;
@@ -652,19 +663,29 @@
         for (const [attempt, deadline] of deadlines.entries()) {
           if (attempt) {
             this.link.clear();
+            await sleep(250);
+            this.link.clear();
             await this.io.write(Uint8Array.of(0));
           }
           try {
             const reply = await this.link.request(CMD_READ, off + o, u32le(take), deadline);
             if (reply.payload.length === take) {
               got = reply;
+              if (attempt) {
+                this.stats.recoveredReads++;
+                this.reportLink();
+              }
               break;
             }
+            this.stats.shortReplies++;
           } catch (e) {
             if (!(e instanceof TimeoutError)) throw e;
+            this.stats.timeouts++;
           }
+          this.stats.readFailures++;
+          this.reportLink();
         }
-        if (!got) throw new Error(`Flash read error at 0x${(off + o).toString(16)} after ${deadlines.length} attempts.`);
+        if (!got) throw new ReadExhausted(`Flash read error at 0x${(off + o).toString(16)} after ${deadlines.length} attempts.`);
         out.set(got.payload.subarray(0, take), o);
         o += take;
       }
@@ -1100,9 +1121,45 @@
         const s = order[i];
         const data = targetRom.slice(s, s + SECTOR);
         await this.putSector(s, data, true, onProgress);
-        if (!bytesEqual(await this.read(s, SECTOR), data))
+        await sleep(25);
+        let readback;
+        try {
+          readback = await this.read(s, SECTOR);
+        } catch (e) {
+          if (!(e instanceof ReadExhausted) || !this.io.reopen || this.io.closed) throw e;
+          // The sector was acknowledged. Never replay it. Reopen only the
+          // same port and verify the complete intermediate image before
+          // letting the existing loop issue another write.
+          onProgress?.({ phase: 'recover_check', done: i, total: order.length,
+            message: `Paused at ${hexAddr(s)}. Reopening the port to check the write.` });
+          await sleep(500);
+          await this.io.reopen();
+          this.stats.reopens++;
+          this.link.clear();
+          await this.hello(2000);
+          this.ensureReady();
+          await configureSpeed(this, BAUD, onProgress);
+          sessionBestBaud = BAUD;
+          readback = await this.read(s, SECTOR);
+          if (!bytesEqual(readback, data)) throw Error('Recovered sector differs at ' + hexAddr(s));
+          const expected = disk.slice();
+          for (let j = 0; j <= i; j++) {
+            const start = order[j];
+            expected.set(targetRom.subarray(start, start + SECTOR), start);
+          }
+          const check = await this.verifyAllBlocksCrc(expected, onProgress, shouldCancel, 'Checking interrupted update');
+          if (!check.ok) throw Error('Interrupted image differs at ' + hexAddr(check.firstBadAddr));
+          const protectedNow = await this.hashProtectedRegions(onProgress, shouldCancel, 'Rechecking protected data');
+          for (const key of ['boot_pram_sha256', 'dpd_sha256', 'saves_sha256']) {
+            if (protectedNow[key] !== plan.protected_before[key]) throw Error('Protected data changed during recovery.');
+          }
+          this.stats.recoveredReads++;
+        }
+        if (!bytesEqual(readback, data))
           throw new Error('Immediate readback mismatch at ' + hexAddr(s) + '. Stop and keep power on.');
 
+        this.stats.completedWrites++;
+        this.reportLink();
         onProgress?.({
           phase: 'write',
           done: i + 1,
@@ -1184,11 +1241,32 @@
     return navigator.serial.requestPort();
   }
 
-  async function speedUp(link, dev, io, onProgress) {
+  async function configureSpeed(dev, maxBaud, onProgress) {
+    const { io, link } = dev;
+    // Reconnects can find a RAM flasher still running at a previous speed.
+    // Both endpoints must agree before a backup or write can start.
+    if (io.baud > maxBaud) {
+      if (!(dev.info.capabilities & CAP_SET_BAUD)) throw Error('This flasher cannot lower its speed.');
+      try {
+        await link.request(CMD_SET_BAUD, 0, u32le(26), 1500);
+        await sleep(30);
+        await io.setBaud(BAUD);
+        link.clear();
+        await dev.hello(1500);
+      } catch (error) {
+        throw Error('Could not confirm 460,800 baud. Keep power connected. No write started. ' + error.message);
+      }
+    }
+    if (io.baud === BAUD && maxBaud > BAUD) {
+      await speedUp(link, dev, io, onProgress, maxBaud);
+    }
+    dev.info.baud_rate = io.baud;
+    dev.reportLink();
+  }
+
+  async function speedUp(link, dev, io, onProgress, maxBaud) {
     if (!io.setBaud || !dev.info || !(dev.info.capabilities & CAP_SET_BAUD)) return false;
-    const tiers = sessionBestBaud
-      ? BAUD_TIERS.filter((t) => t.baud <= sessionBestBaud)
-      : BAUD_TIERS;
+    const tiers = BAUD_TIERS.filter(t => t.baud <= Math.min(maxBaud, sessionBestBaud || maxBaud));
     for (const tier of tiers) {
       if (io.baud === tier.baud) {
         dev.info.baud_rate = tier.baud;
@@ -1199,8 +1277,8 @@
       try {
         await link.request(CMD_SET_BAUD, 0, u32le(tier.div), 1500);
       } catch (e) {
-        if (!(e instanceof TimeoutError)) continue;
-        return false;
+        if (e instanceof CommandRejectedError) continue;
+        throw new Error('Speed change unconfirmed. Keep power connected and reconnect before writing.');
       }
 
       await sleep(30);
@@ -1242,18 +1320,20 @@
         }
       }
       if (!recovered) {
-        throw new Error('Flasher did not answer after baud fallback. Power-cycle and retry.');
+        throw new Error('Flasher did not answer after baud fallback. Keep power connected and check the adapter.');
       }
     }
     sessionBestBaud = BAUD;
     return false;
   }
 
-  async function connectWebSerial(onProgress, shouldCancel, selectedPort) {
+  async function connectWebSerial(onProgress, shouldCancel, selectedPort, maxBaud = BAUD, onLink) {
+    if (![BAUD, FAST_BAUD, 2000000].includes(maxBaud)) throw Error('Invalid serial speed.');
     const port = selectedPort ?? await requestWebSerialPort();
     const io = await serialOpen(port);
     const link = new Link(io);
     const dev = new WebParadiseDevice(io, link);
+    dev.onLink = onLink;
     try {
       // Probe if RAM flasher is already running (check cached fast baud first, then 460800, then fast tiers)
       const probeOrder = [];
@@ -1279,11 +1359,8 @@
         try {
           await dev.hello(rate === BAUD ? 1500 : 900);
           dev.info.baud_rate = rate;
-          if (rate === BAUD) {
-            await speedUp(link, dev, io, onProgress);
-          } else {
-            sessionBestBaud = rate;
-          }
+          if (rate !== BAUD) sessionBestBaud = rate;
+          await configureSpeed(dev, maxBaud, onProgress);
           return dev;
         } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
@@ -1353,11 +1430,11 @@
       for (let t = 0; t < 4; t++) {
         try {
           await dev.hello(4000);
-          await speedUp(link, dev, io, onProgress);
+          await configureSpeed(dev, maxBaud, onProgress);
           return dev;
         } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
-      throw new Error('Flasher loaded into RAM but did not respond to HELLO. Power-cycle and retry.');
+      throw new Error('Flasher loaded into RAM but did not respond. Keep power connected and check the adapter.');
     } catch (e) {
       await io.close();
       throw e;
@@ -1368,6 +1445,7 @@
     isSupported: () => typeof navigator !== 'undefined' && 'serial' in navigator,
     resetSessionBaud: () => { sessionBestBaud = null; },
     connectWebSerial,
+    configureSpeed,
     requestWebSerialPort,
     planSectors, WebParadiseDevice,
     Link,

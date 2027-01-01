@@ -31,6 +31,7 @@ function makeMockIo(initialFlash, faults = {}) {
   let readFaults = 0;
   let lateRead;
   const stats = {
+    divisors: [],
     writeSectorCalls: 0,
     writeCommitCalls: 0,
     writeDataCalls: 0,
@@ -45,6 +46,8 @@ function makeMockIo(initialFlash, faults = {}) {
   const io = {
     onData: null,
     baud: 460800,
+    deviceBaud: 460800,
+    async setBaud(rate) { this.baud = rate; },
     closed: false,
     stats,
     flashMem,
@@ -72,6 +75,14 @@ function makeMockIo(initialFlash, faults = {}) {
       const off = u32(dec, 16);
       const plen = dec[20] | (dec[21] << 8);
       const pl = dec.subarray(24, 24 + plen);
+      if (this.baud !== this.deviceBaud) return;
+      if (type === 20) {
+        const div = u32(pl, 0);
+        stats.divisors.push(div);
+        this.deviceBaud = ({6:2000000, 8:1500000, 13:921600, 26:460800})[div];
+        if (faults.lostBaudAck) return;
+        return io.sendReply(session, type, seq, off, 0);
+      }
       if (type === CMD_HELLO) {
         const p = new Uint8Array(44);
         p[8] = faults.editionId ?? 8;
@@ -79,12 +90,13 @@ function makeMockIo(initialFlash, faults = {}) {
         p[10] = 0; p[11] = 16; // 4096
         w32(p, 24, 0x0018405E);
         w32(p, 32, 0x1000000);
-        w32(p, 40, CAP_FAST_WRITE | CAP_BATCH_READ);
+        w32(p, 40, CAP_FAST_WRITE | CAP_BATCH_READ | 128);
         return io.sendReply(session, type, seq, 0, 0, p);
       }
       if (type === CMD_READ) {
         stats.readCalls++;
         const len = u32(pl, 0);
+        if (faults.stalled && off === 0xcb000 && stats.writtenAddrs.includes(off)) return;
         if (faults.interruptReadback && stats.writtenAddrs.includes(off)) return;
         if (faults.retryReadback && stats.writtenAddrs.includes(off)) {
           if (readFaults++ === 0) {
@@ -331,6 +343,9 @@ console.log('PASS backup, protected ranges, dependency order, session=0 hardware
   const {dev,io} = await device(live, { retryReadback: true, lostFinish: true });
   const plan = await dev.preflight(target, {source: live});
   const report = await dev.flash(target, {plan, diskBackup: live});
+  assert.equal(dev.stats.readFailures, 2);
+  assert.equal(dev.stats.recoveredReads, 1);
+  assert.equal(dev.stats.completedWrites, plan.order.length);
   assert.equal(report.finalization, 'unconfirmed');
   assert.equal(report.write_verified, true);
   assert.equal(report.protected_hashes_verified, true);
@@ -364,3 +379,53 @@ console.log('PASS backup, protected ranges, dependency order, session=0 hardware
   assert.deepEqual(resumed.io.flashMem.subarray(0xd29000), partial.subarray(0xd29000));
   console.log('PASS interrupted sector readback resumes from the live snapshot and preserves newer saves');
 }
+
+for (const [limit, div] of [[460800, null], [921600, 13], [2000000, 6]]) {
+  flash.resetSessionBaud();
+  const {dev, io} = await device(live);
+  await flash.configureSpeed(dev, limit);
+  assert.equal(dev.info.baud_rate, limit);
+  assert.deepEqual(io.stats.divisors, div ? [div] : []);
+  await flash.configureSpeed(dev, 460800);
+  assert.equal(io.deviceBaud, 460800);
+  assert.equal(io.baud, 460800);
+  assert.deepEqual(io.stats.divisors, div ? [div, 26] : []);
+  assert.equal(io.stats.writeSectorCalls, 0);
+  io.onData(Uint8Array.of(5, 8, 0));
+  assert.ok(dev.link.rejectedFrames);
+}
+for (const previous of [460800, 2000000]) {
+  flash.resetSessionBaud();
+  const {dev, io} = await device(live, {lostBaudAck:true});
+  io.baud = io.deviceBaud = previous;
+  await assert.rejects(flash.configureSpeed(dev, previous === 460800 ? 921600 : 460800), /confirm/);
+  assert.equal(io.stats.writeSectorCalls, 0);
+  assert.equal(io.baud, previous);
+}
+console.log('PASS speed limits, reconnect at high speed, dropped speed ACKs and malformed frame count');
+
+for (const changed of [false,true]) {
+  flash.resetSessionBaud();
+  const faults = {stalled:true};
+  const {dev,io} = await device(live, faults);
+  await flash.configureSpeed(dev, 2000000);
+  const image = target.slice();
+  image[0xcb000] ^= 1;
+  const plan = await dev.preflight(image,{source:live});
+  io.reopen = async () => {
+    faults.stalled = false;
+    if (changed) io.flashMem[0xd29001] ^= 1;
+  };
+  const run = dev.flash(image,{plan,diskBackup:live});
+  if (changed) {
+    await assert.rejects(run,/Interrupted image differs/);
+    assert.deepEqual(io.stats.writtenAddrs,plan.order.slice(0,plan.order.indexOf(0xcb000)+1));
+  } else {
+    assert.equal((await run).protected_hashes_verified,true);
+    assert.deepEqual(io.stats.writtenAddrs,plan.order);
+  }
+  assert.equal(dev.stats.timeouts,5);
+  assert.equal(dev.stats.reopens,1);
+  assert.equal(io.deviceBaud,460800);
+}
+console.log('PASS 0xCB000 stall, same-port reopen, 460800 fallback, no repeated writes, stop on changed save');

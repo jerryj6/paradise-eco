@@ -391,12 +391,19 @@ static void app_notice(const EcoConfig *c, const char *title, const char *line1,
 }
 
 /* ---- Shared Hardware Input Helpers ---- */
+/* Neon stock 0x1000695a consumes and clears +3 on each input pass,
+ * then updates a persistent modulo-24 position at -1. */
+static uint8_t app_dial_position(const EcoConfig *c) {
+    return c->reg_dial_prev ? *reg8(c->reg_dial_prev - 1u) : 0u;
+}
+
 static int32_t app_poll_dial_delta(const EcoConfig *c, uint8_t *last_det) {
-    if (c->reg_dial_prev == 0u) return 0;
-    uint8_t cur = *reg8(c->reg_dial_prev + 3u);
-    int8_t diff = (int8_t)(cur - *last_det);
+    uint8_t cur = app_dial_position(c);
+    int32_t diff = (int32_t)cur - *last_det;
     *last_det = cur;
-    return (int32_t)diff;
+    if (diff > 12) diff -= 24;
+    if (diff < -12) diff += 24;
+    return diff;
 }
 
 /* The dial stops at the ends of a list. A wraps so all rows are reachable
@@ -591,7 +598,7 @@ static void totp_app_enter(const EcoConfig *c) {
     } else {
         st->mode = TOTP_M_ERROR;
     }
-    st->last_detent = (c->reg_dial_prev != 0u) ? *reg8(c->reg_dial_prev + 3u) : 0u;
+    st->last_detent = app_dial_position(c);
     st->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
 }
 

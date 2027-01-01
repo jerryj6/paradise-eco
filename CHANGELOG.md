@@ -2,6 +2,13 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.9.0-rc.4]
+
+- Studio starts at 460,800 baud. You can choose a faster limit before connecting. The browser displays serial errors and recovered reads.
+- After an acknowledged sector write, Studio waits 25 ms before checking the bytes. The browser can recover an exhausted read by reopening the same port, confirming 460,800 baud and checking the whole intermediate image and protected data before proceeding. A disconnected adapter, changed data or failed recovery stops the update.
+- Studio has separate cartridge and vault editors. Switch games without losing their controls. You can rename accounts and match the device offset to the computer’s current whole-hour UTC offset.
+- The Neon launcher and vault now read the dial position across turns. Sustained motion can run at the selected speed after dimming. Flash Tool uses Neon’s battery conversion and smoothing.
+
 ## [1.9.0-rc.3]
 
 This prerelease targets the reported animation slowdowns and missed dimming. The intermittent crash on physical hardware remains open. Keep a full backup and a separate recovery method for 2FA.

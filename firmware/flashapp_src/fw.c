@@ -462,27 +462,14 @@ static u32 glyph_text(u32 x, u32 y, const char *t, u16 col){
   }
   return x;
 }
-/* SAR ADC channel 4 (P0.6), as the Paradise firmware (emu/src/emu/batt.h): millivolts, 0 = no reading */
-static u32 bat_mv(void){
-  REG(0x45000100u) |= 1u<<12;
-  REG(0x4003A000u) = (REG(0x4003A000u) & ~0xE000u) | 0x8000u;
-  REG(0x4003A004u) |= 0x8000u;
-  u32 sum=0, n=0;
-  for(int i=0;i<8;i++){
-    REG(0xE000E280u)=1u<<9; REG(0x4003A004u) |= 1u;
-    u32 t=0; while(!(REG(0x4003A004u)&2u) && !(REG(0xE000E200u)&(1u<<9)) && ++t<100000u){}
-    if(t>=100000u) break;
-    sum += (REG(0x4003A008u)>>6) & 0x3FFu; n++;
-  }
-  REG(0xE000E280u)=1u<<9;
-  return n ? sum*3300u/(n*1024u) : 0u;
-}
+#include "battery.h"
 /* Show measured voltage and the same percentage estimate as ECO settings. */
 static void bat_paint(void){
   bg_rows(BAT_TY, BAT_TY+GLYPH_H);
-  u32 mv=bat_mv(); char t[16]; u32 k=0;
-  if(!mv){ t[k++]='?'; t[k]=0; glyph_text(BAT_TX,BAT_TY,t,0x8C71u); return; }
-  u32 p = eco_battery_percent((mv << 16u) / 1000u);
+  u32 v=battery_voltage(); char t[16]; u32 k=0;
+  if(!v){ t[k++]='?'; t[k]=0; glyph_text(BAT_TX,BAT_TY,t,0x8C71u); return; }
+  u32 p = eco_battery_percent(v);
+  u32 mv = (v * 1000u) >> 16;
   t[k++]=(char)('0'+mv/1000u); t[k++]='.'; t[k++]=(char)('0'+(mv/100u)%10u); t[k++]=(char)('0'+(mv/10u)%10u);
   t[k++]=' '; t[k++]='V'; t[k++]=' '; t[k++]=' ';
   if(p>=100u) t[k++]='1'; if(p>=10u) t[k++]=(char)('0'+(p/10u)%10u); t[k++]=(char)('0'+p%10u); t[k++]='%'; t[k]=0;

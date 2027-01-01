@@ -39,6 +39,7 @@ jobs:
           node scripts/test_cart_editor.mjs
           node scripts/test_upgrade.mjs
           node scripts/test_palette.mjs
+          cc -std=c11 -O2 scripts/test_battery.c -o /tmp/test_battery && /tmp/test_battery
           python3 scripts/test_vault_clock.py
           python3 scripts/test_inflate.py
 

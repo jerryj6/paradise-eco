@@ -30,11 +30,16 @@ const el={p8CartList:new Element(),p8BudgetLabel:new Element(),p8BudgetBar:new E
 let invalidations=0;
 const app=scripts.at(-1);
 const editor=app.slice(app.indexOf('  const controlPresets'),app.indexOf('  function syncLangChips'));
+const picker = new Element();
 const add = new Function('state','el','document','Option','ImageData','refreshUI','invalidateBuildAndPreflight','fmtSizeCompact','showP8Error',
-  editor+'\nreturn addP8CartFiles;')(state,el,{createElement:()=>new Element()},Element,Element,()=>{},()=>invalidations++,String,msg=>assert.ok(!msg,msg));
+  editor+'\nreturn addP8CartFiles;')(state,el,{createElement:()=>new Element(),getElementById:id=>id==='active-cart'?picker:new Element()},Element,Element,()=>{},()=>invalidations++,String,msg=>assert.ok(!msg,msg));
 await add(samples);
 assert.equal(state.p8Carts.length,2);
 const [orbit,buttons]=el.p8CartList.children;
+assert.ok(!orbit.hidden && buttons.hidden);
+picker.value = '1'; picker.onchange();
+assert.ok(orbit.hidden && !buttons.hidden);
+picker.value = '0'; picker.onchange();
 const [heading,toolbar,grid,,warning]=orbit.children[1].children;
 assert.equal(heading.textContent,'Controls · Platform');
 const change=(index,value)=>{const field=grid.children[index].children[1];field.value=value;field.onchange();};

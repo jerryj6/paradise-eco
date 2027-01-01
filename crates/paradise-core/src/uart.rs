@@ -870,23 +870,25 @@ impl ParadiseDevice {
         }
     }
 
-    fn negotiate_fast_baud(&mut self) -> Result<bool> {
+    fn negotiate_fast_baud(&mut self, max_baud: u32) -> Result<bool> {
         if (self.info.capabilities & CAP_SET_BAUD) == 0 {
             return Ok(false);
         }
         for &(baud, div) in UART_BAUD_TIERS {
+            if baud > max_baud { continue; }
             if self.link.baud == baud {
                 self.info.baud_rate = baud;
                 return Ok(true);
             }
-            let Ok(Some(_)) = self.link.request(
+            let Some(reply) = self.link.request_reply(
                 CMD_SET_BAUD,
                 0,
                 &div.to_le_bytes(),
                 Duration::from_millis(1500),
-            ) else {
-                continue;
+            )? else {
+                return Err(EcoError::Uart("Speed change unconfirmed. Keep power connected and reconnect before writing.".into()));
             };
+            if reply.status != 0 { continue; }
 
             std::thread::sleep(Duration::from_millis(30));
             let switched = self.link.set_baud(baud).is_ok();
@@ -919,23 +921,47 @@ impl ParadiseDevice {
             }
             if !recovered {
                 return Err(EcoError::Uart(
-                    "Flasher did not answer after fast-baud fallback. Power-cycle and retry.".into(),
+                    "Flasher did not answer after fast-baud fallback. Keep power connected and check the adapter.".into(),
                 ));
             }
         }
         Ok(false)
     }
 
-    fn finalize_connection(&mut self) -> Result<()> {
-        self.negotiate_fast_baud()?;
+    fn finalize_connection(&mut self, max_baud: u32) -> Result<()> {
+        // A previous session can leave the RAM applet running above the new limit.
+        if self.link.baud > max_baud {
+            let unconfirmed = || EcoError::Uart("Could not confirm 460,800 baud. Keep power connected. No write started.".into());
+            if self.info.capabilities & CAP_SET_BAUD == 0 { return Err(unconfirmed()); }
+            self.link.request(CMD_SET_BAUD, 0, &26u32.to_le_bytes(), Duration::from_millis(1500))?
+                .ok_or_else(unconfirmed)?;
+            std::thread::sleep(Duration::from_millis(30));
+            self.link.set_baud(UART_BAUD)?;
+            self.link.clear();
+            self.info = Self::try_hello(&mut self.link, Duration::from_millis(1500), self.info.app_loaded)?
+                .ok_or_else(unconfirmed)?;
+        }
+        if self.link.baud == UART_BAUD && max_baud > UART_BAUD {
+            self.negotiate_fast_baud(max_baud)?;
+        }
         self.detect_live_edition();
         Ok(())
     }
 
-    pub fn connect<F>(port_name: &str, cancel: &AtomicBool, mut on_progress: F) -> Result<Self>
+    pub fn connect<F>(port_name: &str, cancel: &AtomicBool, on_progress: F) -> Result<Self>
     where
         F: FnMut(UartProgress),
     {
+        Self::connect_with_limit(port_name, 2_000_000, cancel, on_progress)
+    }
+
+    pub fn connect_with_limit<F>(port_name: &str, max_baud: u32, cancel: &AtomicBool, mut on_progress: F) -> Result<Self>
+    where
+        F: FnMut(UartProgress),
+    {
+        if !matches!(max_baud, UART_BAUD | UART_FAST_BAUD | 2_000_000) {
+            return Err(EcoError::Uart("Invalid serial speed.".into()));
+        }
         let mut link = SerialLink::open(port_name)?;
         on_progress(UartProgress {
             phase: "connect".into(),
@@ -947,7 +973,7 @@ impl ParadiseDevice {
         // 1. Check if flashapp.bin is already running in PRAM
         if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(2000), false)? {
             let mut dev = Self { link, info };
-            dev.finalize_connection()?;
+            dev.finalize_connection(max_baud)?;
             return Ok(dev);
         }
 
@@ -958,7 +984,7 @@ impl ParadiseDevice {
                 if let Some(info) = Self::try_hello(&mut link, Duration::from_millis(900), false)? {
                     let mut dev = Self { link, info };
                     dev.info.baud_rate = baud;
-                    dev.detect_live_edition();
+                    dev.finalize_connection(max_baud)?;
                     return Ok(dev);
                 }
             }
@@ -1052,12 +1078,12 @@ impl ParadiseDevice {
         for _ in 0..4 {
             if let Some(info) = Self::try_hello(&mut link, Duration::from_secs(4), true)? {
                 let mut dev = Self { link, info };
-                dev.finalize_connection()?;
+                dev.finalize_connection(max_baud)?;
                 return Ok(dev);
             }
         }
         Err(EcoError::Uart(
-            "Flasher applet was sent to RAM but did not reply to HELLO. Power-cycle and try again."
+            "Flasher applet was sent to RAM but did not reply to HELLO. Keep power connected and check the adapter."
                 .into(),
         ))
     }
@@ -1213,6 +1239,8 @@ impl ParadiseDevice {
             for (attempt, deadline) in deadlines_ms.into_iter().enumerate() {
                 if attempt != 0 {
                     self.link.clear();
+                    std::thread::sleep(Duration::from_millis(250));
+                    self.link.clear();
                     self.link.write_all(&[0])?;
                 }
                 if let Some(f) = self.link.request(
@@ -1340,7 +1368,7 @@ impl ParadiseDevice {
             let _ = self.link.request(CMD_HELLO, 0, &[], Duration::from_secs(3));
         }
         Err(EcoError::Uart(
-            "Device stopped answering before write began (nothing written). Power-cycle and retry."
+            "Device stopped answering before write began (nothing written). Keep power connected and check the adapter."
                 .into(),
         ))
     }
@@ -2001,6 +2029,7 @@ impl ParadiseDevice {
                 )));
             }
             self.put_sector(s, &image[s..s + SECTOR], true, &mut on_progress)?;
+            if mode == FlashMode::Studio { std::thread::sleep(Duration::from_millis(25)); }
             if mode == FlashMode::Studio && self.read_bytes(s, SECTOR)? != image[s..s + SECTOR] {
                 return Err(EcoError::Uart(format!("Immediate readback mismatch at 0x{s:06X}. Keep power on.")));
             }
@@ -2249,7 +2278,7 @@ mod tests {
 
     #[test]
     fn pdlo_header_and_flashapp_embedded() {
-        assert_eq!(FLASHAPP_BIN.len(), 33_068);
+        assert_eq!(FLASHAPP_BIN.len(), 33_092);
         let pdlo = build_pdlo(FLASHAPP_BIN);
         assert_eq!(pdlo.len(), 16 + IMAGE_SIZE);
         let (_, _, xor_mask) = derive_link_values();

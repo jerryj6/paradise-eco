@@ -1594,7 +1594,7 @@ static void pico8_app_enter(const EcoConfig *c) {
     for (uint32_t i = 0u; i < sizeof(Pico8ShellState); ++i) raw[i] = 0u;
     st->vm_ptr = c->reg_lz4_stage_buf;
     st->mode = 0u;
-    st->last_detent = (c->reg_dial_prev != 0u) ? *reg8(c->reg_dial_prev + 3u) : 0u;
+    st->last_detent = app_dial_position(c);
     st->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
 }
 

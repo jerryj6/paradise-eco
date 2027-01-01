@@ -5,6 +5,14 @@ The original measurements cover the build before cartridge mapping. See [cartrid
 **Software candidate for Neon Planets. Physical validation is open.** No device was connected or written. This audit used a private recovered Wave 3 image with a local save snapshot, the 44,596-byte ARM payload and the local Capybara release library. The emulator source was at a1551e1 with local CPU, battery ADC and display changes. Results apply to this setup. The measurements below refer to the earlier payload.
 
 
+## v1.9.0-rc.4
+
+- The browser fault test drops all five immediate read replies at 0xCB000. Reopening the same simulated port, negotiating down from 2 Mbps, matching the sector, checking the intermediate image by block CRC and hashing all protected regions let the original plan finish without a duplicate write. A changed save stopped the second run before the next write. This recovery needs a live tab and a responsive RAM flasher. It cannot resume a previously terminated operation. Desktop uses the speed selector and delays but lacks the browser port recovery.
+- On the inspected Neon revision, stock code at 0x1000695A consumes the dial delta and clears it. The launcher and vault now sample the resulting position modulo 24. Capybara passed directed tests for both wrap directions, a six-cartridge list and account rename.
+- Directed tests covered the 324 timeout configurations. Movement retained active pacing through the first dimmed frame at all three speeds. In a separate button-driven test the Planet screen dimmed at counter 120, requested sleep at 160 and reached the sleep scene.
+- The Neon battery getter returns a cached value. The RAM flasher independently applies the conversion and signed filter at 0x10004DAA, using a fresh 128-sample window after one discarded conversion. The host test compared every 10-bit input against the stock integer math and exercised stale completion and timeout. Physical load, ADC behavior and sample history can still produce differences. Shutdown thresholds are unchanged.
+- No physical UART, voltage, dial or crash-reproduction test was possible. The web walkthrough covered a patched-file upgrade, both editors, 320 px and desktop layouts, saved bytes and seven compression examples.
+
 ## v1.9.0-rc.3
 
 **The intermittent physical crash remains unconfirmed.** These checks used a private Neon image in Capybara. There was no hardware flash, physical Download transfer or measurement of battery drain.

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use paradise_core::uart::{
-    dump_from_port, flash_to_port_in_mode, list_serial_ports, preflight_from_port, DeviceInfo,
+    list_serial_ports, DeviceInfo, ParadiseDevice,
     FlashMode, FlashOptions, FlashReport, PreflightPlan, SerialPortEntry, UartProgress,
 };
 use paradise_core::{inspect_rom, patch_rom, PatchOptions, PatchReport, RomInspection};
@@ -102,15 +102,24 @@ fn list_uart_ports() -> Result<Vec<SerialPortEntry>, String> {
     list_serial_ports().map_err(|e| e.to_string())
 }
 
+fn connect_studio(app: &AppHandle, port: &str, max_baud: u32, cancel: &AtomicBool) -> Result<ParadiseDevice, String> {
+    let dev = ParadiseDevice::connect_with_limit(port, max_baud, cancel, |p| emit_uart_progress(app, &p))
+        .map_err(|e| e.to_string())?;
+    emit_uart_progress(app, &UartProgress {
+        phase: "speed".into(), done: 0, total: 1, message: format!("{} baud", dev.info.baud_rate),
+    });
+    Ok(dev)
+}
+
 #[tauri::command]
-async fn uart_dump_rom(app: AppHandle, port: String) -> Result<DumpResult, String> {
+async fn uart_dump_rom(app: AppHandle, port: String, max_baud: u32) -> Result<DumpResult, String> {
     let operation = app.state::<UartBusy>().start()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         let cancel = AtomicBool::new(false);
-        let (rom, device) = dump_from_port(&port, &cancel, |p| emit_uart_progress(&app, &p))
-            .map_err(|e| e.to_string())?;
-        Ok(DumpResult { rom, device })
+        let mut dev = connect_studio(&app, &port, max_baud, &cancel)?;
+        let rom = dev.dump(&cancel, |p| emit_uart_progress(&app, &p)).map_err(|e| e.to_string())?;
+        Ok(DumpResult { rom, device: dev.info })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -120,6 +129,7 @@ async fn uart_dump_rom(app: AppHandle, port: String) -> Result<DumpResult, Strin
 async fn uart_preflight_rom(
     app: AppHandle,
     port: String,
+    max_baud: u32,
     rom: Vec<u8>,
     opts: FlashOptions,
 ) -> Result<PreflightResult, String> {
@@ -127,8 +137,9 @@ async fn uart_preflight_rom(
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         let cancel = AtomicBool::new(false);
+        let mut dev = connect_studio(&app, &port, max_baud, &cancel)?;
         let (plan, backup_bytes) =
-            preflight_from_port(&port, &rom, &opts, FlashMode::Studio, &cancel, |p| {
+            dev.preflight_paradise(&rom, &opts, FlashMode::Studio, &cancel, |p| {
                 emit_uart_progress(&app, &p)
             })
             .map_err(|e| e.to_string())?;
@@ -142,6 +153,7 @@ async fn uart_preflight_rom(
 async fn uart_flash_rom(
     app: AppHandle,
     port: String,
+    max_baud: u32,
     rom: Vec<u8>,
     opts: FlashOptions,
 ) -> Result<FlashReport, String> {
@@ -149,7 +161,8 @@ async fn uart_flash_rom(
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = operation;
         let cancel = AtomicBool::new(false);
-        flash_to_port_in_mode(&port, &rom, opts, FlashMode::Studio, &cancel, |p| {
+        let mut dev = connect_studio(&app, &port, max_baud, &cancel)?;
+        dev.flash_in_mode(&rom, opts, FlashMode::Studio, &cancel, |p| {
             emit_uart_progress(&app, &p)
         })
         .map_err(|e| e.to_string())

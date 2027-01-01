@@ -542,7 +542,7 @@ static void compute_dirty_strips(const EcoConfig *c, const uint16_t *fb, uint32_
     } else {
         /* A brief blink or a single moving strip should not defer dimming. */
         uint32_t score = sc->anim_score;
-        if (dirty_cnt >= 6u) {
+        if (dirty_cnt >= 3u) {
             score = score < 10u ? score + 2u : 12u;
         } else if (score != 0u) {
             --score;
@@ -590,7 +590,7 @@ void v2_dirty_sync_and_blit(void) {
 
     /* A bright panel still needs normal animation pacing. Only count time
      * during an actual hold, once per advancing stock inactivity frame. */
-    uint32_t hold = !is_mylab && sc->motion_frame != 0u && !sc->prev_idle &&
+    uint32_t hold = !is_mylab && sc->motion_frame != 0u &&
         (*idle_flags & dim_mask) != 0u && (*bypass_flags & bypass_mask) == 0u;
     uint32_t slept = 0u;
     for (;;) {
@@ -598,7 +598,7 @@ void v2_dirty_sync_and_blit(void) {
         uint32_t cfg = *save_cfg;
         uint32_t stock = c->feature_flags & FEAT_STOCK_VISUALS;
         uint32_t target = stock ? 3u : get_active_fps_div(cfg);
-        if (!stock && !hold && (*idle_flags & dim_mask) != 0u) {
+        if (!stock && !(hold && (sc->anim_score >= 6u || sc->sfx_hold_frames || !sc->prev_idle)) && (*idle_flags & dim_mask) != 0u) {
             uint32_t imode = (cfg >> V2_IDLE_SHIFT) & 3u;
             if (imode <= 1u) target = idle_div;
         }
@@ -612,9 +612,9 @@ void v2_dirty_sync_and_blit(void) {
     *reg32(c->reg_fps_stat) = tick_hz / ticks;
     *tick_hz_reg = 0u;
     if (hold && sc->motion_frame == *reg16(c->reg_idle_base + 10u)) {
-        uint32_t elapsed = sc->motion_ticks + (ticks > 160u ? 160u : ticks);
-        sc->motion_ticks = (uint16_t)elapsed;
         uint32_t dim = *reg16(c->reg_idle_base + 16u);
+        uint32_t elapsed = sc->motion_ticks + (ticks > 160u ? 160u : ticks);
+        sc->motion_ticks = (uint16_t)(elapsed > 65535u ? 65535u : elapsed);
         if (((*save_cfg >> V2_IDLE_SHIFT) & 3u) <= 1u && sc->sleep_limit > dim) {
             /* Convert only the remaining tail to 10 FPS. Stock still owns
              * the counter, scene exclusions and the actual sleep request. */
@@ -972,11 +972,14 @@ void v2_idle_dim_hook(void) {
             sc->motion_ticks = 0u;
         }
         uint32_t grace = 160u / get_active_fps_div(cfg);
-        if (panel_idle && !sc->prev_idle && !near_dpd && !bypass_on &&
-            idle_cnt >= dim_lim && idle_cnt - dim_lim < grace && sc->motion_ticks < 160u &&
-            (sc->anim_score >= 6u || sc->sfx_hold_frames)) {
-            panel_idle = 0u;
-            if (!wave1) sc->motion_frame = (uint16_t)idle_cnt;
+        if (panel_idle && !near_dpd && !bypass_on && idle_cnt >= dim_lim) {
+            /* Keep accounting for the entire dim tail, including quiet
+             * intervals. Motion may resume after the backlight has dimmed. */
+            uint32_t moving = sc->anim_score >= 6u || sc->sfx_hold_frames;
+            if (moving && !sc->prev_idle && idle_cnt - dim_lim < grace && sc->motion_ticks < 160u)
+                panel_idle = 0u;
+            if (!wave1 && sc->sleep_limit > dim_lim && imode <= 1u)
+                sc->motion_frame = (uint16_t)idle_cnt;
         }
     }
 

@@ -372,6 +372,14 @@
     refreshUI();
   };
 
+  const programButtons = document.querySelectorAll('.program-chooser button');
+  for (const button of programButtons) button.onclick = () => {
+    for (const choice of programButtons) {
+      choice.setAttribute('aria-pressed', String(choice === button));
+      document.getElementById(choice.getAttribute('aria-controls')).hidden = choice !== button;
+    }
+  };
+
   let previewKey = null;
   async function refreshPreview() {
     const preview = document.getElementById('preview');
@@ -723,6 +731,10 @@
     if (el.programsMylabNote) el.programsMylabNote.hidden = !unsupported;
     if (el.optAppTotp) { el.optAppTotp.disabled = Boolean(unsupported); el.optAppTotp.checked = state.appTotp; }
     if (el.optAppPico8) { el.optAppPico8.disabled = Boolean(unsupported); el.optAppPico8.checked = state.appPico8; }
+    const status = (on, n, unit) => on ? (n ? `On · ${n} ${unit}${n === 1 ? '' : 's'}` : 'On') : 'Off';
+    document.getElementById('cart-state').textContent = status(state.appPico8, state.p8Carts.length, 'cart');
+    document.getElementById('vault-state').textContent = status(state.appTotp, state.totpAccounts.length, 'account');
+    document.getElementById('pin-field').hidden = !state.totpPinEnabled;
     if (el.totpConfigPanel) el.totpConfigPanel.hidden = Boolean(unsupported) || !state.appTotp;
     if (el.pico8ConfigPanel) el.pico8ConfigPanel.hidden = Boolean(unsupported) || !state.appPico8;
     if (el.optTotpPinOn) el.optTotpPinOn.checked = state.totpPinEnabled;
@@ -972,7 +984,16 @@
   }
 
   /* ---- UART Modal & Progress Handling ---- */
+  const speedSelect = document.getElementById('uart-speed');
+  const linkStats = document.getElementById('uart-stats');
+  const maxBaud = () => Number(speedSelect.value);
+  function connectBrowser(port) {
+    return window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port, maxBaud(), stats => {
+      linkStats.textContent = `${stats.baud.toLocaleString()} baud · ${stats.completedWrites} sectors verified · ${stats.timeouts} timeouts · ${stats.shortReplies} wrong lengths · ${stats.badCrc} CRC errors · ${stats.rejectedFrames - stats.badCrc} malformed · ${stats.reopens} reopens · ${stats.recoveredReads} recovered`;
+    });
+  }
   function updateUartProgress(p) {
+    if (p.phase === 'speed') { linkStats.textContent = p.message; return; }
     el.uartProgressWrap.hidden = false;
     const pct = p.total > 0 ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
     if (p.phase === 'finish') el.uartProgressBar.removeAttribute('value');
@@ -1010,6 +1031,8 @@
 
   function setUartBusy(busy) {
     state.uartBusy = busy;
+    speedSelect.disabled = busy;
+    if (busy) linkStats.textContent = '';
     el.uartDialog.setAttribute('closedby', busy ? 'none' : 'any');
     for (const button of el.uartDialog.querySelectorAll('form[method="dialog"] button')) {
       button.disabled = busy;
@@ -1030,6 +1053,7 @@
   function openUartDialog(focusFlash) {
     if (state.uartBusy) return;
     state.flashDialog = focusFlash;
+    linkStats.textContent = '';
     el.dialogRunDump.hidden = focusFlash;
     el.dialogRunPreflight.hidden = el.dialogRunFlash.hidden = !focusFlash;
     document.getElementById('flash-options-box').hidden = !focusFlash;
@@ -1089,7 +1113,7 @@
       if (isTauri) {
         const port = el.portSelect.value;
         if (!port) throw new Error('Select a USB-UART serial port first.');
-        const res = await tauriInvoke('uart_dump_rom', { port });
+        const res = await tauriInvoke('uart_dump_rom', { port, maxBaud: maxBaud() });
         romBytes = new Uint8Array(res.rom);
         edName = res.device.edition_name;
       } else {
@@ -1097,7 +1121,7 @@
         state.selectedSerialPort = port;
         let dev;
         try {
-          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+          dev = await connectBrowser(port);
         } catch (connErr) {
           state.selectedSerialPort = null;
           throw connErr;
@@ -1144,7 +1168,7 @@
         if (!port) throw new Error('Select a USB-UART serial port first.');
         setUartLog('Studio is checking protected regions and copying the device.');
         const res = await tauriInvoke('uart_preflight_rom', {
-          port,
+          port, maxBaud: maxBaud(),
           rom: Array.from(artifact.patchedBytes),
           opts: {
             only_changed: onlyChanged,
@@ -1159,7 +1183,7 @@
         setUartLog('Studio is connecting to your Tama for backup.');
         let dev;
         try {
-          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, browserPort);
+          dev = await connectBrowser(browserPort);
         } catch (connErr) {
           state.selectedSerialPort = null;
           throw connErr;
@@ -1237,7 +1261,7 @@
         const port = el.portSelect.value;
         if (!port) throw new Error('Select a USB-UART serial port first.');
         report = await tauriInvoke('uart_flash_rom', {
-          port,
+          port, maxBaud: maxBaud(),
           rom: Array.from(artifact.patchedBytes),
           opts: {
             only_changed: plan.only_changed,
@@ -1253,7 +1277,7 @@
         state.selectedSerialPort = port;
         let dev;
         try {
-          dev = await window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port);
+          dev = await connectBrowser(port);
         } catch (connErr) {
           state.selectedSerialPort = null;
           throw connErr;
@@ -1462,6 +1486,18 @@
       });
     }
     if (el.totpUtcSelect) {
+      const local = -new Date().getTimezoneOffset() / 60;
+      const useLocal = document.getElementById('use-local-time');
+      if (Number.isInteger(local) && local >= -12 && local <= 14) {
+        useLocal.textContent = `Use local UTC${local >= 0 ? '+' : ''}${local}`;
+        useLocal.hidden = false;
+        useLocal.onclick = () => {
+          el.totpUtcSelect.value = String(local);
+          el.totpUtcSelect.dispatchEvent(new Event('change'));
+        };
+      } else {
+        document.getElementById('clock-help').textContent = 'Only whole-hour offsets are supported. Set the Tama clock to a matching time zone before using codes.';
+      }
       for (let h = -12; h <= 14; h++) {
         const opt = document.createElement('option');
         opt.value = String(h);
@@ -1519,6 +1555,7 @@
         }
         state.totpAccounts.push({ label, base32_secret: secret });
         el.totpUriInput.value = '';
+        document.getElementById('import-link').open = false;
         el.totpLabelInput.value = '';
         el.totpSecretInput.value = '';
         renderTotpAccounts();
@@ -1656,6 +1693,14 @@
       syncLangChips();
       invalidateBuildAndPreflight();
       refreshUI();
+    });
+
+    speedSelect.addEventListener('change', () => {
+      window.ParadiseEcoFlash?.resetSessionBaud?.();
+      linkStats.textContent = '';
+      state.preflightPlan = null;
+      renderPreflightBox();
+      el.dialogRunFlash.disabled = true;
     });
 
     // Clear stale Web Serial port & preflight plan on physical USB disconnect
@@ -1837,7 +1882,7 @@
     el.totpAccountList.innerHTML = '';
     if (el.totpCountHint) {
       el.totpCountHint.textContent = state.totpAccounts.length
-        ? `${state.totpAccounts.length} / 8 accounts · RFC 6238 · SHA-1 · 30 seconds`
+        ? `${state.totpAccounts.length} / 8 accounts`
         : 'You can add up to eight accounts.';
     }
     const nowSec = Math.floor(Date.now() / 1000);
@@ -1851,7 +1896,10 @@
       lbl.className = 'totp-item-lbl';
       lbl.maxLength = 10;
       lbl.value = acct.label;
-      lbl.setAttribute('aria-label', 'Account name');
+      lbl.setAttribute('aria-label', 'Account name ' + (idx + 1));
+      lbl.autocomplete = 'off';
+      lbl.spellcheck = false;
+      lbl.title = 'Enter to keep the name, Escape to cancel';
       lbl.addEventListener('change', () => {
         const next = lbl.value.trim().toUpperCase();
         if (!/^[A-Z0-9 -]{1,10}$/.test(next)) {
@@ -1861,23 +1909,24 @@
         }
         acct.label = next;
         lbl.value = next;
-        sub.textContent = 'Account name';
+        sub.textContent = 'Name updated';
         rm.setAttribute('aria-label', `Remove ${acct.label}`);
         invalidateBuildAndPreflight();
         refreshUI();
       });
-      lbl.addEventListener('input', () => { sub.textContent = 'Account name'; });
+      lbl.addEventListener('input', () => { sub.textContent = 'Enter to save · Esc to cancel'; });
       lbl.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') lbl.blur();
         if (event.key === 'Escape') {
           lbl.value = acct.label;
+          sub.textContent = 'Name on Tama';
           lbl.blur();
         }
       });
       const sub = document.createElement('span');
       sub.className = 'totp-item-sub';
       sub.setAttribute('role', 'status');
-      sub.textContent = 'Account name';
+      sub.textContent = 'Name on Tama';
       meta.classList.add('field-heading');
       meta.append(sub, lbl);
 
@@ -1917,9 +1966,9 @@
   const actions = ['Off', 'Left', 'Right', 'Up', 'Down', 'O', 'X'];
   const inputs = ['Dial left', 'Dial right', 'Button A', 'Button B', 'Dial click', 'A + B'];
   function cartControls(c) {
-    const panel = document.createElement('details');
+    const panel = document.createElement('div');
     panel.className = 'cart-controls';
-    const heading = document.createElement('summary');
+    const heading = document.createElement('h3');
     const toolbar = document.createElement('div');
     toolbar.className = 'cart-presets';
     const grid = document.createElement('div');
@@ -2029,10 +2078,21 @@
 
   function renderP8Carts() {
     if (!el.p8CartList) return;
+    const picker = document.getElementById('active-cart');
+    const index = Math.min(Math.max(state.cartIndex || 0, 0), state.p8Carts.length - 1);
+    state.cartIndex = index;
+    document.getElementById('cart-picker').hidden = state.p8Carts.length < 2;
+    picker.innerHTML = '';
+    picker.onchange = () => {
+      state.cartIndex = Number(picker.value);
+      Array.from(el.p8CartList.children).forEach((li, i) => { li.hidden = i !== state.cartIndex; });
+    };
     el.p8CartList.innerHTML = '';
     state.p8Carts.forEach((c, idx) => {
       const li = document.createElement('li');
       li.className = 'p8-cart-item';
+      li.hidden = idx !== index;
+      picker.add(new Option(`${idx + 1}. ${c.title}`, idx, false, idx === index));
       const cv = document.createElement('canvas');
       cv.className = 'p8-thumb';
       cv.width = 32; cv.height = 32;
@@ -2088,6 +2148,7 @@
     showP8Error('');
     const P8 = window.ParadiseP8;
     if (!P8) { showP8Error('PICO-8 compiler module not loaded.'); return; }
+    const firstNewCart = state.p8Carts.length;
     for (const file of files) {
       if (state.p8Carts.length >= P8.P8_MAX_CARTS) {
         showP8Error(`Maximum ${P8.P8_MAX_CARTS} PICO-8 cartridges reached.`);
@@ -2113,6 +2174,7 @@
         showP8Error(`Could not compile ${file.name}: ${err.message || err}`);
       }
     }
+    if (state.p8Carts.length > firstNewCart) state.cartIndex = firstNewCart;
     renderP8Carts();
     invalidateBuildAndPreflight();
     refreshUI();
