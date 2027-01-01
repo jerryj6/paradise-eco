@@ -2,6 +2,15 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.9.0-rc.3]
+
+This prerelease targets the reported animation slowdowns and missed dimming. The intermittent crash on physical hardware remains open. Keep a full backup and a separate recovery method for 2FA.
+
+- Bright animations keep the active frame rate during the short dimming delay. The sleep timer keeps counting.
+- The cartridge list, pause menu and vault use menu lettering from your own firmware when space permits. The launcher keeps the selection visible, and you can edit account names on the Tama.
+- Storage shows the Neon Connection menu, three of the largest color changes and three everyday backgrounds side by side with the original. Use the thumbnails to switch examples.
+- Extra compression starts with still images. Include animations and fonts only if you need more space. The CLI offers `--deflate-static-only` alongside the existing `--deflate-sprites`.
+
 ## [1.9.0-rc.2]
 
 - Studio uses a Paradise-inspired menu frame, selection states, and progress panels throughout the desktop and mobile workflows. The new Studio emblem also appears in the desktop app icons.
