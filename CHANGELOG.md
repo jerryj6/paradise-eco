@@ -2,6 +2,14 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.9.0-rc.2]
+
+- Studio uses a Paradise-inspired menu frame, selection states, and progress panels throughout the desktop and mobile workflows. The new Studio emblem also appears in the desktop app icons.
+- Keyboard focus stays visible while tabbing back through settings under the sticky menu.
+- Motion can delay the panel dim by up to two seconds while the sleep countdown continues at its usual pace.
+- Account names entered on the Tama are trimmed. An empty rename keeps the saved account and leaves the editor open.
+- A prepaid sitter pass expires at calendar midnight. Automatic booking continues to follow the shifted care schedule.
+
 ## [1.9.0-rc.1]
 
 - Studio has a new layout for firmware, settings, and the build, with access to the build from narrow screens.

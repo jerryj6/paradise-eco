@@ -402,7 +402,7 @@ typedef struct {
     uint8_t  cu_flags;         /* +0x0B: transient catch-up flags (CU_F_*) */
     uint8_t  anim_score;       /* +0x0C: sustained multi-strip motion score (0..12) */
     uint8_t  adc_suspended;    /* +0x0D */
-    uint16_t reserved_dim;     /* +0x0E */
+    uint16_t cu_cur_day;        /* +0x0E: calendar day tracked inside catch-up loop */
     uint32_t cu_cur_sday;      /* +0x10: shifted day tracked inside catch-up loop */
     uint32_t oem_str_buf;      /* +0x14: heap buffer for OEM menu glyph rows */
     uint32_t strip_hash[32];   /* +0x18..0x97 (128 B) */
@@ -905,7 +905,7 @@ void v2_idle_dim_hook(void) {
     uint32_t dim_mask    = is_mylab ? 0x20u : 0x10u;
     uint32_t bypass_mask = is_mylab ? 4u : 2u;
 
-    uint8_t cur_idle = (*reg8(c->reg_idle_base + 7u) & dim_mask) ? 1u : 0u;
+    uint8_t panel_idle = (*reg8(c->reg_idle_base + 7u) & dim_mask) ? 1u : 0u;
     uint32_t cfg     = v2_ensure_migrated();
     uint32_t floor_i = (cfg >> V2_FLOOR_SHIFT) & 3u;
     uint32_t imode   = (cfg >> V2_IDLE_SHIFT)  & 3u;
@@ -933,27 +933,26 @@ void v2_idle_dim_hook(void) {
         if (snd_on) sc->sfx_hold_frames = 8u;
         else if (sc->sfx_hold_frames) --sc->sfx_hold_frames;
 
-        /* Give visible motion or audible playback a short grace period around
-         * auto-dim. Keep the stock inactivity counter running even in apps.
-         * Never brighten an already dim screen for an unattended animation. */
+        /* Delay the panel transition only. Sleep counts paced frames using
+         * the stock dim flag, so clearing it would change the sleep deadline. */
         const uint32_t dim_lim = *reg16(c->reg_idle_base + 0x10u);
-        const uint32_t grace = 160u / get_active_fps_div(cfg);
-        if (cur_idle && !sc->prev_idle && !near_dpd && !bypass_on &&
+        const uint32_t paced_idle = imode <= 1u && (c->feature_flags & FEAT_WAVE1_PRAM) == 0u;
+        const uint32_t grace = 160u / (paced_idle ? 8u : get_active_fps_div(cfg));
+        if (panel_idle && !sc->prev_idle && !near_dpd && !bypass_on &&
             idle_cnt >= dim_lim && idle_cnt - dim_lim < grace &&
             (sc->anim_score >= 6u || sc->sfx_hold_frames)) {
-            *reg8(c->reg_idle_base + 7u) &= (uint8_t)~dim_mask;
-            cur_idle = 0u;
+            panel_idle = 0u;
         }
     }
 
-    uint32_t want_ihrc = (cur_idle != 0u) && (imode == 0u) && !bypass_on && !snd_on && !near_dpd && (sc->adc_state == 0u);
+    uint32_t want_ihrc = (panel_idle != 0u) && (imode == 0u) && !bypass_on && !snd_on && !near_dpd && (sc->adc_state == 0u);
 
     /* Restore 96 MHz PLL BEFORE waking LCD/BL or entering DPD / audio / bypass */
     if (!want_ihrc && eco_clk_set_ihrc(c, 0u) == 0u) return;
 
-    if (cur_idle != sc->prev_idle) {
-        sc->prev_idle = cur_idle;
-        if (cur_idle != 0u) {
+    if (panel_idle != sc->prev_idle) {
+        sc->prev_idle = panel_idle;
+        if (panel_idle != 0u) {
             uint16_t bl_st = *reg16(c->reg_bl_state);
             if (floor_i < 3u && (bl_st & 1u) != 0u) {
                 uint32_t *tcfg = ((timer_cfg_fn)c->fn_timer_cfg_ptr)(2u);
@@ -1352,6 +1351,11 @@ static void qol_sync_rtc_last(const EcoConfig *c) {
     ((rtc_read_fn)c->fn_rtc_read)((void *)(uintptr_t)c->reg_rtc_now);
     const volatile uint16_t *rn = reg16(c->reg_rtc_now);
     volatile uint16_t *rl = reg16(c->reg_rtc_last);
+    if ((c->qol_flags & QOL_F_DAY_PASS) != 0u &&
+        ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_now) / 86400u !=
+        ((rtc_to_epoch_fn)c->fn_rtc_to_epoch)((const void *)(uintptr_t)c->reg_rtc_last) / 86400u) {
+        *qol_flags_byte(c) &= (uint8_t)~QOL_B_PAID_TODAY;
+    }
     for (uint32_t i = 0u; i < 6u; ++i) {
         rl[i] = rn[i];
     }
@@ -1488,10 +1492,16 @@ void v2_qol_tick_hook(uint32_t ts_epoch, int32_t dt) {
     uint32_t tick_h = (sep % 86400u) / 3600u;
     uint32_t wake_stage = qol_is_wake_stage(c);
 
-    /* Detect crossing shifted midnight INSIDE a multi-hour catch-up loop */
+    uint16_t calendar_day = (uint16_t)(ts_epoch / 86400u);
+    if ((sc->cu_flags & CU_F_ACTIVE) != 0u && calendar_day != sc->cu_cur_day) {
+        sc->cu_cur_day = calendar_day;
+        *qb &= (uint8_t)~QOL_B_PAID_TODAY;
+    }
+
+    /* The automatic booking schedule follows the shifted care day. */
     if ((sc->cu_flags & CU_F_ACTIVE) != 0u && tick_day != sc->cu_cur_sday) {
         sc->cu_cur_sday = tick_day;
-        *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+        *qb &= (uint8_t)~QOL_B_AUTO_TODAY;
         if (wake_stage != 0u) {
             if ((c->qol_flags & QOL_F_WAKE_FIX) != 0u) {
                 sc->cu_flags |= (uint8_t)CU_F_DEFER_WAKE;
@@ -1541,10 +1551,8 @@ void v2_qol_rollover_hook(void) {
     const EcoConfig *c = eco_cfg();
     volatile EcoScratch *sc = eco_scratch(c);
     /*
-     * Inside v2_qol_catchup_entry_hook, daily QoL flags are reset on the shifted day boundary
-     * BEFORE the new day's ticks run (so Day 2's 10:00 Auto Sitter/Day Pass flags are NOT wiped
-     * when Bandai calls fn_daily_rollover at the END of fn_catchup!).
-     * Only clear here if rollover is ever invoked outside catch-up.
+     * Catch-up resets the pass on the calendar boundary and automatic booking
+     * on the shifted care boundary. Keep flags set by the new day's ticks.
      */
     if ((sc->cu_flags & CU_F_ACTIVE) == 0u) {
         *qol_flags_byte(c) &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
@@ -1594,11 +1602,12 @@ void v2_qol_catchup_entry_hook(void) {
     uint32_t already_woken_same_day = (s_now_day == s_last_day) && (was_req != 0u) && (was_pend == 0u);
 
     sc->cu_cur_sday = s_last_day;
+    sc->cu_cur_day = (uint16_t)(ep_last / 86400u);
     sc->cu_flags = CU_F_ACTIVE;
 
     if (ep_now < ep_last) {
         if (s_now_day != s_last_day) {
-            *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+            *qb &= (uint8_t)~QOL_B_AUTO_TODAY;
             sc->cu_cur_sday = s_now_day;
         }
     } else if (ep_now > ep_last) {
@@ -1650,9 +1659,12 @@ void v2_qol_catchup_entry_hook(void) {
     ((void_fn)c->fn_catchup_orig)();
 
     /* Post-catchup reconciliation */
+    if (sc->cu_cur_day != ep_now / 86400u) {
+        *qb &= (uint8_t)~QOL_B_PAID_TODAY;
+    }
     if (ep_now > ep_last) {
         if (sc->cu_cur_sday != s_now_day) {
-            *qb &= (uint8_t)~(QOL_B_PAID_TODAY | QOL_B_AUTO_TODAY);
+            *qb &= (uint8_t)~QOL_B_AUTO_TODAY;
             sc->cu_cur_sday = s_now_day;
         }
         uint32_t wake_stage_post = qol_is_wake_stage(c);

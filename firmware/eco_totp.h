@@ -673,12 +673,17 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
             return;
         }
         if (trig_d) {
+            uint32_t start = 0u;
+            uint32_t end = st->lbl_len;
+            while (start < end && st->lbl_buf[start] == ' ') ++start;
+            while (end > start && st->lbl_buf[end - 1u] == ' ') --end;
+            const uint32_t len = end - start;
             if (renaming) {
-                if (!st->lbl_len || st->acct_idx >= v->count) { st->err_timer = 45u; return; }
+                if (!len || st->acct_idx >= v->count) { st->err_timer = 45u; return; }
                 EcoTotpEntry *ent = &v->entries[st->acct_idx];
                 uint32_t changed = 0u;
                 for (uint32_t i = 0u; i < sizeof(ent->label); ++i) {
-                    char letter = i < st->lbl_len ? st->lbl_buf[i] : '\0';
+                    char letter = i < len ? st->lbl_buf[start + i] : '\0';
                     changed |= ent->label[i] != letter;
                     ent->label[i] = letter;
                 }
@@ -686,6 +691,9 @@ static void totp_app_update(const EcoConfig *c, uint32_t *obj) {
                 st->msg_code = 1u; st->msg_timer = 45u;
                 st->mode = TOTP_M_DASH;
             } else {
+                for (uint32_t i = 0u; i < len; ++i) st->lbl_buf[i] = st->lbl_buf[start + i];
+                st->lbl_len = (uint8_t)len;
+                st->lbl_buf[len] = '\0';
                 st->b32_len = 0u;
                 st->char_idx = 0u;
                 st->mode = TOTP_M_ADD_B32;
@@ -1089,7 +1097,16 @@ static void totp_app_draw(const EcoConfig *c) {
     idx_buf[1] = '/';
     idx_buf[2] = (char)('0' + v->count);
     idx_buf[3] = '\0';
-    eco_fb_text(fb, 12, 28, C_CYAN, 1u, ent->label);
+    const char *label = "ACCOUNT";
+    char name[11];
+    for (uint32_t i = 0u; i < 10u; ++i) {
+        char ch = ent->label[i];
+        if (!ch) { name[i] = '\0'; break; }
+        name[i] = ch;
+        if (ch != ' ') label = name;
+    }
+    name[10] = '\0';
+    eco_fb_text(fb, 12, 28, C_CYAN, 1u, label);
     eco_fb_text(fb, 102, 28, C_MUTED, 1u, idx_buf);
 
     char cbuf[8];

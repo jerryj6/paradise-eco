@@ -123,6 +123,7 @@ fn main() {
     let (spi, dma, load, save, init, tick) = (next(), next(), next(), next(), next(), next());
     let (timeouts, idle, adc) = (next(), next(), next());
     let (controls, map, p8_update, totp_update) = (next(), next(), next(), next());
+    let care_tick = next();
     let mut m = Machine::new();
     m.instructions_per_frame = 400000;
     let key = fs::read_to_string(env::var("CAPY_KEY").unwrap()).unwrap();
@@ -224,12 +225,22 @@ fn main() {
     m.bus.sram.data[base + 6] &= !0x40;
     m.bus.sram.data[base + 0x10..base + 0x12].copy_from_slice(&1000u16.to_le_bytes());
     m.bus.sram.data[base + 0x0e..base + 0x10].copy_from_slice(&1200u16.to_le_bytes());
-    for (idle_count, sleep_due, expect_dim) in [(1000u16, false, false), (1001, true, true), (1060, false, true), (1198, false, true)] {
+    for (idle_count, sleep_due, expect_dim) in [
+        (1000u16, false, false),
+        (1019, false, false),
+        (1020, false, true),
+        (1001, true, true),
+        (1198, false, true),
+    ] {
+        call(&mut m, spi, [0x38, 0, 0], none);
+        m.bus.sram.data[sc + 7..sc + 9].fill(0);
         m.bus.sram.data[base + 0x0a..base + 0x0c].copy_from_slice(&idle_count.to_le_bytes());
         m.bus.sram.data[base + 6] = (m.bus.sram.data[base + 6] & !0x40) | (u8::from(sleep_due) << 6);
         m.bus.sram.data[base + 7] |= 16;
         call(&mut m, idle, [0; 3], none);
-        assert_eq!(m.bus.sram.data[base + 7] & 16 != 0, expect_dim);
+        assert_ne!(m.bus.sram.data[base + 7] & 16, 0, "motion must preserve idle pacing");
+        assert_eq!(m.bus.sram.data[sc + 7] != 0, expect_dim);
+        assert_eq!(m.periph.display.idle_mode, expect_dim);
         assert_eq!(m.bus.sram.data[base + 0x0a..base + 0x0c], idle_count.to_le_bytes());
         m.bus.sram.data[sc + 7] = 0;
     }
@@ -241,7 +252,34 @@ fn main() {
         assert_eq!(m.bus.sram.data[sc + 8], on);
         assert_eq!(m.periph.display.idle_mode, on != 0);
     }
-    println!("motion grace, unchanged inactivity counter, sleep priority and two panel idle/wake cycles OK");
+    println!("two-second motion grace, idle pacing, sleep priority and panel idle/wake cycles OK");
+    if field(0x22c) & (1 << 3) != 0 && field(0x26c) != 0 {
+        let sitter = off(field(0x234));
+        let old_sitter = m.bus.sram.data[sitter];
+        let old_flags = m.bus.sram.data[cfg - 3];
+        let old_shift = m.bus.sram.data[cfg - 1];
+        m.bus.sram.data[sitter] = 0;
+        m.bus.sram.data[cfg - 3] = 0x4c; // Initialized, paid pass, auto-booking used.
+        m.bus.sram.data[cfg - 1] = 0xca; // Initialized, four-hour shift, 100% alert.
+        m.bus.sram.data[sc + 0x0b] = 1; // Active catch-up.
+        let day = 1000u16;
+        m.bus.sram.data[sc + 0x0e..sc + 0x10].copy_from_slice(&day.to_le_bytes());
+        m.bus.sram.data[sc + 0x10..sc + 0x14].copy_from_slice(&u32::from(day).to_le_bytes());
+        let midnight = (u32::from(day) + 1) * 86400;
+        let stock_tick = (field(0x26c), 0, 1);
+        for (timestamp, expected) in [(midnight - 1, 0x4c), (midnight, 0x48)] {
+            assert_eq!(call(&mut m, care_tick, [timestamp, 1, 0], stock_tick).1, 1);
+            assert_eq!(m.bus.sram.data[cfg - 3], expected);
+        }
+        m.bus.sram.data[cfg - 3] |= 4; // A new paid pass after midnight.
+        assert_eq!(call(&mut m, care_tick, [midnight + 4 * 3600, 1, 0], stock_tick).1, 1);
+        assert_eq!(m.bus.sram.data[cfg - 3], 0x44);
+        m.bus.sram.data[sitter] = old_sitter;
+        m.bus.sram.data[cfg - 3] = old_flags;
+        m.bus.sram.data[cfg - 1] = old_shift;
+        m.bus.sram.data[sc + 0x0b] = 0;
+        println!("sitter pass resets at midnight and auto-booking resets at shifted midnight OK");
+    }
     m.bus.sram.data[battery + 1] = 1;
     m.bus.sram.data[sc + 4..sc + 7].copy_from_slice(&[32, 0, 29]);
     m.bus.sram.data[sc + 13] = 0;
@@ -390,7 +428,18 @@ fn main() {
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     assert_eq!(m.bus.sram.data[modal + 22], b'U' - b'A');
 
-    m.bus.sram.data[modal + 30] = b'U';
+    let before_rename = m.bus.flash.data[0xd20000..0xd21000].to_vec();
+    m.bus.sram.data[modal + 30..modal + 35].copy_from_slice(b"    \0");
+    m.appuyer(Machine::BOUTON_MOLETTE);
+    call(&mut m, totp_update, [va, 0, 0], buttons_released);
+    m.relacher(Machine::BOUTON_MOLETTE);
+    assert_eq!(m.bus.sram.data[modal + 4], 7);
+    assert!(m.bus.sram.data[modal + 18] > 0);
+    assert_eq!(m.bus.flash.data[0xd20000..0xd21000], before_rename);
+    call(&mut m, totp_update, [va, 0, 0], buttons_released);
+
+    m.bus.sram.data[modal + 23] = 6;
+    m.bus.sram.data[modal + 30..modal + 37].copy_from_slice(b" UEST \0");
     m.appuyer(Machine::BOUTON_MOLETTE);
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     m.relacher(Machine::BOUTON_MOLETTE);
@@ -398,7 +447,7 @@ fn main() {
     assert_eq!(call(&mut m, load, v, none).0, 1);
     assert_eq!(&m.bus.sram.data[vault + 12..vault + 24], b"UEST\0\0\0\0\0\0\0\0");
     assert_eq!(&m.bus.sram.data[vault + 24..vault + 84], other_fields);
-    println!("vault rename with dial and click, reload, and unchanged account data OK");
+    println!("vault rename with dial and click, blank rejection, trimming, reload and unchanged account data OK");
 
     m.bus.flash.data[0xd2000c] ^= 1;
     assert_eq!(call(&mut m, load, v, none).0, 0, "damaged CRC");

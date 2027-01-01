@@ -11,7 +11,7 @@ offsets=$(python3 - <<'PY'
 import json
 m=json.load(open('firmware/eco_payload_meta.json'))
 s={**m['exports'],**m['audit_offsets']}
-print(*(s[k] for k in 'v2_send_lcd_cmd v2_dirty_sync_and_blit totp_vault_load totp_vault_save_flash p8_vm_load_cart p8_vm_tick_and_draw v2_apply_idle_timeouts v2_idle_dim_hook v2_adc_power_gate_hook p8_load_controls p8_map_input pico8_app_update totp_app_update'.split()))
+print(*(s[k] for k in 'v2_send_lcd_cmd v2_dirty_sync_and_blit totp_vault_load totp_vault_save_flash p8_vm_load_cart p8_vm_tick_and_draw v2_apply_idle_timeouts v2_idle_dim_hook v2_adc_power_gate_hook p8_load_controls p8_map_input pico8_app_update totp_app_update v2_qol_tick_hook'.split()))
 PY
 )
 "$tmp/probe" "$1" $offsets
