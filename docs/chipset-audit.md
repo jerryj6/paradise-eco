@@ -7,7 +7,7 @@ The original measurements cover the build before cartridge mapping. See [cartrid
 
 ## v1.9.0-rc.2
 
-The ARM probe checked a two-second panel-dim grace window while preserving the stock frame-pacing flag and inactivity counter. A pending sleep request took priority, and the panel completed two dim and wake cycles. The same probe verified that the paid sitter pass clears at midnight with a four-hour wake shift, and automatic booking resets at shifted midnight.
+The ARM probe checked a two-second panel-dim grace window while preserving the stock frame-pacing flag and inactivity counter. A pending sleep request took priority, and the panel completed two dim and wake cycles. The same probe verified that the paid sitter pass clears at midnight with a four-hour wake shift, and automatic booking resets at shifted midnight. A separate probe verified that the pass survives Travel Freeze on the same day and expires across December 31 to January 1.
 
 The on-device vault rejected an all-space rename without changing its flash sector, then saved a trimmed name and preserved both accounts' other data. The six-cart launcher stopped at each end of the list, kept the selection in view, and handled dial counter rollover. The uploaded private cartridge rendered changing frames in 125 direct VM ticks. The 23:00 Download walkthrough again reached the connection screen and returned to the planet after canceling.
 
