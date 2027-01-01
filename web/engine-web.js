@@ -91,44 +91,44 @@
 
   const OFF_V2_DMA_START_GUARD = 1244;
   const OFF_V2_DIRTY_SYNC_AND_BLIT = 1324;
-  const OFF_V2_W1_DMA_BUSY_WFI = 2124;
-  const OFF_V2_W1_DMA_START_DIRTY = 2142;
-  const OFF_V2_IDLE_DIM_HOOK = 2262;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2884;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 3150;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 3238;
-  const OFF_V2_BL_SET = 3384;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 3482;
-  const OFF_V2_AUDIO_SET = 3500;
-  const OFF_V2_BOOT_APPLY_SOUND = 3556;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3716;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3882;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3924;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4156;
-  const OFF_V2_NIGHT_MENU = 21316;
-  const OFF_V2_SOUND_INIT_HOOK = 4620;
-  const OFF_V2_SOUND_UPDATE_HOOK = 4684;
-  const OFF_V2_SOUND_DRAW_HOOK = 4960;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5310;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5438;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5478;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5596;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 5692;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5744;
-  const OFF_V2_QOL_TICK_HOOK = 5848;
-  const OFF_V2_QOL_ROLLOVER_HOOK = 6444;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6482;
-  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7452;
-  const OFF_V2_OEM_MENU_STR_HOOK = 7876;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 8950;
-  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9182;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 11772;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 16000;
+  const OFF_V2_W1_DMA_BUSY_WFI = 2192;
+  const OFF_V2_W1_DMA_START_DIRTY = 2210;
+  const OFF_V2_IDLE_DIM_HOOK = 2330;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2952;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 3218;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 3306;
+  const OFF_V2_BL_SET = 3452;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 3550;
+  const OFF_V2_AUDIO_SET = 3568;
+  const OFF_V2_BOOT_APPLY_SOUND = 3624;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3784;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3950;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3992;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4224;
+  const OFF_V2_NIGHT_MENU = 21944;
+  const OFF_V2_SOUND_INIT_HOOK = 4688;
+  const OFF_V2_SOUND_UPDATE_HOOK = 4752;
+  const OFF_V2_SOUND_DRAW_HOOK = 5028;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5378;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5506;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5546;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5664;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 5760;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5812;
+  const OFF_V2_QOL_TICK_HOOK = 5916;
+  const OFF_V2_QOL_ROLLOVER_HOOK = 6512;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6550;
+  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7520;
+  const OFF_V2_OEM_MENU_STR_HOOK = 7944;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 9018;
+  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9250;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 11840;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 16196;
 
-  const ECO_PAYLOAD_EXPECTED_LEN = 46464;
+  const ECO_PAYLOAD_EXPECTED_LEN = 47428;
   const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
   const ECO_PAYLOAD_EXPECTED_VER = 12;
-  const ECO_PAYLOAD_EXPECTED_SHA256 = 'cc4c0099127d6890e12c4bb282c02c93adb954212369595d8144fa12264d0eaa';
+  const ECO_PAYLOAD_EXPECTED_SHA256 = 'beafa616ed186e938083a471cc36d316f9eaf4ffcd11da6cf8c7acaa08010cd2';
 
   const APP_F_DEFLATE_CODEC = 1 << 0;
   const APP_F_TOTP_VAULT = 1 << 1;
@@ -195,7 +195,7 @@
       return cachedPayload;
     }
     let lastIntegrityErr = null;
-    for (const url of ['./assets/eco_payload.bin?v=1.9.0-rc.4', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    for (const url of ['./assets/eco_payload.bin?v=1.9.0-rc.5', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -4221,6 +4221,57 @@
       return rgba;
     }
 
+    // Arranged examples, not game captures. Only the layer references ship.
+    const layouts = [
+      ['Riverside',2511,[2516,42,78],[2519,76,79]],
+      ['Afternoon',2512,[2579,32,54]],
+      ['Pond',2513,[2517,34,48]],
+      ['Garden',2514,[2274,26,55]],
+      ['Night',2515,[2516,48,80],[2205,78,70]],
+      ['Concert',2537,[2425,32,55],[2182,86,37]],
+      ['Space',1303,[2579,32,38],[2312,8,5]],
+      ['Snack time',2512,[2516,40,83],[2520,50,20]],
+      ['Fruit tree',2511,[2573,55,40],[2516,20,77]],
+      ['Music',2514,[2425,25,55],[2182,89,37]],
+    ];
+    const layerIds = new Set(layouts.flatMap(([,bg,...layers]) => [bg,...layers.map(l => l[0])]));
+    const parts = new Map();
+    function compose([name,bg,...layers], read) {
+      const out = read(bg)?.slice();
+      if (out?.length !== 65536) return null;
+      for (const [id,x,y] of layers) {
+        const image = read(id), data = parts.get(id)?.raw;
+        if (!image || !data || x+data[8]>128 || y+data[9]>128) return null;
+        for (let j=0;j<data[9];j++) for (let i=0;i<data[8];i++) {
+          const q = (j*data[8]+i)*4;
+          if (image[q+3]) out.set(image.subarray(q,q+4), ((j+y)*128+x+i)*4);
+        }
+      }
+      for (let i=3;i<out.length;i+=4) if (out[i] !== 255) return null;
+      return out;
+    }
+    function sceneComparisons(preset) {
+      const decoded = new Map();
+      for (const [id,{raw,packed,isChar}] of parts) {
+        const output = isChar ? raw : tryRdLossySprite(packed, normalizeLossyPreset(preset),false);
+        decoded.set(id,[pixels(raw,0),pixels(output,0)]);
+      }
+      const scenes = [];
+      for (const layout of layouts) {
+        const before = compose(layout,id => decoded.get(id)?.[0]);
+        const after = compose(layout,id => decoded.get(id)?.[1]);
+        if (!before || !after) continue;
+        let changed=0,error=0;
+        for (let p=0;p<before.length;p+=4) {
+          if (rd32(before,p) === rd32(after,p)) continue;
+          changed++;
+          for (let k=p;k<p+3;k++) error += (before[k]-after[k])**2;
+        }
+        scenes.push({id:layout[0],bg:layout[1],before,after,changed,error});
+      }
+      return scenes.sort((a,b) => b.error-a.error);
+    }
+
     function menuComparison(preset) {
       if (menuParts.size !== 3) return null;
       const before = connectionMenu((id, frame) => pixels(menuParts.get(id).raw, frame));
@@ -4260,7 +4311,7 @@
         if (best) results.push(best);
         if (i % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       }
-      return {frames, menu: menuComparison(preset), results: results.sort((a,b) => b.error - a.error)};
+      return {frames, scenes: sceneComparisons(preset), menu: menuComparison(preset), results: results.sort((a,b) => b.error - a.error)};
     }
 
     async function warmUp(onProgress) {
@@ -4316,6 +4367,9 @@
               packed = bd;
             }
           }
+        }
+        if (menuFont && !isFont) {
+          for (const sid of sids) if (layerIds.has(sid)) parts.set(sid,{raw,packed,isChar});
         }
         if (menuFont && !isChar && !isFont) {
           for (const sid of sids) if (sid === 207 || sid === 90 || sid === 91)
@@ -4513,6 +4567,9 @@
 
     return {
       warmUp, compareScreens,
+      sceneFrame(name, archive) {
+        return compose(layouts.find(l => l[0] === name),id => archive.screenFrame(id,0));
+      },
       menuFrame() {
         return connectionMenu((id, frame) => this.screenFrame(id, frame));
       },

@@ -1,5 +1,15 @@
 # Eco Studio v1.9.0 hardware audit
 
+## RC5 checks on Neon
+
+The linked ARM probe booted a disposable six-cart build with a private copy of a device save. It drove both directions on P2.0 and P2.1 through the dial hook and the Neon stock accumulator. Direct calls to the launcher and vault settings handlers verified ten moves in each list. Account data was synthetic. This checks the input path without reproducing human timing or natural navigation into both menus.
+
+The probe checked FPS, frame skip, reversed turns and short holds. It also forced a displaced VM header and checked that play stopped. The FPS screenshot uses an injected value of 26 for readability. The display test disabled the simulated TE signal during a dirty bypass frame and verified return. Normal late frames now omit a redundant wait. DMA completion still depends on hardware. A lost DMA completion or a physical power problem remains outside these results.
+
+The private save reached dim and sleep. A separate run completed 80 A/B/C inputs in 1,920 emulator instruction windows. Neither proves a physical crash is resolved.
+
+## Earlier measurements
+
 The original measurements cover the build before cartridge mapping. See [cartridge controls](cartridge-controls.md) for the newer build and test results.
 
 **Software candidate for Neon Planets. Physical validation is open.** No device was connected or written. This audit used a private recovered Wave 3 image with a local save snapshot, the 44,596-byte ARM payload and the local Capybara release library. The emulator source was at a1551e1 with local CPU, battery ADC and display changes. Results apply to this setup. The measurements below refer to the earlier payload.
@@ -90,7 +100,7 @@ The [register comparison](chipset-mmio.csv) records reads, writes and the first 
 ## Checks on this build
 
 - The ARM payload linked identically at two bases and passed the alignment scan. The native CLI, web engine and scripts embedded in the standalone HTML produced the same 16 MiB image. All seven ROM safety flags passed. The embedded scripts ran in Node. A live browser interaction and a full menu walkthrough on this exact revision remain open.
-- The [ARM probe](../scripts/chipset_probe.rs) booted the firmware and then called linked routines directly. Orbit's yellow ball, playfield and background matched in SRAM and panel VRAM over five input frames. The probe checked 324 timeout combinations, 32 dirty strips, motion hold, two panel idle cycles, ADC suspension and restart, and all three SPI waits with injected stalls. DMA completed after release from 100,000 injected busy responses.
+- The [ARM probe](../scripts/chipset_probe.rs) booted the firmware and then called linked routines directly. The original Orbit sample's yellow ball, playfield and background matched in SRAM and panel VRAM over five input frames. The probe checked 324 timeout combinations, 32 dirty strips, motion hold, two panel idle cycles, ADC suspension and restart, and all three SPI waits with injected stalls. DMA completed after release from 100,000 injected busy responses.
 - Directed vault tests covered an erased vault, failed read, failed erase, failed write, false-success readback, save and reload, damaged CRC, unchanged interrupt mask and unchanged flash outside the sector. The probe uses temporary SRAM for a test vault after Orbit. It does not simulate a power cut or the UI allocator.
 - The calendar test compared 149,136 cases with Python UTC conversion, then exercised invalid dates and the final representable 32-bit second. All 17 Rust tests and the web flash mock suite passed. The earlier compacted and lossy builds were not rerun in this audit.
 

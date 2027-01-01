@@ -6,7 +6,7 @@
   <title>Paradise Eco Studio</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.9.0-rc.4">
+  <link rel="stylesheet" href="./styles.css?v=1.9.0-rc.5">
 </head>
 <body>
 <div class="app-shell">
@@ -17,7 +17,7 @@
 <h1>Paradise Eco <span class="brand-studio">Studio</span></h1>
 </div>
 </div>
-<div class="header-pills"><span class="ver-pill">v1.9.0-rc.4</span>
+<div class="header-pills"><span class="ver-pill">v1.9.0-rc.5</span>
 <button class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide" type="button"><span id="runtime-badge-text">Connection help</span></button>
 </div>
 </header>
@@ -144,25 +144,19 @@
 </div>
 </section><section aria-labelledby="step-prog-title" hidden="" id="programs-card">
 <h2 class="sr-only" id="step-prog-title">Programs</h2>
-<div class="program-chooser" role="group" aria-label="Program editor">
-<button type="button" aria-pressed="true" aria-controls="cart-editor" id="choose-cart">
-<svg viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="#161753" d="M3 1h12v2h2v2h2v14H1V1z"/><path fill="#7ee1f9" d="M3 3h2v6h10V5h2v12H3z"/><path fill="#fff" d="M7 3h6v4H7zM5 11h10v6H5z"/><path fill="#fd61a7" d="M7 13h6v2H7z"/></svg>
-<span>PICO-8<small id="cart-state">Off</small></span>
-</button>
-<button type="button" aria-pressed="false" aria-controls="vault-editor" id="choose-vault">
-<svg viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="#161753" d="M6 1h8v2h2v5h3v11H1V8h3V3h2z"/><path fill="#fff" d="M7 4h6v4H7z"/><path fill="#ffdd69" d="M3 10h14v7H3z"/><path fill="#161753" d="M8 11h4v3h-1v2H9v-2H8z"/><path fill="#fff" d="M4 11h2v4H4z"/></svg>
-<span>2FA vault<small id="vault-state">Off</small></span>
-</button>
-</div>
 <p class="qol-mylab-note" hidden id="programs-mylab-note">Programs require a supported Neon Planets revision (Wave 3).</p>
+<label class="program-switch"><svg viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="#161753" d="M6 1h8v2h2v5h3v11H1V8h3V3h2z"/><path fill="#fff" d="M7 4h6v4H7z"/><path fill="#ffdd69" d="M3 10h14v7H3z"/><path fill="#161753" d="M8 11h4v3h-1v2H9v-2H8z"/><path fill="#fff" d="M4 11h2v4H4z"/></svg><span><strong>2FA vault</strong>
+<small>Set up accounts, PIN and time zone on your Tama under Settings → Programs → 2FA OPEN. Keep a separate recovery method.</small></span>
+<input type="checkbox" id="opt-app-totp" role="switch" aria-label="Enable 2FA vault"></label>
 <div id="cart-editor">
-<label class="program-enable"><input id="opt-app-pico8" type="checkbox">Include PICO-8 in this build</label>
-<p class="prog-hint">Open Settings → Programs on your Tama to play. Some games use features the player doesn’t support yet.</p>
+<label class="program-switch"><svg viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="#161753" d="M3 1h12v2h2v2h2v14H1V1z"/><path fill="#7ee1f9" d="M3 3h2v6h10V5h2v12H3z"/><path fill="#fff" d="M7 3h6v4H7zM5 11h10v6H5z"/><path fill="#fd61a7" d="M7 13h6v2H7z"/></svg><span><strong>PICO-8</strong>
+<small>Press C during a game for controls, frame skipping and the FPS counter. Some cartridges use unsupported features.</small></span>
+<input type="checkbox" id="opt-app-pico8" role="switch" aria-label="Enable PICO-8"></label>
 <div class="prog-subpanel" hidden id="pico8-config-panel">
 <div class="cart-add">
 <div aria-label="Choose PICO-8 cartridges" class="p8-dropzone" id="p8-dropzone" role="button" tabindex="0">
 <input accept=".p8,.png,image/png,text/plain" hidden id="p8-file-input" multiple type="file">
-<strong>Add cartridges</strong>Drop or choose .p8 and .p8.png files
+<strong>Add cartridges</strong> Drop or choose .p8 and .p8.png files
 </div>
 <div class="cart-presets" id="p8-samples"><strong>Try a sample</strong></div>
 </div>
@@ -170,42 +164,6 @@
 <div class="prog-error" hidden id="p8-err" role="alert"></div>
 <label class="cart-picker" hidden id="cart-picker">Edit controls for <select id="active-cart"></select></label>
 <ul aria-label="Loaded PICO-8 cartridges" class="p8-cart-list" id="p8-cart-list"></ul>
-</div>
-</div>
-<div id="vault-editor" hidden>
-<label class="program-enable"><input id="opt-app-totp" type="checkbox">Include two-factor codes in this build</label>
-<p class="prog-hint">Open Settings → Programs → 2FA OPEN on your Tama. You can also add accounts there.</p>
-<div class="prog-subpanel" hidden id="totp-config-panel">
-<p class="vault-note">Adding accounts can replace the current vault. Keep a separate recovery method and protect files containing secrets. Leave the list empty to keep your existing vault, PIN and time zone.</p>
-<div class="prog-settings-row">
-<div class="prog-field-inline">
-<label for="totp-utc-select">Tama clock offset</label>
-<select id="totp-utc-select"></select>
-<button class="mini-chip" id="use-local-time" type="button" hidden></button>
-</div>
-<label class="mini-switch" for="opt-totp-pin-on"><input id="opt-totp-pin-on" type="checkbox">PIN lock</label>
-<div id="pin-field" hidden><label for="totp-pin-input">Four-digit PIN</label>
-<input autocomplete="off" disabled id="totp-pin-input" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" type="password" value="0000"></div>
-</div>
-<p class="prog-hint" id="clock-help">Match the time zone on your Tama. The codes below use your computer’s clock.</p>
-<ul aria-label="Configured 2FA accounts" class="totp-list" id="totp-account-list"></ul>
-<form aria-label="Add 2FA TOTP account" class="totp-add-form" id="totp-add-form" novalidate>
-<div class="form-title"><h3>Add an account</h3><span class="prog-hint" id="totp-count-hint">Up to 8 accounts</span></div>
-<details id="import-link"><summary>Import an authenticator link</summary>
-<div class="prog-field"><label for="totp-uri-input">Account link</label>
-<input autocomplete="off" id="totp-uri-input" placeholder="otpauth://totp/..." type="password"></div>
-</details>
-<div class="prog-two-col">
-<div class="prog-field"><label for="totp-label-input">Name on Tama (1–10 characters)</label>
-<input autocapitalize="none" autocorrect="off" id="totp-label-input" maxlength="10" placeholder="WORK" required spellcheck="false" type="text"></div>
-<div class="prog-field"><label for="totp-secret-input">Base32 secret</label>
-<input autocomplete="off" id="totp-secret-input" required type="password"></div>
-</div>
-<div class="prog-form-foot"><button id="btn-totp-add" type="submit">Add account</button>
-<small>Six digits · SHA-1 · 30 seconds</small></div>
-<div class="prog-error" hidden id="totp-form-err" role="alert"></div>
-</form>
-<p class="prog-hint">The PIN limits access on your Tama. A power interruption during a save can erase the vault.</p>
 </div>
 </div>
 </section><section hidden="" id="storage"><h2>Storage</h2><div class="pill-list"><label class="opt-pill" for="opt-compact-arc2">
@@ -250,7 +208,7 @@
 <button aria-pressed="false" class="mini-chip" data-lossy="hifi" type="button">High quality</button>
 <button aria-pressed="false" class="mini-chip" data-lossy="balanced" type="button">Balanced</button>
 <button aria-pressed="false" class="mini-chip" data-lossy="extreme" type="button">Smallest</button>
-</div><div hidden="" id="preview"><h3>Compare images</h3><p id="scan-status" role="status"></p><div id="comparisons"></div></div>
+</div><div hidden="" id="preview"><h3>Compare screens</h3><p id="scan-status" role="status"></p><div id="comparisons"></div></div>
 </div><label class="opt-pill" for="opt-prune-fonts">
 <input id="opt-prune-fonts" type="checkbox">
 <span>
@@ -419,9 +377,9 @@
 </div>
 </dialog>
 <script src="./assets/p8-samples.js"></script>
-  <script src="./p8-compiler.js?v=1.9.0-rc.4"></script>
-  <script src="./engine-web.js?v=1.9.0-rc.4"></script>
-  <script src="./flash-web.js?v=1.9.0-rc.4"></script>
-  <script src="./app.js?v=1.9.0-rc.4b"></script>
+  <script src="./p8-compiler.js?v=1.9.0-rc.5"></script>
+  <script src="./engine-web.js?v=1.9.0-rc.5"></script>
+  <script src="./flash-web.js?v=1.9.0-rc.5"></script>
+  <script src="./app.js?v=1.9.0-rc.5"></script>
 </body>
 </html>

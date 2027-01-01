@@ -2,6 +2,13 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.9.0-rc.5]
+
+- Studio enables the vault with one switch. Enter accounts, time zone and PIN on the Tama.
+- Compare complete Neon scenes and the Connection menu. Studio ranks color changes after drawing the foreground.
+- Orbit has two lanes, stars and a score. Press C in PICO-8 for an FPS counter, frame skipping and dial options.
+- Late frames skip a redundant display wait. Neon bypass scenes have a timeout for the display sync signal. The cartridge runtime stops on exhausted execution budgets or a displaced VM header. Physical crashes remain under investigation.
+
 ## [1.9.0-rc.4]
 
 - Studio starts at 460,800 baud. You can choose a faster limit before connecting. The browser displays serial errors and recovered reads.

@@ -160,10 +160,6 @@ ul { padding: 0; list-style: none }
 .cart-grid { margin: 12px 0 }
 .cart-grid select { width: 100%; margin-top: 3px }
 .cart-grid label, .totp-item-sub, .compat-line { font-size: .88rem }
-.totp-code { font-variant-numeric: tabular-nums; font-weight: 650 }
-.totp-live-box { display: flex; flex-wrap: wrap; gap: 7px; align-items: center }
-.totp-item-lbl { width: 100% }
-.totp-item-sub, .p8-cart-sub, .p8-dropzone strong { display: block }
 #comparisons h3 { margin: 22px 0 6px }
 #preview { margin-top: 18px }
 #scan-status { margin: 4px 0 12px; color: var(--muted); font-size: .9rem }
@@ -224,7 +220,6 @@ dialog h1 { font-size: 1.42rem }
   .opt-savings { margin-left: 26px }
   .lossy-head { display: block }
   .lossy-head .opt-savings { margin: 0 }
-  .totp-item { flex-wrap: wrap }
   .dialog-actions>* { width: 100% }
   .dialog-actions button { width: 100% }
 }
@@ -239,17 +234,21 @@ dialog h1 { font-size: 1.42rem }
 
 /* Program editors */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-.program-chooser { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
-.program-chooser button { display: flex; align-items: center; gap: 13px; border: 2px solid var(--line); border-radius: 12px; padding: 10px 16px; font-size: 1.1rem; font-weight: 750; text-align: left }
-.program-chooser svg { width: 34px; flex: none }
-.program-chooser small { display: block; font-size: .83rem; font-weight: 520 }
-.program-chooser button[aria-pressed=true] { background: #e0f8ff; border-color: #22256e; box-shadow: 0 3px #22256e }
-#choose-vault[aria-pressed=true] { background: #fff5ce }
-.program-enable { display: flex; gap: 10px; align-items: center; margin: 20px 0 3px; font-weight: 680 }
+.program-switch { display:grid; grid-template-columns: 36px 1fr 44px; align-items:center; gap:14px; padding:12px 0 16px }
+.program-switch svg { width:100% }
+.program-switch small { display:block; margin-top:3px; font-size:.88rem }
+#cart-editor { border-top:1px solid var(--line) }
+.program-switch input { appearance:none; width:44px; height:25px; border-radius:20px; background:#e5e8f6; border:1px solid #71769e; cursor:pointer }
+.program-switch input::after { content:""; display:block; height:17px; width:17px; border-radius:50%; margin:3px; background:#444870 }
+.program-switch input:checked { background:#342abb; border-color:#211d87 }
+.program-switch input:checked::after { margin-left:22px; background:white }
+.program-switch input:disabled { opacity:.5 }
+@media(forced-colors:active) { .program-switch input { appearance:auto } }
 .prog-hint, .vault-note, .p8-budget-row, .p8-cart-sub, .link-speed { font-size: .88rem }
 .prog-subpanel { padding: 0; background: none; border: 0; margin: 0 }
 .cart-add, .p8-budget-row, .cart-picker, .form-title, .link-speed { display: flex; gap: 14px; align-items: center; flex-wrap: wrap }
 .cart-add { margin-top: 14px }
+.p8-dropzone strong { display:block }
 .p8-dropzone { background: #f1faff; font-size: .9rem; border-color: #6188b4 }
 #p8-samples { margin: 0; font-size: .87rem }
 .p8-budget-row { margin: 12px 0 }
@@ -266,19 +265,9 @@ dialog h1 { font-size: 1.42rem }
 .cart-grid select { font-weight: 470; padding-inline: 7px }
 .cart-controls p { margin: 0 }
 .cart-warning { width: 100% }
-.vault-note { padding: 10px 14px; background: #fff6dc; border-left: 3px solid #d79a25 }
 .prog-settings-row, .prog-field-inline, #pin-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 }
 .prog-settings-row { gap: 15px; font-size: .9rem; font-weight: 600 }
-#totp-pin-input { width: 85px }
-#clock-help { margin-top: 5px }
-.totp-item { background: #f3f7ff }
-.totp-code { font-size: 1.4rem; letter-spacing: .05em }
-.totp-rem { min-width: 3em }
-.totp-item-meta { max-width: 270px }
-.totp-add-form { margin: 16px 0 12px; padding-top: 14px; border-top: 1px solid var(--line) }
 .form-title { justify-content: space-between }
-#import-link { margin-top: 9px; font-size: .9rem; color: var(--accent) }
-#btn-totp-add { background: #22256e; color: white; font-weight: 650 }
 .link-speed { gap: 5px 10px; margin: 12px 0; padding-block: 12px; border-block: 1px solid var(--line) }
 .link-speed small, .link-speed output { width: 100%; font-size: .88rem }
 .link-speed output:empty { display: none }
@@ -288,16 +277,9 @@ dialog h1 { font-size: 1.42rem }
   .cart-add { gap: 8px }
 }
 @media (max-width:570px) {
-  .program-chooser { gap: 8px }
-  .program-chooser button { gap: 7px; padding: 8px; font-size: .94rem }
-  .program-chooser svg { width: 22px }
-  .program-chooser small { font-size: .76rem }
   .p8-dropzone { flex-basis: 100% }
   .cart-head, .cart-controls { padding: 10px }
   .cart-head { gap: 7px }
   .p8-thumb { width: 36px }
   .prog-two-col { grid-template-columns: minmax(0,1fr); gap: 0 }
-  .totp-item { flex-direction: column; align-items: stretch }
-  .totp-live-box button { margin-left: auto }
-  .totp-item-meta { max-width: none }
 }

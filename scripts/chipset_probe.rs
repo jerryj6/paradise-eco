@@ -163,7 +163,7 @@ fn main() {
     let (timeouts, idle, adc) = (next(), next(), next());
     let (controls, map, p8_update, totp_update) = (next(), next(), next(), next());
     let care_tick = next();
-    let (bl_set, settings_draw) = (next(), next());
+    let (bl_set, settings_draw, dial_tick) = (next(), next(), next());
     let mut m = Machine::new();
     m.instructions_per_frame = 400000;
     let key = fs::read_to_string(env::var("CAPY_KEY").unwrap()).unwrap();
@@ -390,25 +390,31 @@ fn main() {
     let fence = off(vm) + 16384;
     let before = m.bus.sram.data[fence..fence + 32].to_vec();
     assert_eq!(call(&mut m, init, [vm, cart, fb], none).0, 1);
-    for (buttons, x, y) in [
-        (0, 20, 56),
-        (2, 22, 56),
-        (16, 22, 76),
-        (0, 22, 76),
-        (1, 20, 76),
-    ] {
+    let mut last = Vec::new();
+    for buttons in [0, 2, 16, 0, 1] {
         call(&mut m, tick, [vm, fb, buttons], none);
-        let pixel =
-            |x: usize, y: usize| word(&m.bus.sram.data, off(fb) + 2 * (128 * y + x)) & 65535;
-        assert_eq!(pixel(x, y), 0xff64);
-        assert_eq!(pixel(x + 5, y), 0x83b3);
-        assert_eq!(pixel(0, 0), 0x194a);
+        let frame = m.bus.sram.data[off(fb)..off(fb)+32768].to_vec();
+        if buttons == 2 || buttons == 16 { assert!(frame != last, "Orbit input {buttons}"); }
+        let colors: std::collections::HashSet<_> = frame.chunks_exact(2).collect();
+        assert!(colors.len() >= 9, "Orbit has {} colors", colors.len());
+        if let Some(dir) = env::var_os("CAPTURE_DIR") {
+            fs::write(Path::new(&dir).join("orbit.rgb565"), &frame).unwrap();
+        }
+        last = frame;
         m.bus.sram.data[off(field(0x34))] = 10;
         call(&mut m, dma, [0; 3], none);
-        assert_eq!(m.periph.display.vram[y * 128 + x], 0xff64);
-        assert_eq!(m.periph.display.vram[y * 128 + x + 5], 0x83b3);
-        assert_eq!(m.periph.display.vram[0], 0x194a);
+        for i in [0, 64*128+64, 64*128+66, 54*128+56] {
+            assert_eq!(m.periph.display.vram[i], u16::from_le_bytes([last[i*2],last[i*2+1]]));
+        }
     }
+    let te = m.periph.port1.periodique.take();
+    let flags = m.bus.sram.data[base+8];
+    m.bus.sram.data[base+8] |= 2;
+    m.bus.sram.data[sc]=0;
+    call(&mut m,dma,[0;3],none);
+    m.bus.sram.data[base+8] = flags;
+    m.periph.port1.periodique = te;
+    println!("Stalled TE returns OK");
     assert_eq!(before, m.bus.sram.data[fence..fence + 32]);
     println!("Orbit RGB565 and input OK");
     if env::var_os("CHECK_MAPS").is_some() {
@@ -480,6 +486,26 @@ fn main() {
         }
     };
     let dial = off(field(0x24)) - 1;
+    // Neon stock encoder accumulator. Execute up to its epilogue, preserving
+    // the interrupted registers. Only drive GPIO edges, never write a position.
+    let turn = |m: &mut Machine, forward: bool| {
+        assert_eq!(field(0x24), 0x1800e6d9);
+        assert_eq!(&b[0x17910..0x17914], &[0x4e,0xf2,0xdc,0x60]);
+        let high = m.bus.sram.data[dial+1] == 3;
+        for pin in if forward { [0x20,0x21] } else { [0x21,0x20] } {
+            if high { m.appuyer(pin); } else { m.relacher(pin); }
+            call(m, dial_tick, [0;3], none);
+        }
+        let saved = m.cpu.regs.clone();
+        m.cpu.regs.pc = 0x10006910;
+        m.cpu.regs.itstate = 0;
+        for _ in 0..120 {
+            if m.cpu.regs.pc == 0x100069ba { break; }
+            assert!(!matches!(m.step(),StepResult::Undefined(_) | StepResult::Halt));
+        }
+        assert_eq!(m.cpu.regs.pc, 0x100069ba);
+        m.cpu.regs = saved;
+    };
     let buttons_released = (field(0x6c), 0, 3);
     if word(&b, (bank - 0x10000000 + 0x11000 + 4) as usize) >> 16 >= 6 {
         m.bus.sram.data[modal..modal + 28].fill(0);
@@ -493,11 +519,43 @@ fn main() {
                 draw(&mut m, 0xbc8, if detent == 5 { "scrolled" } else { "launcher" });
             }
         }
+        m.relacher(0x20);
+        m.relacher(0x21);
+        call(&mut m, dial_tick, [0;3], none);
+        m.bus.sram.data[modal+8] = m.bus.sram.data[dial];
+        for selected in [1,2,3,4,5,4,3,2,1,0] {
+            let forward = selected > m.bus.sram.data[modal+5];
+            turn(&mut m, forward);
+            call(&mut m, p8_update, [va,0,0],buttons_released);
+            assert_eq!(m.bus.sram.data[modal+5],selected,"encoder launcher");
+        }
+        println!("PICO encoder edges through stock accumulator OK");
         println!("six-cart launcher, dial counter rollover, selection clamp and stable viewport OK");
     }
     m.bus.sram.data[modal + 4] = 2;
     m.bus.sram.data[modal + 6] = 1;
     draw(&mut m, 0xbc8, "pause");
+    for row in 2..=5 {
+        turn(&mut m,true);
+        m.appuyer(Machine::BOUTON_MOLETTE);
+        call(&mut m,p8_update,[va,0,0],buttons_released);
+        assert_eq!(m.bus.sram.data[modal+6],row);
+        assert_eq!(m.bus.sram.data[modal+23+row as usize],1);
+        m.relacher(Machine::BOUTON_MOLETTE);
+        call(&mut m,p8_update,[va,0,0],buttons_released);
+        if row==2 { draw(&mut m,0xbc8,"fps"); }
+    }
+    println!("FPS, skip, reverse and short dial toggles OK");
+    assert_eq!(call(&mut m, init, [vm,cart,fb],none).0,1);
+    m.bus.sram.data[modal..modal+4].copy_from_slice(&vm.to_le_bytes());
+    m.bus.sram.data[modal+4]=1;
+    m.bus.sram.data[off(field(0x30))..off(field(0x30))+4].copy_from_slice(&26u32.to_le_bytes());
+    draw(&mut m,0xbc8,"game-fps");
+    assert_eq!(m.bus.sram.data[modal+4],1);
+    m.bus.sram.data[off(vm)..off(vm)+32].fill(0);
+    draw(&mut m,0xbc8,"stopped");
+    assert_eq!(m.bus.sram.data[modal+4],3);
+    println!("Running cart and displaced VM guard OK");
     let flash = m.bus.flash.data.clone();
     let v = [va, vm, 0];
     assert_eq!(call(&mut m, load, v, none).0, 1, "blank");
@@ -530,6 +588,13 @@ fn main() {
     m.bus.sram.data[modal + 21] = m.bus.sram.data[dial];
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     draw(&mut m, 0xbc0, "accounts");
+    for selected in [4,3,2,1,0,1,2,3,4,5] {
+        let forward = selected > m.bus.sram.data[modal+17];
+        turn(&mut m,forward);
+        call(&mut m,totp_update,[va,0,0],buttons_released);
+        assert_eq!(m.bus.sram.data[modal+17],selected,"encoder vault");
+    }
+    println!("2FA encoder edges through stock accumulator OK");
     m.appuyer(Machine::BOUTON_MOLETTE);
     call(&mut m, totp_update, [va, 0, 0], buttons_released);
     assert_eq!(m.bus.sram.data[modal + 4], 7);

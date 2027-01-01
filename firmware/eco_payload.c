@@ -631,8 +631,18 @@ void v2_dirty_sync_and_blit(void) {
 
     uint32_t y0 = s_min * strip_rows;
     uint32_t y1 = s_max * strip_rows + (strip_rows - 1u);
-    if (slept == 0u) {
-        ((void_fn)c->fn_te_wait)();
+    /* A late paced frame has already spent its entire interval rendering.
+     * Waiting for another TE edge adds jitter and can hang if TE is absent.
+     * Only bypass scenes rely on TE as their sole pacing source. */
+    if (!slept && (*bypass_flags & bypass_mask)) {
+        if (is_mylab) {
+            ((void_fn)c->fn_te_wait)();
+        } else {
+            volatile uint32_t *port = reg32(0x40019000u);
+            uint32_t budget = 480000u;
+            while (budget && (*port & (1u << 10))) --budget;
+            while (budget && !(*port & (1u << 10))) --budget;
+        }
     }
     if (y0 != (uint32_t)sc->win_y0 || y1 != (uint32_t)sc->win_y1) {
         ((lcd_win_fn)c->fn_lcd_set_window)(0u, y0, 127u, y1);

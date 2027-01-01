@@ -271,7 +271,8 @@ typedef struct {
     uint16_t used_ents;
     uint8_t  halted;
     uint8_t  dstr_next;
-    uint16_t _pad1;
+    uint8_t callback_depth;
+    uint8_t _pad1;
 
     P8Val       stack[P8_STACK_MAX];
     P8Val       globals[P8_GLOBALS_MAX];
@@ -1049,7 +1050,11 @@ static P8Val p8_call_builtin(P8VmArena *vm, uint32_t bid, P8Val *args, uint32_t 
                     vm->stack[vm->sp++] = elem;
                     p8_vm_call_value(vm, fn, 1u, 0u);
                     if (vm->fp > saved_fp) {
+                        if (vm->callback_depth >= 4u) { vm->halted = 1; break; }
+                        ++vm->callback_depth;
                         p8_vm_run(vm, saved_fp, 40000u);
+                        --vm->callback_depth;
+                        if (vm->halted) break;
                     }
                     /* If fn deleted elem from tbl, t[i] is now the next element so don't increment i! */
                     P8Val after = p8_tbl_get(vm, tbl, p8_num((int32_t)(i << 16)));
@@ -1125,6 +1130,7 @@ static void p8_vm_call_value(P8VmArena *vm, P8Val fn, uint32_t argc, uint32_t wa
     uint16_t bp = (vm->sp >= argc) ? (uint16_t)(vm->sp - argc) : 0u;
     uint32_t nl = fm->n_locals;
     if (nl < fm->n_params) nl = fm->n_params;
+    if (bp + nl > P8_STACK_MAX) { vm->halted = 1; return; }
     /* Pad missing params/locals with nil */
     for (uint32_t i = argc; i < nl; ++i) {
         if (bp + i < P8_STACK_MAX) vm->stack[bp + i] = p8_nil();
@@ -1143,7 +1149,7 @@ __attribute__((noinline))
 static void p8_vm_run(P8VmArena *vm, uint32_t stop_fp, uint32_t step_budget) {
     const uint8_t *code = vm->code;
     uint32_t code_len = vm->hdr->code_len;
-    while (vm->fp > stop_fp && step_budget-- > 0u) {
+    while (!vm->halted && vm->fp > stop_fp && step_budget-- > 0u) {
         P8Frame *fr = &vm->frames[vm->fp - 1u];
         if (fr->pc >= code_len) { vm->fp--; continue; }
         uint8_t op = code[fr->pc++];
@@ -1488,6 +1494,8 @@ static void p8_vm_run(P8VmArena *vm, uint32_t stop_fp, uint32_t step_budget) {
                 break;
         }
     }
+    /* Never start a draw or another update atop an unfinished VM call. */
+    if (vm->fp > stop_fp) vm->halted = 1;
 }
 
 __attribute__((noinline))
@@ -1528,15 +1536,14 @@ static uint32_t p8_vm_load_cart(P8VmArena *vm, const uint8_t *cart_ptr, uint16_t
     p8_vm_run(vm, 0u, 150000u);
 
     /* Execute _init() if defined */
-    if (h->init_fn != 0xFFFFu) {
+    if (!vm->halted && h->init_fn != 0xFFFFu) {
         p8_vm_call_value(vm, p8_val(P8_FUNC, (int32_t)h->init_fn), 0u, 0u);
         p8_vm_run(vm, 0u, 150000u);
     }
-    return 1u;
+    return !vm->halted;
 }
 
-__attribute__((noinline))
-static void p8_vm_tick_and_draw(P8VmArena *vm, uint16_t *fb, uint8_t btn_mask) {
+static void p8_vm_update(P8VmArena *vm, uint16_t *fb, uint8_t btn_mask) {
     vm->fb = fb;
     vm->btn_prev = vm->btn_cur;
     vm->btn_cur = btn_mask;
@@ -1546,11 +1553,18 @@ static void p8_vm_tick_and_draw(P8VmArena *vm, uint16_t *fb, uint8_t btn_mask) {
         p8_vm_call_value(vm, p8_val(P8_FUNC, (int32_t)vm->hdr->update_fn), 0u, 0u);
         p8_vm_run(vm, 0u, 600000u);
     }
+}
+
+__attribute__((noinline))
+static void p8_vm_tick_and_draw(P8VmArena *vm, uint16_t *fb, uint8_t btn_mask) {
+    if (vm->halted) return;
+    p8_vm_update(vm, fb, btn_mask);
+    if (vm->halted) return;
     if (vm->hdr->draw_fn != 0xFFFFu) {
         p8_vm_call_value(vm, p8_val(P8_FUNC, (int32_t)vm->hdr->draw_fn), 0u, 0u);
         p8_vm_run(vm, 0u, 300000u);
     }
-    if (vm->used_ents > (P8_ENTRIES_MAX - 96u)) {
+    if (!vm->halted && vm->used_ents > (P8_ENTRIES_MAX - 96u)) {
         p8_gc_collect(vm);
     }
 }
@@ -1573,6 +1587,10 @@ typedef struct {
     uint16_t prev_p0;
     uint16_t frame;
     uint8_t controls[7]; /* two dial directions, A, B, click, A+B, hold frames */
+    uint8_t show_fps;
+    uint8_t skip_draw;
+    uint8_t reverse;
+    uint8_t short_turn;
 } Pico8ShellState;
 
 _Static_assert(sizeof(Pico8ShellState) <= 88u, "Pico8ShellState must fit in EcoScratch.app_buf");
@@ -1631,9 +1649,10 @@ __attribute__((noinline))
 static uint8_t p8_map_input(Pico8ShellState *st, int32_t dial, uint32_t held) {
     static const uint8_t presets[2][7] = {{1,2,3,5,6,0,6}, {1,2,4,3,5,0,6}};
     const uint8_t *map = st->ctrl_mode == 2u ? st->controls : presets[st->ctrl_mode & 1u];
+    if (st->reverse) dial = -dial;
     if (dial) {
         st->dial_dir = dial > 0 ? 1 : -1;
-        st->dial_hold = map[6];
+        st->dial_hold = st->short_turn ? 1u : map[6];
     } else if (st->dial_hold && !--st->dial_hold) st->dial_dir = 0;
     uint32_t mask = st->dial_dir ? p8_button_bit(map[st->dial_dir > 0]) : 0u;
     if (map[5] && (held & (PIN_BIT_A | PIN_BIT_B)) == (PIN_BIT_A | PIN_BIT_B)) {
@@ -1678,16 +1697,19 @@ static void pico8_app_update(const EcoConfig *c, uint32_t *obj) {
                     st->mode = 1u;
                     p8_load_controls(st, (const P8CartHdr *)cart_ptr);
                     sfx_play(0u, 100u);
-                }
+                } else st->mode = 3u;
             }
         }
         if (trig_c) pico8_app_exit(c, obj);
         return;
     }
 
+    if (st->mode == 3u) {
+        if (trig_b || trig_c || trig_d) st->mode = 0u;
+        return;
+    }
     if (st->mode == 2u) {
-        /* Pause menu: 0=RESUME, 1=CTRL MODE, 2=RESET CART, 3=SPLORE */
-        const uint8_t next = app_scroll_index(st->pause_sel, 4u, dial, trig_a);
+        const uint8_t next = app_scroll_index(st->pause_sel, 8u, dial, trig_a);
         if (next != st->pause_sel) {
             st->pause_sel = next;
             sfx_play(0u, 100u);
@@ -1697,11 +1719,18 @@ static void pico8_app_update(const EcoConfig *c, uint32_t *obj) {
                 st->mode = 1u;
             } else if (st->pause_sel == 1u) {
                 st->ctrl_mode = (st->ctrl_mode + 1u) % (st->controls[6] ? 3u : 2u);
-            } else if (st->pause_sel == 2u && bk != 0 && st->vm_ptr != 0u) {
+            } else if (st->pause_sel == 2u) {
+                st->show_fps ^= 1u;
+            } else if (st->pause_sel == 3u) {
+                st->skip_draw ^= 1u;
+            } else if (st->pause_sel == 4u) {
+                st->reverse ^= 1u;
+            } else if (st->pause_sel == 5u) {
+                st->short_turn ^= 1u;
+            } else if (st->pause_sel == 6u && bk != 0 && st->vm_ptr != 0u) {
                 const uint8_t *cart_ptr = ((const uint8_t *)bk) + bk->cart_offsets[st->sel_cart];
                 uint16_t *fb = (uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
-                if (fb != 0) p8_vm_load_cart((P8VmArena *)(uintptr_t)st->vm_ptr, cart_ptr, fb);
-                st->mode = 1u;
+                st->mode = fb && p8_vm_load_cart((P8VmArena *)(uintptr_t)st->vm_ptr, cart_ptr, fb) ? 1u : 3u;
             } else {
                 st->mode = 0u;
             }
@@ -1760,19 +1789,49 @@ static void pico8_app_draw(const EcoConfig *c) {
     const P8BankHdr *bk = p8_get_bank(c);
 
     if (st->mode == 1u && st->vm_ptr != 0u) {
-        p8_vm_tick_and_draw((P8VmArena *)(uintptr_t)st->vm_ptr, fb, st->btn_latch);
-        return;
+        P8VmArena *vm = (P8VmArena *)(uintptr_t)st->vm_ptr;
+        /* Stock uses the same 16 KiB staging area for sprite decoding.
+         * Reject a displaced cart before following pointers into the VM. */
+        if (!bk || st->sel_cart >= bk->cart_count ||
+            vm->cart != (const uint8_t *)bk + bk->cart_offsets[st->sel_cart] ||
+            (const uint8_t *)vm->hdr != vm->cart || vm->fp || vm->sp > P8_STACK_MAX) {
+            st->mode = 3u;
+        } else {
+            /* Frame skip advances twice for each render. A skipped frame
+             * never presents a cleared stock framebuffer to the panel. */
+            if (st->skip_draw && vm->hdr->update_fn != 0xffffu)
+                p8_vm_update(vm, fb, st->btn_latch);
+            p8_vm_tick_and_draw(vm, fb, st->btn_latch);
+            if (vm->halted) st->mode = 3u;
+            else {
+                if (st->show_fps) {
+                    char fps[8] = "FPS ";
+                    uint32_t rate = *reg32(c->reg_fps_stat);
+                    *append_u_compact(fps + 4, rate > 99 ? 99 : rate) = 0;
+                    eco_fb_rectfill(fb, 100, 0, 127, 8, 0);
+                    eco_fb_text(fb, 102, 2, COL_WHITE, 1, fps);
+                }
+                return;
+            }
+        }
     }
 
     app_background(fb);
+    if (st->mode == 3u) {
+        app_notice(c, "CART STOPPED", "RUNTIME LIMIT", "OR MEMORY BUSY", "B OR C BACK");
+        return;
+    }
     if (st->mode == 2u) {
-        app_heading(c, "PAUSED");
-        app_row(c, 0u, st->pause_sel == 0u, "RESUME");
-        app_row(c, 1u, st->pause_sel == 1u, st->ctrl_mode == 2u ? "CART MAP" :
-                (st->ctrl_mode ? "D-PAD" : "PLATFORM"));
-        app_row(c, 2u, st->pause_sel == 2u, "RESET CART");
-        app_row(c, 3u, st->pause_sel == 3u, "CART LIST");
-        app_center(c, 117, st->pause_sel == 1u ? "B CHANGE  C BACK" : "B OK    C RESUME");
+        const char *rows[] = {"RESUME", st->ctrl_mode == 2u ? "CART MAP" :
+            (st->ctrl_mode ? "D-PAD" : "PLATFORM"),
+            st->show_fps ? "FPS ON" : "FPS OFF", st->skip_draw ? "SKIP 1" : "NO SKIP",
+            st->reverse ? "DIAL REV" : "DIAL STD", st->short_turn ? "TAP DIAL" : "HOLD DIAL",
+            "RESET CART", "CART LIST"};
+        app_list_heading(c, "PAUSE", st->pause_sel, 8);
+        uint32_t first = st->pause_sel < 4 ? 0 : 4;
+        for (uint32_t i=0; i<4; ++i)
+            app_row(c, i, st->pause_sel == first+i, rows[first+i]);
+        app_center(c, 117, st->pause_sel && st->pause_sel < 6 ? "B CHANGE  C BACK" : "B OK    C RESUME");
         return;
     }
 

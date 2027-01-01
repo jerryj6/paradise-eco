@@ -1,6 +1,6 @@
 # Cartridge controls in Eco Studio
 
-Open **Programs → PICO-8 cartridges (experimental)**, import a local cartridge or choose a sample, and expand **Controls** under its title. Choose a preset or change individual fields. Each cartridge has its own settings. Build again after changing a mapping. The maps travel with the resulting firmware image. The editor keeps them in memory until the page is closed or reloaded.
+Open **Programs → PICO-8**, import a local cartridge or choose a sample, and expand **Controls** under its title. Choose a preset or change individual fields. Each cartridge has its own settings. Build again after changing a mapping. The maps travel with the resulting firmware image. The editor keeps them in memory until the page is closed or reloaded.
 
 | Preset | Dial left / right | A | B | Click | A + B | Dial hold |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -9,7 +9,18 @@ Open **Programs → PICO-8 cartridges (experimental)**, import a local cartridge
 | Six buttons | Left / Right | Up | O | X | Down | 4 frames |
 | Swap O / X | Left / Right | Up | X | O | Both actions | 6 frames |
 
-Each input can select a direction, O or X. Choosing Off disables that input. A+B can send the two ordinary actions together or substitute one action while both buttons are down. For games that need Up and O together, keep **Both actions**. Dial hold lasts 1–12 input updates including the initial turn. A new turn replaces the previous direction. C always opens pause. Choose **CTRL** there to cycle through the cart map, Platform and D-pad. Relaunching restores the cart map.
+Each input can select a direction, O or X. Choosing Off disables that input. A+B can send the two ordinary actions together or substitute one action while both buttons are down. For games that need Up and O together, keep **Both actions**. Dial hold lasts 1–12 input updates including the initial turn. A new turn replaces the previous direction. C always opens pause. Select the current layout and press B to cycle through the cart map, Platform and D-pad. Relaunching restores the cart map.
+
+## During play
+
+Press C, turn the dial and press B or click to change the highlighted setting. C resumes play. The options last for the session.
+
+- **FPS ON** shows the last frame rate estimate from the firmware timer. It can cover the top right of a game.
+- **SKIP 1** runs two updates per draw in carts with an update function. Games may run faster. Turn it off for timing-sensitive play.
+- **DIAL REV** swaps the two gameplay directions. **TAP DIAL** sends one input update per turn.
+- **RESET CART** restarts the current game. **CART LIST** returns to the launcher.
+
+In Orbit, collect the yellow star. Turn to change speed. Use O (B on Platform) to change lanes.
 
 The editor flags unassigned buttons found in simple literal btn and btnp calls. Computed indices and other Lua constructs can escape detection. A successful compile does not establish gameplay compatibility.
 

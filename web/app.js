@@ -45,10 +45,6 @@
     qolTravelFreeze: false,
     appTotp: false,
     appPico8: false,
-    totpPinEnabled: false,
-    totpPin: '0000',
-    totpUtcOff: -8,
-    totpAccounts: [], // [{ label, base32_secret }]
     p8Carts: [],      // [{ name, title, rawBytes, compiledLen, gfx, funcCount, codeLen }]
     spaceAnalyzer: null,
     analyzerToken: 0,
@@ -91,17 +87,6 @@
     programsMylabNote: document.getElementById('programs-mylab-note'),
     optAppTotp: document.getElementById('opt-app-totp'),
     optAppPico8: document.getElementById('opt-app-pico8'),
-    totpConfigPanel: document.getElementById('totp-config-panel'),
-    optTotpPinOn: document.getElementById('opt-totp-pin-on'),
-    totpPinInput: document.getElementById('totp-pin-input'),
-    totpUtcSelect: document.getElementById('totp-utc-select'),
-    totpAddForm: document.getElementById('totp-add-form'),
-    totpUriInput: document.getElementById('totp-uri-input'),
-    totpLabelInput: document.getElementById('totp-label-input'),
-    totpSecretInput: document.getElementById('totp-secret-input'),
-    totpCountHint: document.getElementById('totp-count-hint'),
-    totpFormErr: document.getElementById('totp-form-err'),
-    totpAccountList: document.getElementById('totp-account-list'),
     pico8ConfigPanel: document.getElementById('pico8-config-panel'),
     p8Dropzone: document.getElementById('p8-dropzone'),
     p8FileInput: document.getElementById('p8-file-input'),
@@ -266,8 +251,7 @@
       if (opts.deflate_sprites) lines.push(opts.deflate_static_only ? 'Deflate  Still images' : 'Deflate  All images');
     }
     lines.push('Languages  ' + opts.keep_languages.join(', '));
-    if (opts.app_totp_vault)
-      lines.push(`${opts.totp_accounts.length} accounts · PIN ${opts.totp_pin_enabled ? 'on' : 'off'} · UTC${opts.totp_utc_off >= 0 ? '+' : ''}${opts.totp_utc_off}`);
+    if (opts.app_totp_vault) lines.push('2FA vault · Set up on Tama');
     if (opts.app_pico8) lines.push(...state.p8Carts.map(cart => cart.title));
     if (built) lines.push('Output SHA-256  ' + state.builtArtifact.outputSha256);
     el.resolvedSummary.textContent = lines.join('\n');
@@ -372,14 +356,6 @@
     refreshUI();
   };
 
-  const programButtons = document.querySelectorAll('.program-chooser button');
-  for (const button of programButtons) button.onclick = () => {
-    for (const choice of programButtons) {
-      choice.setAttribute('aria-pressed', String(choice === button));
-      document.getElementById(choice.getAttribute('aria-controls')).hidden = choice !== button;
-    }
-  };
-
   let previewKey = null;
   async function refreshPreview() {
     const preview = document.getElementById('preview');
@@ -405,8 +381,9 @@
         status.textContent = `Comparing image ${i+1} of ${total}…`;
       });
       if (!scan || key !== previewKey) return;
-      const {results, frames, menu} = scan;
-      if (!frames) { status.textContent = 'This file has no supported full-size images.'; return; }
+      const {scenes, frames, menu} = scan;
+      const results = state.neonLayout ? scenes : [];
+      if (!results.length) { status.textContent = 'Whole-screen previews are unavailable for this edition.'; return; }
 
       const selector = document.createElement('select');
       selector.setAttribute('aria-label', 'Image to compare');
@@ -419,7 +396,7 @@
       thumbnails.setAttribute('aria-label', 'All examples');
       function group(title, examples) {
         examples.forEach((item,i) => {
-          selector.add(new Option(title + ' ' + (i+1), items.length));
+          selector.add(new Option(title + ' · ' + item.id, items.length));
           items.push(item);
         });
       }
@@ -442,32 +419,20 @@
         }
         const count = item.changed.toLocaleString();
         const context = item === menu ? 'English Connection menu assembled from this file. ' :
-          `Studio scanned ${frames} frames. `;
+          `Arranged from your file. Compared ${results.length} complete scenes. `;
         status.textContent = context +
           (item.changed ? `${count} of 16,384 pixels changed in this frame.` : 'No visible changes in this frame.');
       }
-      const largest = [];
-      for (const item of results) {
-        if (!item.error || largest.length === 3) break;
-        const similar = largest.some(x => {
-          let differences = 0;
-          for (let i=0; i<item.before.length; i+=4) {
-            if (x.before[i] !== item.before[i] || x.before[i+1] !== item.before[i+1] ||
-                x.before[i+2] !== item.before[i+2] || x.before[i+3] !== item.before[i+3]) differences++;
-            if (differences > 164) return false;
-          }
-          return true;
-        });
-        if (!similar) largest.push(item);
-      }
-      if (state.neonLayout && menu) {
+      // Rank after compositing, with a different backdrop for each example.
+      const seen = new Set();
+      const distinct = results.filter(r => !seen.has(r.bg) && seen.add(r.bg));
+      const largest = distinct.filter(r => r.error).slice(0,3);
+      group('Most changed', largest);
+      group('Everyday', distinct.filter(r => !largest.includes(r)).sort((a,b) => a.bg-b.bg).slice(0,6-largest.length));
+      if (menu) {
         selector.add(new Option('Connection menu', items.length));
         items.push(menu);
       }
-      group('Most changed', largest);
-      const regular = state.neonLayout ? [2511,2513,2515,2512,2514,1303,2267]
-        .map(id => results.find(r => r.id === id)).filter(Boolean) : results.slice(Math.floor(results.length/2));
-      group(state.neonLayout ? 'Everyday' : 'Other example', regular.filter(r => !items.includes(r)).slice(0,3));
       items.forEach((item, i) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -680,10 +645,8 @@
       qol_travel_freeze: !isMylab && state.qolTravelFreeze,
       app_totp_vault: programs && state.fineUiEco && state.appTotp,
       app_pico8: programs && state.fineUiEco && state.appPico8,
-      totp_pin_enabled: Boolean(state.totpPinEnabled),
-      totp_pin: state.totpPin,
-      totp_utc_off: Number(state.totpUtcOff),
-      totp_accounts: state.totpAccounts.map((a) => ({ label: a.label, base32_secret: a.base32_secret })),
+      totp_pin_enabled: false, totp_pin: '0000', totp_accounts: [],
+      totp_utc_off: 0,
       p8_controls: state.p8Carts.map(c => [...c.controls]),
       p8_cart_blobs: state.p8Carts.map((c) => ({ name: c.name, bytes: c.rawBytes })),
     };
@@ -731,14 +694,7 @@
     if (el.programsMylabNote) el.programsMylabNote.hidden = !unsupported;
     if (el.optAppTotp) { el.optAppTotp.disabled = Boolean(unsupported); el.optAppTotp.checked = state.appTotp; }
     if (el.optAppPico8) { el.optAppPico8.disabled = Boolean(unsupported); el.optAppPico8.checked = state.appPico8; }
-    const status = (on, n, unit) => on ? (n ? `On · ${n} ${unit}${n === 1 ? '' : 's'}` : 'On') : 'Off';
-    document.getElementById('cart-state').textContent = status(state.appPico8, state.p8Carts.length, 'cart');
-    document.getElementById('vault-state').textContent = status(state.appTotp, state.totpAccounts.length, 'account');
-    document.getElementById('pin-field').hidden = !state.totpPinEnabled;
-    if (el.totpConfigPanel) el.totpConfigPanel.hidden = Boolean(unsupported) || !state.appTotp;
     if (el.pico8ConfigPanel) el.pico8ConfigPanel.hidden = Boolean(unsupported) || !state.appPico8;
-    if (el.optTotpPinOn) el.optTotpPinOn.checked = state.totpPinEnabled;
-    if (el.totpPinInput) el.totpPinInput.disabled = !state.totpPinEnabled;
     renderP8Budget();
   }
 
@@ -1449,117 +1405,12 @@
         if (state.appTotp) ensureFineUiForQol();
         invalidateBuildAndPreflight();
         refreshUI();
-        syncTotpTicker();
       });
     }
     if (el.optAppPico8) {
       el.optAppPico8.addEventListener('change', () => {
         state.appPico8 = el.optAppPico8.checked;
         if (state.appPico8) ensureFineUiForQol();
-        invalidateBuildAndPreflight();
-        refreshUI();
-      });
-    }
-    if (el.optTotpPinOn) {
-      el.optTotpPinOn.addEventListener('change', () => {
-        state.totpPinEnabled = el.optTotpPinOn.checked;
-        invalidateBuildAndPreflight();
-        refreshUI();
-      });
-    }
-    if (el.totpPinInput) {
-      el.totpPinInput.addEventListener('input', () => {
-        const clean = el.totpPinInput.value.replace(/\D/g, '').slice(0, 4);
-        el.totpPinInput.value = clean;
-        state.totpPin = clean;
-        el.totpPinInput.setCustomValidity(clean.length === 4 ? '' : 'Enter exactly four digits.');
-        invalidateBuildAndPreflight();
-        refreshUI();
-      });
-      el.totpPinInput.addEventListener('blur', () => {
-        if (state.totpPinEnabled && !/^\d{4}$/.test(el.totpPinInput.value)) {
-          el.totpPinInput.setCustomValidity('Enter exactly 4 numeric digits (0-9).');
-          el.totpPinInput.reportValidity();
-        } else {
-          el.totpPinInput.setCustomValidity('');
-        }
-      });
-    }
-    if (el.totpUtcSelect) {
-      const local = -new Date().getTimezoneOffset() / 60;
-      const useLocal = document.getElementById('use-local-time');
-      if (Number.isInteger(local) && local >= -12 && local <= 14) {
-        useLocal.textContent = `Use local UTC${local >= 0 ? '+' : ''}${local}`;
-        useLocal.hidden = false;
-        useLocal.onclick = () => {
-          el.totpUtcSelect.value = String(local);
-          el.totpUtcSelect.dispatchEvent(new Event('change'));
-        };
-      } else {
-        document.getElementById('clock-help').textContent = 'Only whole-hour offsets are supported. Set the Tama clock to a matching time zone before using codes.';
-      }
-      for (let h = -12; h <= 14; h++) {
-        const opt = document.createElement('option');
-        opt.value = String(h);
-        opt.textContent = `UTC${h >= 0 ? '+' : ''}${h}`;
-        if (h === state.totpUtcOff) opt.selected = true;
-        el.totpUtcSelect.appendChild(opt);
-      }
-      el.totpUtcSelect.addEventListener('change', () => {
-        state.totpUtcOff = parseInt(el.totpUtcSelect.value, 10) || 0;
-        invalidateBuildAndPreflight();
-        refreshUI();
-      });
-    }
-    if (el.totpUriInput) {
-      el.totpUriInput.addEventListener('input', () => {
-        const raw = el.totpUriInput.value.trim();
-        if (el.totpFormErr) el.totpFormErr.hidden = true;
-        if (!raw) return;
-        try {
-          const { label, secret } = parseTotpUri(raw);
-          if (label) el.totpLabelInput.value = label.slice(0, 10);
-          el.totpSecretInput.value = secret;
-        } catch (error) {
-          showTotpError(error.message);
-        }
-      });
-    }
-    if (el.totpAddForm) {
-      el.totpAddForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        if (el.totpFormErr) el.totpFormErr.hidden = true;
-        try {
-          const uri = el.totpUriInput.value.trim();
-          if (uri) parseTotpUri(uri);
-        } catch (error) {
-          showTotpError(error.message);
-          return;
-        }
-        if (state.totpAccounts.length >= 8) {
-          showTotpError('Maximum 8 accounts per vault reached. Remove one before adding another.');
-          return;
-        }
-        const label = (el.totpLabelInput.value || '').trim().toUpperCase().slice(0, 10);
-        const secret = (el.totpSecretInput.value || '').replace(/[\s-]/g, '').toUpperCase();
-        if (!/^[A-Z0-9 -]{1,10}$/.test(label)) {
-          showTotpError('Use 1–10 letters, digits, spaces or hyphens for the account name.');
-          el.totpLabelInput.focus();
-          return;
-        }
-        const dec = window.ParadiseEcoEngine?.decodeBase32?.(secret) || new Uint8Array(0);
-        if (!dec.length) {
-          showTotpError('Enter a valid Base32 secret of up to 32 letters A–Z or digits 2–7.');
-          el.totpSecretInput.focus();
-          return;
-        }
-        state.totpAccounts.push({ label, base32_secret: secret });
-        el.totpUriInput.value = '';
-        document.getElementById('import-link').open = false;
-        el.totpLabelInput.value = '';
-        el.totpSecretInput.value = '';
-        renderTotpAccounts();
-        syncTotpTicker();
         invalidateBuildAndPreflight();
         refreshUI();
       });
@@ -1812,149 +1663,10 @@
   }
 
   /* ---- Native Programs Helpers (2FA Vault & PICO-8 Carts) ---- */
-  let totpTickerId = null;
-
-  function parseTotpUri(raw) {
-    let uri;
-    try {
-      uri = new URL(raw);
-    } catch {
-      throw new Error('Enter a valid otpauth://totp URI.');
-    }
-    const params = uri.searchParams;
-    if (uri.protocol !== 'otpauth:' || uri.hostname !== 'totp'
-        || (params.get('algorithm') ?? 'SHA1').toUpperCase() !== 'SHA1'
-        || (params.get('digits') ?? '6') !== '6'
-        || (params.get('period') ?? '30') !== '30') {
-      throw new Error('This device uses SHA-1 TOTP with six digits and a 30-second period.');
-    }
-    const secret = (params.get('secret') || '').replace(/[\s-]/g, '').toUpperCase();
-    if (!window.ParadiseEcoEngine.decodeBase32(secret).length) {
-      throw new Error('The URI needs a valid Base32 secret of up to 32 characters.');
-    }
-    let label;
-    try {
-      label = decodeURIComponent(uri.pathname.replace(/^\/+/, ''));
-    } catch {
-      throw new Error('The URI account label is invalid.');
-    }
-    return { label: (params.get('issuer') || label.split(':')[0]).trim().toUpperCase(), secret };
-  }
-
-  function showTotpError(msg) {
-    if (!el.totpFormErr) return;
-    el.totpFormErr.textContent = msg;
-    el.totpFormErr.hidden = false;
-  }
-
   function showP8Error(msg) {
     if (!el.p8Err) return;
     el.p8Err.textContent = msg;
     el.p8Err.hidden = !msg;
-  }
-
-  function syncTotpTicker() {
-    const need = Boolean(state.appTotp && state.totpAccounts.length > 0);
-    if (need && !totpTickerId) {
-      totpTickerId = setInterval(updateTotpCodesLive, 1000);
-    } else if (!need && totpTickerId) {
-      clearInterval(totpTickerId);
-      totpTickerId = null;
-    }
-  }
-
-  function updateTotpCodesLive() {
-    if (!el.totpAccountList || !window.ParadiseEcoEngine?.computeTotpNow) return;
-    const nowSec = Math.floor(Date.now() / 1000);
-    el.totpAccountList.querySelectorAll('.totp-item').forEach((li, idx) => {
-      const acct = state.totpAccounts[idx];
-      if (!acct) return;
-      const res = window.ParadiseEcoEngine.computeTotpNow(acct.base32_secret, nowSec);
-      const codeEl = li.querySelector('.totp-code');
-      const remEl = li.querySelector('.totp-rem');
-      if (codeEl && res) codeEl.textContent = `${res.code.slice(0, 3)} ${res.code.slice(3)}`;
-      if (remEl && res) remEl.textContent = `${res.rem}s`;
-    });
-  }
-
-  function renderTotpAccounts() {
-    if (!el.totpAccountList) return;
-    el.totpAccountList.innerHTML = '';
-    if (el.totpCountHint) {
-      el.totpCountHint.textContent = state.totpAccounts.length
-        ? `${state.totpAccounts.length} / 8 accounts`
-        : 'You can add up to eight accounts.';
-    }
-    const nowSec = Math.floor(Date.now() / 1000);
-    state.totpAccounts.forEach((acct, idx) => {
-      const li = document.createElement('li');
-      li.className = 'totp-item';
-      const meta = document.createElement('div');
-      meta.className = 'totp-item-meta';
-      const lbl = document.createElement('input');
-      lbl.type = 'text';
-      lbl.className = 'totp-item-lbl';
-      lbl.maxLength = 10;
-      lbl.value = acct.label;
-      lbl.setAttribute('aria-label', 'Account name ' + (idx + 1));
-      lbl.autocomplete = 'off';
-      lbl.spellcheck = false;
-      lbl.title = 'Enter to keep the name, Escape to cancel';
-      lbl.addEventListener('change', () => {
-        const next = lbl.value.trim().toUpperCase();
-        if (!/^[A-Z0-9 -]{1,10}$/.test(next)) {
-          lbl.value = acct.label;
-          sub.textContent = 'Name kept. Use letters, numbers, spaces or hyphens.';
-          return;
-        }
-        acct.label = next;
-        lbl.value = next;
-        sub.textContent = 'Name updated';
-        rm.setAttribute('aria-label', `Remove ${acct.label}`);
-        invalidateBuildAndPreflight();
-        refreshUI();
-      });
-      lbl.addEventListener('input', () => { sub.textContent = 'Enter to save · Esc to cancel'; });
-      lbl.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') lbl.blur();
-        if (event.key === 'Escape') {
-          lbl.value = acct.label;
-          sub.textContent = 'Name on Tama';
-          lbl.blur();
-        }
-      });
-      const sub = document.createElement('span');
-      sub.className = 'totp-item-sub';
-      sub.setAttribute('role', 'status');
-      sub.textContent = 'Name on Tama';
-      meta.classList.add('field-heading');
-      meta.append(sub, lbl);
-
-      const live = document.createElement('div');
-      live.className = 'totp-live-box';
-      const res = window.ParadiseEcoEngine?.computeTotpNow?.(acct.base32_secret, nowSec);
-      const code = document.createElement('span');
-      code.className = 'totp-code';
-      code.textContent = res ? `${res.code.slice(0, 3)} ${res.code.slice(3)}` : '------';
-      const rem = document.createElement('span');
-      rem.className = 'totp-rem';
-      rem.textContent = res ? `${res.rem}s` : '';
-      const rm = document.createElement('button');
-      rm.type = 'button';
-      rm.className = 'mini-chip';
-      rm.textContent = 'Remove';
-      rm.setAttribute('aria-label', `Remove ${acct.label}`);
-      rm.addEventListener('click', () => {
-        state.totpAccounts.splice(idx, 1);
-        renderTotpAccounts();
-        syncTotpTicker();
-        invalidateBuildAndPreflight();
-        refreshUI();
-      });
-      live.append(code, rem, rm);
-      li.append(meta, live);
-      el.totpAccountList.appendChild(li);
-    });
   }
 
   const controlPresets = {
