@@ -155,6 +155,57 @@ enum Command {
         /// Add the experimental PICO-8 runtime to SETTINGS -> PROGRAMS
         #[arg(long)]
         app_pico8: bool,
+        /// Add TAMAMINE (ARMv7-M Bitcoin SHA-256d UART1 Miner) to PROGRAMS
+        #[arg(long)]
+        app_miner: bool,
+        /// Add PARAFOCUS (Low-Power IDMON Pomodoro & Productivity) to PROGRAMS
+        #[arg(long)]
+        app_focus: bool,
+        /// Add BATTLAB (Active Battery Impedance & Chemistry Fingerprinter) to PROGRAMS
+        #[arg(long)]
+        app_battlab: bool,
+        /// Add PARACHIRP (Zero-Cable Acoustic 4-FSK Modem & Tuner) to PROGRAMS
+        #[arg(long)]
+        app_chirp: bool,
+        /// Add THERMODRIFT (Dual-Oscillator RC-vs-Quartz Drift Lab) to PROGRAMS
+        #[arg(long)]
+        app_thermo: bool,
+        /// Enable all 5 Phase-1 Programs Suite apps (TAMAMINE, PARAFOCUS, BATTLAB, PARACHIRP, THERMODRIFT)
+        #[arg(long)]
+        app_suite: bool,
+        /// Add TAMANKI (1:1 Offline Anki SM-2 Clone) to PROGRAMS
+        #[arg(long)]
+        app_anki: bool,
+        /// Optional TAD1 binary Anki deck bank packed by host/tamanki_import.py
+        #[arg(long)]
+        anki_bank: Option<PathBuf>,
+        /// Add PARASCREEN (Live Mac Sub-Display Streamer over UART1) to PROGRAMS
+        #[arg(long)]
+        app_screen: bool,
+        /// Add PARADOCKS (Live Desk Companion over UART1) to PROGRAMS
+        #[arg(long)]
+        app_docks: bool,
+        /// Add PARACADE (24-Game Offline Classic Arcade) to PROGRAMS
+        #[arg(long)]
+        app_arcade: bool,
+        /// Add PARAMEDIA (Offline Video & Animated GIF Viewer) to PROGRAMS
+        #[arg(long)]
+        app_media: bool,
+        /// Add PARAKNOB (CNC Rotary Mac Controller & Analog VU Meter) to PROGRAMS
+        #[arg(long)]
+        app_knob: bool,
+        /// Add TAMABEAT (TE Pocket Drum Machine & 16-Step Sequencer) to PROGRAMS
+        #[arg(long)]
+        app_beat: bool,
+        /// Add PARAMORSE (Brass Telegraph Morse Trainer & Keyer) to PROGRAMS
+        #[arg(long)]
+        app_morse: bool,
+        /// Optional PMV1 binary video/GIF bank packed by host/paramedia_pack.py
+        #[arg(long)]
+        media_bank: Option<PathBuf>,
+        /// Enable all 13 additional programs. PICO-8 and the vault have separate flags.
+        #[arg(long)]
+        app_v2_suite: bool,
         /// Bundle local .p8 or .p8.png cartridges (repeatable, up to 16)
         #[arg(long = "p8-cart")]
         p8_carts: Vec<PathBuf>,
@@ -274,6 +325,23 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             totp_utc,
             totp_add,
             app_pico8,
+            app_miner,
+            app_focus,
+            app_battlab,
+            app_chirp,
+            app_thermo,
+            app_suite,
+            app_anki,
+            anki_bank,
+            app_screen,
+            app_docks,
+            app_arcade,
+            app_media,
+            app_knob,
+            app_beat,
+            app_morse,
+            media_bank,
+            app_v2_suite,
             p8_carts,
             p8_controls,
             json,
@@ -321,6 +389,21 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 qol_travel_freeze: qol_balanced || qol_travel_freeze,
                 app_totp_vault: app_totp || !totp_accounts.is_empty(),
                 app_pico8: app_pico8 || !p8_cart_blobs.is_empty(),
+                app_miner: app_suite || app_v2_suite || app_miner,
+                app_focus: app_suite || app_v2_suite || app_focus,
+                app_battlab: app_suite || app_v2_suite || app_battlab,
+                app_chirp: app_suite || app_v2_suite || app_chirp,
+                app_thermo: app_suite || app_v2_suite || app_thermo,
+                app_anki: app_v2_suite || app_anki || anki_bank.is_some(),
+                app_screen: app_v2_suite || app_screen,
+                app_docks: app_v2_suite || app_docks,
+                app_arcade: app_v2_suite || app_arcade,
+                app_media: app_v2_suite || app_media || media_bank.is_some(),
+                app_knob: app_v2_suite || app_knob,
+                app_beat: app_v2_suite || app_beat,
+                app_morse: app_v2_suite || app_morse,
+                anki_bank_bytes: anki_bank.as_ref().map(fs::read).transpose()?,
+                media_bank_bytes: media_bank.as_ref().map(fs::read).transpose()?,
                 totp_pin_enabled: totp_pin_on,
                 totp_pin,
                 totp_utc_off: totp_utc,

@@ -6,6 +6,11 @@ export PATH="$HOME/.rustup/toolchains/1.90.0-aarch64-apple-darwin/bin:$PATH"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 lib=$(find "$DEPS" -name 'libcapybara-*.rlib' | head -1)
+if [ "${CHECK_SITTER:-}" = 1 ]; then
+    rustc -C panic=abort --edition=2021 -O -L dependency="$DEPS" --extern capybara="$lib" scripts/sitter_probe.rs -o "$tmp/probe"
+    "$tmp/probe" "$1"
+    exit
+fi
 rustc -C panic=abort --edition=2021 -O -L dependency="$DEPS" --extern capybara="$lib" scripts/chipset_probe.rs -o "$tmp/probe"
 offsets=$(python3 - <<'PY'
 import json

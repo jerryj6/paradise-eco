@@ -198,6 +198,8 @@
       qol_travel_freeze: Boolean(opts.qol_travel_freeze),
       app_totp_vault: Boolean(opts.app_totp_vault),
       app_pico8: Boolean(opts.app_pico8),
+      programs: suiteInputs.filter(input => opts['app_'+input.dataset.program]).map(input => input.dataset.program),
+      bankRevision,
       totp_pin_enabled: Boolean(opts.totp_pin_enabled),
       totp_pin: opts.totp_pin || '0000',
       totp_utc_off: Number(opts.totp_utc_off ?? -8),
@@ -251,6 +253,7 @@
       if (opts.deflate_sprites) lines.push(opts.deflate_static_only ? 'Deflate  Still images' : 'Deflate  All images');
     }
     lines.push('Languages  ' + opts.keep_languages.join(', '));
+    for (const input of suiteInputs) if (opts['app_'+input.dataset.program]) lines.push(input.getAttribute('aria-label'));
     if (opts.app_totp_vault) lines.push('2FA vault · Set up on Tama');
     if (opts.app_pico8) lines.push(...state.p8Carts.map(cart => cart.title));
     if (built) lines.push('Output SHA-256  ' + state.builtArtifact.outputSha256);
@@ -356,6 +359,9 @@
     refreshUI();
   };
 
+  const suiteInputs = [...document.querySelectorAll('[data-program]')];
+  const banks = {};
+  let bankRevision = 0;
   let previewKey = null;
   async function refreshPreview() {
     const preview = document.getElementById('preview');
@@ -376,14 +382,10 @@
     previewKey = key;
     list.replaceChildren();
     try {
-      const scan = await analyzer.compareScreens(state.lossyPreset, (i, total) => {
-        if (key !== previewKey) return false;
-        status.textContent = `Comparing image ${i+1} of ${total}…`;
-      });
-      if (!scan || key !== previewKey) return;
-      const {scenes, frames, menu} = scan;
-      const results = state.neonLayout ? scenes : [];
-      if (!results.length) { status.textContent = 'Whole-screen previews are unavailable for this edition.'; return; }
+      status.textContent = 'Checking gameplay captures…';
+      const results = state.neonLayout ? await analyzer.gameplayFrames(state.lossyPreset) : [];
+      if (key !== previewKey) return;
+      if (!results.length) { status.textContent = 'No verified gameplay captures for this firmware.'; return; }
 
       const selector = document.createElement('select');
       selector.setAttribute('aria-label', 'Image to compare');
@@ -418,21 +420,22 @@
           pair.append(figure);
         }
         const count = item.changed.toLocaleString();
-        const context = item === menu ? 'English Connection menu assembled from this file. ' :
-          `Arranged from your file. Compared ${results.length} complete scenes. `;
-        status.textContent = context +
-          (item.changed ? `${count} of 16,384 pixels changed in this frame.` : 'No visible changes in this frame.');
+        status.textContent = `Compared ${results.length} full screens captured in Capybara. ` +
+          (item.changed ? `${count} of 16,384 pixels changed.` : 'No visible changes in this frame.');
       }
-      // Rank after compositing, with a different backdrop for each example.
+      // Show different moments instead of several near-identical zoom steps.
+      const families = [['Planet zoom','Orbit'],['Field','Resting','Field dial'],['Sleeping','Shore','Close-up'],['Shop','Mini games']];
       const seen = new Set();
-      const distinct = results.filter(r => !seen.has(r.bg) && seen.add(r.bg));
-      const largest = distinct.filter(r => r.error).slice(0,3);
+      const largest = results.filter(r => {
+        const family = families.find(f => f.includes(r.id)) || r;
+        if (!r.error || seen.has(family)) return false;
+        seen.add(family);
+        return true;
+      }).slice(0,3);
       group('Most changed', largest);
-      group('Everyday', distinct.filter(r => !largest.includes(r)).sort((a,b) => a.bg-b.bg).slice(0,6-largest.length));
-      if (menu) {
-        selector.add(new Option('Connection menu', items.length));
-        items.push(menu);
-      }
+      const everyday = ['Planet','Field dial','Mini games','Travel','Resting','Sleeping','Shore','Shop']
+        .map(id => results.find(r => r.id === id)).filter(r => r && !largest.includes(r));
+      group('Everyday', everyday.slice(0,7-largest.length));
       items.forEach((item, i) => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -491,6 +494,8 @@
     const careCount = Object.entries(opts).filter(([key,value]) => key.startsWith('qol_') && value).length;
     if (careCount) choices.push(careCount + (careCount === 1 ? ' care option' : ' care options'));
     if (opts.app_pico8) choices.push(opts.p8_cart_blobs.length + (opts.p8_cart_blobs.length === 1 ? ' cartridge' : ' cartridges'));
+    const enabled = suiteInputs.filter(input => opts['app_'+input.dataset.program]);
+    if (enabled.length) choices.push(enabled.length + (enabled.length === 1 ? ' extra program' : ' extra programs'));
     if (opts.app_totp_vault) choices.push('Two-factor codes');
     if (keptArr.length < 9) choices.push(keptArr.join(', '));
     document.getElementById('selected-options').textContent = choices.join(' · ');
@@ -599,7 +604,7 @@
     }
     const night = document.getElementById('night-note');
     night.hidden = !opts.fine_ui_eco || state.inspection?.wave !== 'Wave3' || state.inspection.already_patched;
-    night.textContent = state.neonLayout ? 'You can select Connection → Download while your pet sleeps. Only emulator tests cover this feature.' : 'Nighttime Download is unavailable for this firmware revision.';
+    night.textContent = state.neonLayout ? 'Download works at bedtime. During sitter care, hold the dial for Settings. Press C at the top of Settings to return to care.' : 'Nighttime Download is unavailable for this firmware revision.';
     refreshPreview();
 
     state.buildError = buildError || (opts.app_totp_vault && opts.totp_pin_enabled && !/^\d{4}$/.test(opts.totp_pin));
@@ -643,6 +648,9 @@
       qol_alert_volume: !isMylab && state.qolAlertVolume,
       qol_telemetry_hud: !isMylab && state.qolTelemetryHud,
       qol_travel_freeze: !isMylab && state.qolTravelFreeze,
+      ...Object.fromEntries(suiteInputs.map(input => ['app_'+input.dataset.program,programs && state.fineUiEco && input.checked])),
+      ...Object.fromEntries(Object.entries(banks).filter(([key]) => state.fineUiEco && document.getElementById('app-'+key).checked)
+        .map(([key,bytes]) => [key+'_bank_bytes',isTauri ? Array.from(bytes) : bytes])),
       app_totp_vault: programs && state.fineUiEco && state.appTotp,
       app_pico8: programs && state.fineUiEco && state.appPico8,
       totp_pin_enabled: false, totp_pin: '0000', totp_accounts: [],
@@ -689,6 +697,12 @@
     el.optQolTelemetryHud.checked = state.qolTelemetryHud;
     el.optQolTravelFreeze.checked = state.qolTravelFreeze;
     const unsupported = state.inspection && state.inspection.wave !== 'Wave3';
+    for (const input of suiteInputs) {
+      input.disabled = !!unsupported;
+      if (unsupported) input.checked = false;
+      const row = document.getElementById('bank-'+input.dataset.program);
+      if (row) row.hidden = !input.checked;
+    }
     if (unsupported) state.appTotp = state.appPico8 = false;
     if (el.programsCard) el.programsCard.classList.toggle('qol-disabled', Boolean(unsupported));
     if (el.programsMylabNote) el.programsMylabNote.hidden = !unsupported;
@@ -704,6 +718,7 @@
     state.qolAlertVolume = false;
     state.qolTelemetryHud = false;
     state.qolTravelFreeze = false;
+    for (const input of suiteInputs) input.checked = false;
     state.appTotp = false;
     state.appPico8 = false;
   }
@@ -1398,6 +1413,40 @@
     if (el.optDeflateSprites) {
       document.getElementById('opt-deflate-all').onchange = () => { invalidateBuildAndPreflight(); refreshUI(); };
       el.optDeflateSprites.addEventListener('change', () => { state.deflateSprites = el.optDeflateSprites.checked; invalidateBuildAndPreflight(); refreshUI(); });
+    }
+    for (const input of suiteInputs) {
+      input.addEventListener('change', () => {
+        if (input.checked) ensureFineUiForQol();
+        invalidateBuildAndPreflight();
+        refreshUI();
+      });
+    }
+    for (const input of document.querySelectorAll('[data-bank]')) {
+      const key = input.dataset.bank;
+      const remove = document.getElementById('remove-'+key);
+      remove.onclick = () => {
+        input.value = '';
+        delete banks[key];
+        bankRevision++;
+        remove.hidden = true;
+        invalidateBuildAndPreflight();
+        refreshUI();
+      };
+      input.onchange = async () => {
+        const file = input.files[0];
+        if (!file) { remove.click(); return; }
+        try {
+          if (file.size > 0x60000) throw Error('File exceeds program storage.');
+          const data = new Uint8Array(await file.arrayBuffer());
+          if (file !== input.files[0]) return;
+          window.ParadiseEcoEngine.validateProgramBank(key,data);
+          banks[key] = data;
+          bankRevision++;
+          remove.hidden = false;
+          invalidateBuildAndPreflight();
+          refreshUI();
+        } catch (e) { remove.click(); setStatus(e.message,'error'); }
+      };
     }
     if (el.optAppTotp) {
       el.optAppTotp.addEventListener('change', () => {

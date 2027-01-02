@@ -31,6 +31,33 @@ for (const [i, cart] of carts.entries()) {
 for (const invalid of [[1], [1,2,3,4,5,7,1], [1,2,3,4,5,0,0], [1,2,3,4,5,0,13]])
   assert.throws(() => P8.compileP8Cart(parsed,invalid), /Invalid cartridge/);
 console.log('Two independent cart maps and invalid input checks passed');
+// A single flashcard and a frame made entirely of skip runs.
+const deck = Buffer.alloc(52);
+deck.write('TAD1');
+deck.writeUInt16LE(1,4);
+deck.writeUInt16LE(1,6);
+[20,36,48].forEach((offset,i) => deck.writeUInt32LE(offset,8+4*i));
+deck.writeUInt16LE(1,34);
+deck.writeUInt32LE(2,40);
+deck.write('A\0B\0',48);
+const clip = Buffer.alloc(168);
+clip.write('PMV1');
+clip.writeUInt16LE(1,4);
+clip.writeUInt32LE(12,8);
+clip[24]=10;
+clip[25]=1;
+clip.writeUInt16LE(1,26);
+clip.writeUInt32LE(36,32);
+clip.writeUInt32LE(40,36);
+clip.fill(127,40);
+for (const [key,file,offset] of [['anki',deck,36],['media',clip,36]]) {
+  engine.validateProgramBank(key,file);
+  for (let n=0;n<file.length;n++) assert.throws(() => engine.validateProgramBank(key,file.subarray(0,n)));
+  const broken=Buffer.from(file);
+  broken.writeUInt32LE(0xffffffff,offset);
+  assert.throws(() => engine.validateProgramBank(key,broken));
+}
+console.log('Program file boundaries and truncation checks passed');
 if (!process.argv[2]) process.exit(0);
 const base = new Uint8Array(fs.readFileSync(process.argv[2]));
 const payload = fs.readFileSync('firmware/eco_payload.bin');
@@ -68,3 +95,19 @@ assert.deepEqual(preserved.patched.slice(addr,addr+4096),seed.slice(addr,addr+40
 seed[addr+12]^=1;
 await assert.rejects(patch(seed), /unknown or damaged/);
 console.log('Programs sector, preservation, PIN, count and CRC checks passed');
+
+const extra = await patch(base, {
+  app_pico8:false, app_totp_vault:false, p8_cart_blobs:[],
+  app_anki:true, app_media:true, anki_bank_bytes:deck, media_bank_bytes:clip
+});
+const rom=Buffer.from(extra.patched);
+const cfg=rom.indexOf('PECO');
+assert.ok(cfg>=0);
+assert.equal(rom.readUInt32LE(cfg+0x344),0x1100);
+assert.equal(rom.readBigUInt64LE(cfg+0x468),0n);
+for (const [offset,file] of [[0x460,deck],[0x464,clip]]) {
+  const start=rom.readUInt32LE(cfg+offset)-0x10000000+symbols.xip_file_start;
+  assert.ok(rom.subarray(start,start+file.length).equals(file));
+}
+assert.ok(rom.subarray(engine.SAVE_AREA_START).equals(base.subarray(engine.SAVE_AREA_START)));
+console.log('Standalone programs, bank pointers and disabled progress sectors passed');

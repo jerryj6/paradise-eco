@@ -283,3 +283,9 @@ dialog h1 { font-size: 1.42rem }
   .p8-thumb { width: 36px }
   .prog-two-col { grid-template-columns: minmax(0,1fr); gap: 0 }
 }
+
+.extras h3 { margin:22px 0 4px }
+.extras p { margin:0 0 8px; font-size:.88rem }
+.extras .program-switch { grid-template-columns:minmax(0,1fr) 44px; border-top:1px solid var(--line); padding:11px 0 }
+.bank { padding:0 0 14px }
+.bank input { display:block; width:100%; margin:6px 0 }

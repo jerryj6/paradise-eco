@@ -96,7 +96,7 @@
       cachedFlashApp = decodeB64(EMBEDDED_FLASHAPP_B64);
       return cachedFlashApp;
     }
-    for (const url of ['./assets/flashapp.bin?v=1.9.0-rc.5', '../firmware/flashapp.bin', './flashapp.bin']) {
+    for (const url of ['./assets/flashapp.bin?v=1.9.0-rc.6', '../firmware/flashapp.bin', './flashapp.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {

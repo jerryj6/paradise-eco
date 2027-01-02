@@ -2,6 +2,13 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [1.9.0-rc.6]
+
+- Hold the dial during sitter care on supported Neon firmware to open Settings. Press C at the top level to return to care.
+- Install 13 optional programs from Studio or the CLI. Both builders validate TAD1 and PMV1 imports. Extra flash saves stay disabled.
+- Redraw the timer, clips and streamed tiles after the native framebuffer clears.
+- Compare matched gameplay captures at four color settings. Studio checks each frame against its captured checksum.
+
 ## [1.9.0-rc.5]
 
 - Studio enables the vault with one switch. Enter accounts, time zone and PIN on the Tama.

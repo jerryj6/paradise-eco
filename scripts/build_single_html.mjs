@@ -29,11 +29,12 @@ const flashappB64 = fs.readFileSync(path.join(fwDir, 'flashapp.bin')).toString('
 
 const logoDataUri = 'data:image/svg+xml;base64,' + Buffer.from(logoSvg, 'utf8').toString('base64');
 
-const engineInlined = engineRaw.replace('__PARADISE_ECO_PAYLOAD_B64__', ecoPayloadB64);
+const engineInlined = fs.readFileSync(path.join(webDir, 'assets/gameplay.js'), 'utf8') + engineRaw.replace('__PARADISE_ECO_PAYLOAD_B64__', ecoPayloadB64);
 const flashInlined = flashRaw.replace('__PARADISE_ECO_FLASHAPP_B64__', flashappB64);
 
 let bundled = htmlRaw
-  .replace('<script src="./assets/p8-samples.js"></script>', () => '<script>' + fs.readFileSync(path.join(webDir, 'assets/p8-samples.js'), 'utf8') + '</script>')
+  .replace(/<script src="\.\/assets\/p8-samples\.js(?:\?[^"]*)?"><\/script>/, () => '<script>' + fs.readFileSync(path.join(webDir, 'assets/p8-samples.js'), 'utf8') + '</script>')
+  .replace(/<script src="\.\/assets\/gameplay\.js(?:\?[^"]*)?"><\/script>/, '')
   .replace(/href="\.\/assets\/logo\.svg"/g, `href="${logoDataUri}"`)
   .replace(/src="\.\/assets\/logo\.svg"/g, `src="${logoDataUri}"`)
   .replace(/<link rel="stylesheet" href="\.\/styles\.css(?:\?[^"]*)?">/, () => `<style>\n${cssRaw}\n</style>`)

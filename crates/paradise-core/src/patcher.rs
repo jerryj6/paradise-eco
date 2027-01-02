@@ -63,51 +63,68 @@ const OFF_FN_FLASH_READ: usize = 0x438;
 const OFF_FN_FLASH_ERASE: usize = 0x43C;
 const OFF_FN_FLASH_WRITE: usize = 0x440;
 const OFF_P8_BANK_VA: usize = 0x444;
+const OFF_ANKI_BANK_VA: usize = 0x460;
+const OFF_MEDIA_BANK_VA: usize = 0x464;
 const OFF_REG_LZ4_STAGE_BUF: usize = 0x448;
 const OFF_TOTP_VAULT_FLASH_ADDR: usize = 0x44C;
 const OFF_TOTP_PIN_ENABLED: usize = 0x450;
 
 const TOTP_VAULT_FLASH_ADDR: usize = 0x00D20000;
 
-const OFF_V2_DMA_START_GUARD: u32 = 1244;
-const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1324;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 2192;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 2210;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 2330;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2952;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 3218;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3306;
-const OFF_V2_BL_SET: u32 = 3452;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3550;
-const OFF_V2_AUDIO_SET: u32 = 3568;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 3624;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3784;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3950;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3992;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 4224;
-const OFF_V2_NIGHT_MENU: u32 = 21944;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 4688;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4752;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 5028;
-const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5378;
-const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5506;
-const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5546;
-const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5664;
-const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5760;
-const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5812;
-const OFF_V2_QOL_TICK_HOOK: u32 = 5916;
-const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6512;
-const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6550;
-const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7520;
-const OFF_V2_OEM_MENU_STR_HOOK: u32 = 7944;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 9018;
-const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 9250;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 11840;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 16196;
+const OFF_V2_DMA_START_GUARD: u32 = 1260;
+const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1340;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 2208;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 2226;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 2346;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2948;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 3214;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3302;
+const OFF_V2_BL_SET: u32 = 3448;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3546;
+const OFF_V2_AUDIO_SET: u32 = 3564;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 3620;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3780;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3946;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3988;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 4220;
+const OFF_V2_SITTER_BUTTONS: u32 = 53882;
+const OFF_V2_SETTINGS_BACK: u32 = 54044;
+const OFF_V2_NIGHT_MENU: u32 = 53748;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 4684;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4748;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 5024;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5374;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5502;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5542;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5660;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5756;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5808;
+const OFF_V2_QOL_TICK_HOOK: u32 = 5912;
+const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6508;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6546;
+const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7516;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 7940;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 9114;
+const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 9344;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 11944;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 29620;
 
 const APP_F_DEFLATE_CODEC: u32 = 1 << 0;
 const APP_F_TOTP_VAULT: u32 = 1 << 1;
 const APP_F_PICO8: u32 = 1 << 2;
+const APP_F_MINER: u32 = 1 << 3;
+const APP_F_BATTLAB: u32 = 1 << 4;
+const APP_F_CHIRP: u32 = 1 << 5;
+const APP_F_FOCUS: u32 = 1 << 6;
+const APP_F_THERMO: u32 = 1 << 7;
+const APP_F_ANKI: u32 = 1 << 8;
+const APP_F_SCREEN: u32 = 1 << 9;
+const APP_F_DOCKS: u32 = 1 << 10;
+const APP_F_ARCADE: u32 = 1 << 11;
+const APP_F_MEDIA: u32 = 1 << 12;
+const APP_F_KNOB: u32 = 1 << 13;
+const APP_F_BEAT: u32 = 1 << 14;
+const APP_F_MORSE: u32 = 1 << 15;
 
 const QOL_F_WAKE_FIX: u32 = 1 << 0;
 const QOL_F_AUTO_SITTER: u32 = 1 << 1;
@@ -180,6 +197,36 @@ pub struct PatchOptions {
     #[serde(default)]
     pub app_pico8: bool,
     #[serde(default)]
+    pub app_miner: bool,
+    #[serde(default)]
+    pub app_focus: bool,
+    #[serde(default)]
+    pub app_battlab: bool,
+    #[serde(default)]
+    pub app_chirp: bool,
+    #[serde(default)]
+    pub app_thermo: bool,
+    #[serde(default)]
+    pub app_anki: bool,
+    #[serde(default)]
+    pub app_screen: bool,
+    #[serde(default)]
+    pub app_docks: bool,
+    #[serde(default)]
+    pub app_arcade: bool,
+    #[serde(default)]
+    pub app_media: bool,
+    #[serde(default)]
+    pub app_knob: bool,
+    #[serde(default)]
+    pub app_beat: bool,
+    #[serde(default)]
+    pub app_morse: bool,
+    #[serde(default)]
+    pub anki_bank_bytes: Option<Vec<u8>>,
+    #[serde(default)]
+    pub media_bank_bytes: Option<Vec<u8>>,
+    #[serde(default)]
     pub totp_pin_enabled: bool,
     #[serde(default = "default_totp_pin")]
     pub totp_pin: String,
@@ -195,6 +242,16 @@ pub struct PatchOptions {
 }
 
 impl PatchOptions {
+    fn has_suite(&self) -> bool {
+        self.app_miner || self.app_focus || self.app_battlab || self.app_chirp || self.app_thermo
+            || self.app_anki || self.app_screen || self.app_docks || self.app_arcade
+            || self.app_media || self.app_knob || self.app_beat || self.app_morse
+    }
+
+    fn has_programs(&self) -> bool {
+        self.app_totp_vault || self.app_pico8 || self.has_suite()
+    }
+
     pub fn any_qol_enabled(&self) -> bool {
         self.qol_wake_catchup_fix
             || self.qol_auto_sitter
@@ -259,6 +316,21 @@ impl Default for PatchOptions {
             qol_travel_freeze: false,
             app_totp_vault: false,
             app_pico8: false,
+            app_miner: false,
+            app_focus: false,
+            app_battlab: false,
+            app_chirp: false,
+            app_thermo: false,
+            app_anki: false,
+            app_screen: false,
+            app_docks: false,
+            app_arcade: false,
+            app_media: false,
+            app_knob: false,
+            app_beat: false,
+            app_morse: false,
+            anki_bank_bytes: None,
+            media_bank_bytes: None,
             totp_pin_enabled: false,
             totp_pin: "0000".into(),
             totp_utc_off: -8,
@@ -553,7 +625,8 @@ fn populate_eco_config(
         }
     }
 
-    if !syms.is_mylab && (opts.any_qol_enabled() || opts.app_totp_vault || opts.app_pico8) {
+    if !syms.is_mylab && (opts.any_qol_enabled() || opts.has_programs())
+    {
         let q = syms.qol.as_ref().ok_or_else(|| {
             EcoError::SignatureNotFound {
                 symbol: "qol",
@@ -591,6 +664,19 @@ fn populate_eco_config(
     if !syms.is_mylab && opts.fine_ui_eco {
         if opts.app_totp_vault { apps_flags |= APP_F_TOTP_VAULT; }
         if opts.app_pico8 { apps_flags |= APP_F_PICO8; }
+        if opts.app_miner { apps_flags |= APP_F_MINER; }
+        if opts.app_battlab { apps_flags |= APP_F_BATTLAB; }
+        if opts.app_chirp { apps_flags |= APP_F_CHIRP; }
+        if opts.app_focus { apps_flags |= APP_F_FOCUS; }
+        if opts.app_thermo { apps_flags |= APP_F_THERMO; }
+        if opts.app_anki { apps_flags |= APP_F_ANKI; }
+        if opts.app_screen { apps_flags |= APP_F_SCREEN; }
+        if opts.app_docks { apps_flags |= APP_F_DOCKS; }
+        if opts.app_arcade { apps_flags |= APP_F_ARCADE; }
+        if opts.app_media { apps_flags |= APP_F_MEDIA; }
+        if opts.app_knob { apps_flags |= APP_F_KNOB; }
+        if opts.app_beat { apps_flags |= APP_F_BEAT; }
+        if opts.app_morse { apps_flags |= APP_F_MORSE; }
     }
     wr_u32(payload, OFF_APPS_FLAGS, apps_flags);
     if !syms.is_mylab && opts.fine_ui_eco {
@@ -937,6 +1023,12 @@ fn program_font(sec0: &[u8], sec1: &[u8]) -> Option<Vec<u8>> {
 /// Apply Paradise Eco patches cleanly to a stock 16 MiB Tamagotchi Paradise or MyLab ROM.
 pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, PatchReport)> {
     validate_sonix_rom(orig_rom)?;
+    if opts.anki_bank_bytes.as_ref().is_some_and(|b| !opts.app_anki || !crate::program_banks::deck(b)) {
+        return Err(EcoError::BrickSafetyViolation("Enable TamAnki and supply a valid TAD1 deck.".into()));
+    }
+    if opts.media_bank_bytes.as_ref().is_some_and(|b| !opts.app_media || !crate::program_banks::media(b)) {
+        return Err(EcoError::BrickSafetyViolation("Enable ParaMedia and supply a valid PMV1 clip.".into()));
+    }
     let mylab = is_mylab_rom(orig_rom);
     let arc_off = if mylab { MYLAB_MAIN_ARC2_OFFSET } else { ARC2_MAIN_OFFSET };
     let save_start = if mylab { MYLAB_SAVE_AREA_START } else { SAVE_AREA_START };
@@ -957,9 +1049,9 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             "Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.".into(),
         ));
     }
-    if (opts.app_totp_vault || opts.app_pico8) && (!opts.fine_ui_eco || mylab) {
+    if opts.has_programs() && (!opts.fine_ui_eco || mylab) {
         return Err(EcoError::BrickSafetyViolation(
-            "2FA Vault and PICO-8 apps require Paradise Fine Controls & Native ECO Menu.".into(),
+            "Programs require Paradise Fine Controls & Native ECO Menu.".into(),
         ));
     }
     let orig_arc = parse_arc2(&orig_rom[..save_start], arc_off)?;
@@ -972,7 +1064,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
     let want_xip = (opts.profile != PatchProfile::SpaceCompactor && opts.power_core)
         || (!mylab && opts.any_qol_enabled())
-        || (!mylab && (opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
+        || (!mylab && (opts.deflate_sprites || opts.has_programs()));
 
     let syms_opt = if want_xip {
         Some(resolve_symbols(orig_rom)?)
@@ -990,9 +1082,9 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         {
             return Err(EcoError::BrickSafetyViolation("Cannot verify the dim and sleep routines in this firmware.".into()));
         }
-        if (opts.app_totp_vault || opts.app_pico8) && (syms.wave != Wave::Wave3
+        if opts.has_programs() && (syms.wave != Wave::Wave3
             || syms.fn_malloc == 0 || syms.fn_free == 0
-            || (opts.app_pico8 && syms.reg_lz4_stage_buf != 0x1800_13d0)
+            || ((opts.app_pico8 || opts.has_suite()) && syms.reg_lz4_stage_buf != 0x1800_13d0)
             || (opts.app_totp_vault && (syms.fn_flash_read == 0 || syms.fn_flash_erase == 0
                 || syms.fn_flash_write == 0 || !syms.qol.as_ref().is_some_and(|q| q.fn_rtc_read != 0 && q.reg_rtc_now != 0)))) {
             return Err(EcoError::BrickSafetyViolation("Programs requires the supported Wave 3 memory layout and hardware routines.".into()));
@@ -1103,7 +1195,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             wr_u32(&mut payload, OFF_P8_BANK_VA, p8_bank_va);
         }
 
-        if (opts.app_totp_vault || opts.app_pico8)
+        if opts.has_programs()
             && slack_file_start + slack.len() + payload.len() + 38 * 24 + p8_bank_bytes.len() <= slack_file_end
         {
             if let Some(font) = program_font(orig_sec0, orig_sec1) {
@@ -1115,9 +1207,32 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                 }
             }
         }
+        let payload_slack_off = slack.len();
         slack.extend_from_slice(&payload);
         if !p8_bank_bytes.is_empty() {
             slack.extend_from_slice(&p8_bank_bytes);
+        }
+        if !syms.is_mylab && opts.fine_ui_eco {
+            if let Some(ref tad) = opts.anki_bank_bytes {
+                if !tad.is_empty() {
+                    while (slack.len() & 3) != 0 {
+                        slack.push(0xFF);
+                    }
+                    let bank_va = payload_va + (slack.len() - payload_slack_off) as u32;
+                    wr_u32(&mut slack[payload_slack_off..], OFF_ANKI_BANK_VA, bank_va);
+                    slack.extend_from_slice(tad);
+                }
+            }
+            if let Some(ref pmv) = opts.media_bank_bytes {
+                if !pmv.is_empty() {
+                    while (slack.len() & 3) != 0 {
+                        slack.push(0xFF);
+                    }
+                    let bank_va = payload_va + (slack.len() - payload_slack_off) as u32;
+                    wr_u32(&mut slack[payload_slack_off..], OFF_MEDIA_BANK_VA, bank_va);
+                    slack.extend_from_slice(pmv);
+                }
+            }
         }
 
         // Fill idle_dim_trampoline now that `payload_va` is known
@@ -1326,6 +1441,11 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
                     let at = va2f(site);
                     opt[at..at+4].copy_from_slice(&t32_bl(site, payload_va + OFF_V2_NIGHT_MENU));
                 }
+                for (site, target) in [(0x1004e0b2, OFF_V2_SITTER_BUTTONS), (0x10047aa6, OFF_V2_SETTINGS_BACK)] {
+                    let at = va2f(site);
+                    opt[at..at+4].copy_from_slice(&t32_bl(site, payload_va + target));
+                }
+                hooks_applied.push("Hold the dial during sitter care for Settings".into());
                 hooks_applied.push("Nighttime Connection > Download".into());
             }
 
@@ -1351,7 +1471,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
 
             // Native ECO item in SETTINGS (4th on Paradise, 5th on MyLab) + optional 5th PROGRAMS page
             {
-                let has_programs = !syms.is_mylab && (opts.app_totp_vault || opts.app_pico8);
+                let has_programs = !syms.is_mylab && opts.has_programs();
                 let menu_tbl_va = payload_va
                     + if syms.is_mylab {
                         OFF_SETTINGS_MENU_TABLE_MYLAB

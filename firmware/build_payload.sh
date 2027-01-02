@@ -30,22 +30,50 @@ SECTIONS {
 }
 LD
 
+# Resolve ARMv7-M clang & lld (supports local LLVM-ET-Arm in workspace tools/ or system PATH)
+ROOT_TOOLS="$(cd ../../tools 2>/dev/null && pwd || true)"
+CLANG=""
+for cand in \
+    "${CLANG_BIN:-}" \
+    "$ROOT_TOOLS/llvm-arm/bin/clang" \
+    "/usr/bin/clang" \
+    "$(which clang 2>/dev/null || true)"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then
+        CLANG="$cand"
+        break
+    fi
+done
+if [ -z "$CLANG" ]; then
+    echo "ERROR: clang not found" >&2
+    exit 1
+fi
+
 # Compile freestanding ARMv7-M Thumb-2 (zero stdlib, zero absolute data refs, strict alignment!)
-/usr/bin/clang --target=arm-none-eabi -mcpu=cortex-m3 -mthumb -mfloat-abi=soft \
+"$CLANG" --target=arm-none-eabi -mcpu=cortex-m3 -mthumb -mfloat-abi=soft \
     -mno-unaligned-access -fropi -Os -ffreestanding -fno-builtin -fno-stack-protector \
     -fno-exceptions -fno-jump-tables -ffunction-sections -fdata-sections -fomit-frame-pointer \
+    -mllvm -arm-load-store-opt=false \
     -c eco_payload.c -o "$TMPDIR_BUILD/eco_payload.o"
+
+OBJS=("$TMPDIR_BUILD/eco_payload.o")
+if [ -f tamamine_sha256d.S ]; then
+    "$CLANG" --target=arm-none-eabi -mcpu=cortex-m3 -mthumb -mno-unaligned-access \
+        -c tamamine_sha256d.S -o "$TMPDIR_BUILD/tamamine_sha256d.o"
+    OBJS+=("$TMPDIR_BUILD/tamamine_sha256d.o")
+fi
 
 # Verify ZERO absolute data relocations exist in the object file (100% position-independent!)
 python3 - "$TMPDIR_BUILD/eco_payload.o" <<'PY'
 import sys, struct, subprocess
 
-# Link at base 0x00000000 AND base 0x100A0000 and verify the two flat binaries are 100% BYTE-IDENTICAL!
+# Link at base 0x00000000 AND base 0x100A6E00 and verify the two flat binaries are 100% BYTE-IDENTICAL!
 PY
 
-# Link via lld (from Rust's rust-lld or system ld.lld)
+# Link via lld (local LLVM-ET-Arm ld.lld, Rust's rust-lld, or system ld.lld)
 LLD=""
 for cand in \
+    "${LLD_BIN:-}" \
+    "$ROOT_TOOLS/llvm-arm/bin/ld.lld" \
     "$(find "${RUSTUP_HOME:-$HOME/.rustup}" -name rust-lld 2>/dev/null | head -n 1)" \
     "/opt/homebrew/opt/llvm/bin/ld.lld" \
     "$(which ld.lld 2>/dev/null || true)"; do
@@ -64,9 +92,9 @@ link_at() {
     local elf="$2"
     sed "s/0x00000000/$base/" "$TMPDIR_BUILD/link.ld" > "$TMPDIR_BUILD/link_$base.ld"
     if [[ "$LLD" == *rust-lld ]]; then
-        "$LLD" -flavor gnu -T "$TMPDIR_BUILD/link_$base.ld" -e v2_dirty_sync_and_blit -o "$elf" "$TMPDIR_BUILD/eco_payload.o"
+        "$LLD" -flavor gnu -T "$TMPDIR_BUILD/link_$base.ld" -e v2_dirty_sync_and_blit -o "$elf" "${OBJS[@]}"
     else
-        "$LLD" -T "$TMPDIR_BUILD/link_$base.ld" -e v2_dirty_sync_and_blit -o "$elf" "$TMPDIR_BUILD/eco_payload.o"
+        "$LLD" -T "$TMPDIR_BUILD/link_$base.ld" -e v2_dirty_sync_and_blit -o "$elf" "${OBJS[@]}"
     fi
 }
 
@@ -179,7 +207,24 @@ meta = {
     "settings_menu_table_offset": 0x10C,
     "sram_stub": {"offset": stub_off, "size_bytes": stub_sz0},
     "exports": exports,
-    "audit_offsets": {k: v for k, v in s0.items() if k in ("totp_vault_load", "totp_vault_save_flash", "p8_vm_load_cart", "p8_vm_tick_and_draw", "p8_load_controls", "p8_map_input", "pico8_app_update", "totp_app_update")},
+    "audit_offsets": {k: v for k, v in s0.items() if k in (
+        "totp_vault_load", "totp_vault_save_flash", "p8_vm_load_cart", "p8_vm_tick_and_draw",
+        "p8_load_controls", "p8_map_input", "pico8_app_update", "totp_app_update",
+        "tamamine_app_enter", "tamamine_app_update", "tamamine_app_draw",
+        "tamamine_mine_batch", "tamamine_mine_batch_end",
+        "focus_app_enter", "focus_app_update", "focus_app_draw",
+        "battlab_app_enter", "battlab_app_update", "battlab_app_draw",
+        "chirp_app_enter", "chirp_app_update", "chirp_app_draw",
+        "thermo_app_enter", "thermo_app_update", "thermo_app_draw",
+        "anki_app_enter", "anki_app_update", "anki_app_draw",
+        "screen_app_enter", "screen_app_update", "screen_app_draw",
+        "docks_app_enter", "docks_app_update", "docks_app_draw",
+        "arcade_app_enter", "arcade_app_update", "arcade_app_draw", "arcade_launch_game",
+        "media_app_enter", "media_app_update", "media_app_draw",
+        "knob_app_enter", "knob_app_update", "knob_app_draw",
+        "beat_app_enter", "beat_app_update", "beat_app_draw",
+        "morse_app_enter", "morse_app_update", "morse_app_draw",
+    )},
 }
 Path(sys.argv[4]).write_text(json.dumps(meta, indent=2) + "\n")
 print(f"OK! Built 100% position-independent eco_payload.bin ({len(b0)} B, sram_stub={stub_sz0} B, sha256={meta['sha256'][:16]})")

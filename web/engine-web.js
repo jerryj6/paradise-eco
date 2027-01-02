@@ -89,50 +89,110 @@
   const TOTP_VAULT_FLASH_ADDR = 0x00D20000;
   const OFF_SETTINGS_MENU_TABLE_MYLAB = 0x200;
 
-  const OFF_V2_DMA_START_GUARD = 1244;
-  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1324;
-  const OFF_V2_W1_DMA_BUSY_WFI = 2192;
-  const OFF_V2_W1_DMA_START_DIRTY = 2210;
-  const OFF_V2_IDLE_DIM_HOOK = 2330;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2952;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 3218;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 3306;
-  const OFF_V2_BL_SET = 3452;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 3550;
-  const OFF_V2_AUDIO_SET = 3568;
-  const OFF_V2_BOOT_APPLY_SOUND = 3624;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3784;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3950;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3992;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4224;
-  const OFF_V2_NIGHT_MENU = 21944;
-  const OFF_V2_SOUND_INIT_HOOK = 4688;
-  const OFF_V2_SOUND_UPDATE_HOOK = 4752;
-  const OFF_V2_SOUND_DRAW_HOOK = 5028;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5378;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5506;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5546;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5664;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 5760;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5812;
-  const OFF_V2_QOL_TICK_HOOK = 5916;
-  const OFF_V2_QOL_ROLLOVER_HOOK = 6512;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6550;
-  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7520;
-  const OFF_V2_OEM_MENU_STR_HOOK = 7944;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 9018;
-  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9250;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 11840;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 16196;
+  const OFF_V2_DMA_START_GUARD = 1260;
+  const OFF_V2_DIRTY_SYNC_AND_BLIT = 1340;
+  const OFF_V2_W1_DMA_BUSY_WFI = 2208;
+  const OFF_V2_W1_DMA_START_DIRTY = 2226;
+  const OFF_V2_IDLE_DIM_HOOK = 2346;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 2948;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 3214;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 3302;
+  const OFF_V2_BL_SET = 3448;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 3546;
+  const OFF_V2_AUDIO_SET = 3564;
+  const OFF_V2_BOOT_APPLY_SOUND = 3620;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3780;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3946;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3988;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4220;
+  const OFF_V2_SITTER_BUTTONS = 53882;
+  const OFF_V2_SETTINGS_BACK = 54044;
+  const OFF_V2_NIGHT_MENU = 53748;
+  const OFF_V2_SOUND_INIT_HOOK = 4684;
+  const OFF_V2_SOUND_UPDATE_HOOK = 4748;
+  const OFF_V2_SOUND_DRAW_HOOK = 5024;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5374;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5502;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5542;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5660;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 5756;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5808;
+  const OFF_V2_QOL_TICK_HOOK = 5912;
+  const OFF_V2_QOL_ROLLOVER_HOOK = 6508;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6546;
+  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7516;
+  const OFF_V2_OEM_MENU_STR_HOOK = 7940;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 9114;
+  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9344;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 11944;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 29620;
 
-  const ECO_PAYLOAD_EXPECTED_LEN = 47428;
+  const ECO_PAYLOAD_EXPECTED_LEN = 155496;
   const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
   const ECO_PAYLOAD_EXPECTED_VER = 12;
-  const ECO_PAYLOAD_EXPECTED_SHA256 = 'beafa616ed186e938083a471cc36d316f9eaf4ffcd11da6cf8c7acaa08010cd2';
+  const ECO_PAYLOAD_EXPECTED_SHA256 = 'c78cccfea78e4d18a3e479169e8ba8d05c6b200851f881d19103a02108c29133';
 
   const APP_F_DEFLATE_CODEC = 1 << 0;
   const APP_F_TOTP_VAULT = 1 << 1;
   const APP_F_PICO8 = 1 << 2;
+  // Check every address the firmware follows before copying user data into XIP.
+  function validateProgramBank(key,b) {
+    const check = ok => { if (!ok) throw new Error('Invalid or truncated '+(key==='anki'?'TAD1 deck':'PMV1 clip')+' file.'); };
+    const range = (p,n) => check(p%4===0 && p+n<=b.length);
+    const name = p => check(b.slice(p,p+12).includes(0));
+    check(b.length<=0x1000000 && b.length>=12);
+    const count=rd16(b,4);
+    check(count>=1 && count<=8);
+    if (key==='anki') {
+      check(b.length>=20 && rd32(b,0)===0x31444154);
+      const cards=rd16(b,6), decks=rd32(b,8), table=rd32(b,12), strings=rd32(b,16);
+      check(cards>=1 && cards<=128 && strings<b.length);
+      range(decks,count*16);
+      range(table,cards*12);
+      for (let i=0;i<count;i++) {
+        const p=decks+i*16;
+        name(p);
+        check(rd16(b,p+14)>0 && rd16(b,p+12)+rd16(b,p+14)<=cards);
+      }
+      for (let i=0;i<cards;i++) {
+        const p=table+i*12;
+        check(rd16(b,p+8)<count);
+        for (const at of [p,p+4]) {
+          const start=strings+rd32(b,at);
+          check(b.slice(start,start+101).includes(0));
+        }
+      }
+      return;
+    }
+    check(key==='media' && rd32(b,0)===0x31564d50);
+    const clips=rd32(b,8);
+    range(clips,24*count);
+    let end=clips+24*count;
+    for (let i=0;i<count;i++) {
+      const p=clips+24*i, mode=b[p+13], frames=rd16(b,p+14), table=rd32(b,p+20);
+      name(p);
+      check(b[p+12]>0 && mode<=1 && frames>0 && table>=end);
+      if (!mode) range(rd32(b,p+16),512);
+      range(table,frames*4);
+      end=table+frames*4;
+      for (let f=0;f<frames;f++) {
+        let pos=rd32(b,table+4*f), pixels=0;
+        check(pos>=end);
+        while (pixels<16384) {
+          check(pos<b.length);
+          const op=b[pos++], run=op<128 ? op+1 : (op&63)+1;
+          pixels+=run;
+          if (op>=128) pos+=(mode+1)*(op<192 ? 1 : run);
+        }
+        check(pixels===16384 && pos<=b.length);
+        end=pos;
+      }
+    }
+  }
+
+  const suiteApps = ['miner','battlab','chirp','focus','thermo','anki','screen','docks','arcade','media','knob','beat','morse'];
+  const suiteFlags = opts => suiteApps.reduce((mask,key,i) => opts?.['app_'+key] ? mask | (1<<(i+3)) : mask,0);
+  const hasProgramsEnabled = opts => !!(opts?.app_totp_vault || opts?.app_pico8 || suiteFlags(opts));
 
   const QOL_F_WAKE_FIX = 1 << 0;
   const QOL_F_AUTO_SITTER = 1 << 1;
@@ -195,7 +255,7 @@
       return cachedPayload;
     }
     let lastIntegrityErr = null;
-    for (const url of ['./assets/eco_payload.bin?v=1.9.0-rc.5', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    for (const url of ['./assets/eco_payload.bin?v=1.9.0-rc.6', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -3268,7 +3328,7 @@
       }
     }
 
-    if (!syms.is_mylab && (anyQolEnabled(opts) || opts.app_totp_vault || opts.app_pico8)) {
+    if (!syms.is_mylab && (anyQolEnabled(opts) || hasProgramsEnabled(opts))) {
       const q = syms.qol;
       if (!q) throw new Error('Paradise QoL symbols unavailable.');
       wr32(payload, OFF_QOL_FLAGS, qolFlagsMask(opts));
@@ -3302,6 +3362,7 @@
     if (!syms.is_mylab && opts.fine_ui_eco) {
       if (opts.app_totp_vault) appsFlags |= APP_F_TOTP_VAULT;
       if (opts.app_pico8) appsFlags |= APP_F_PICO8;
+      appsFlags |= suiteFlags(opts);
     }
     wr32(payload, OFF_APPS_FLAGS, appsFlags >>> 0);
     if (!syms.is_mylab && opts.fine_ui_eco) {
@@ -3618,14 +3679,14 @@
     if (mylab && anyQolEnabled(opts)) {
       throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');
     }
-    if ((opts.app_totp_vault || opts.app_pico8) && (!opts.fine_ui_eco || mylab)) {
+    if ((hasProgramsEnabled(opts)) && (!opts.fine_ui_eco || mylab)) {
       throw new Error('2FA Vault and PICO-8 apps require Paradise Fine Controls & Native ECO Menu.');
     }
     const origArc = parseArc2(origRom.subarray(0, saveStart), arcOff);
     if (!origArc.checksumOk || origArc.sections.length < 3) throw new Error('Invalid resource archive checksum or section count.');
     const wantXip = (opts.profile !== 'space_compactor' && opts.power_core)
       || (!mylab && anyQolEnabled(opts))
-      || (!mylab && (opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
+      || (!mylab && (opts.deflate_sprites || hasProgramsEnabled(opts)));
     let syms = null;
     if (wantXip) syms = resolveSymbols(origRom);
     else { try { syms = resolveSymbols(origRom); } catch (_) {} }
@@ -3633,8 +3694,8 @@
     let xipSlackAdded = 0;
     let deflateHookInstalled = false;
     if (wantXip) {
-      if ((opts.app_totp_vault || opts.app_pico8) && (syms.wave !== 'Wave3' || !syms.fn_malloc || !syms.fn_free ||
-          (opts.app_pico8 && syms.reg_lz4_stage_buf !== 0x180013d0) ||
+      if ((hasProgramsEnabled(opts)) && (syms.wave !== 'Wave3' || !syms.fn_malloc || !syms.fn_free ||
+          ((opts.app_pico8 || suiteFlags(opts)) && syms.reg_lz4_stage_buf !== 0x180013d0) ||
           (opts.app_totp_vault && (!syms.fn_flash_read || !syms.fn_flash_erase || !syms.fn_flash_write ||
             !syms.qol?.fn_rtc_read || !syms.qol?.reg_rtc_now)))) {
         throw new Error('Programs requires the supported Wave 3 memory layout and hardware routines.');
@@ -3711,7 +3772,7 @@
         wr32(payload, OFF_P8_BANK_VA, (payloadVa + payload.length) >>> 0);
       }
 
-      if ((opts.app_totp_vault || opts.app_pico8) &&
+      if ((hasProgramsEnabled(opts)) &&
           slackFileStart + slack.length + payload.length + 38 * 24 + (p8BankBytes?.length || 0) <= slackFileEnd) {
         const font = programFont(origArc.sections[0].data, origArc.sections[1].data);
         if (font) {
@@ -3723,9 +3784,20 @@
           payload = extended;
         }
       }
+      const payloadStart = slack.length;
       for (let i = 0; i < payload.length; i++) slack.push(payload[i]);
       if (p8BankBytes) {
         for (let i = 0; i < p8BankBytes.length; i++) slack.push(p8BankBytes[i]);
+      }
+
+      for (const [key,offset] of [['anki',0x460],['media',0x464]]) {
+        const data = opts[key+'_bank_bytes'];
+        if (!data?.length) continue;
+        if (!opts['app_'+key]) throw new Error('Enable the program before adding its file.');
+        validateProgramBank(key,data);
+        while (slack.length % 4) slack.push(255);
+        wr32(slack,payloadStart+offset,payloadVa+slack.length-payloadStart);
+        for (const byte of data) slack.push(byte);
       }
 
       const idleTramp = [...t32Bl(idleDimTrampVa, payloadVa + OFF_V2_IDLE_DIM_HOOK), 0x06, 0xB0, 0x80, 0xBD];
@@ -3828,6 +3900,9 @@
           opt.set([0x00, 0xbf], va2f(0x1003bd4a));
           for (const site of [0x1008f216, 0x1008efbc])
             opt.set(t32Bl(site, payloadVa + OFF_V2_NIGHT_MENU), va2f(site));
+          opt.set(t32Bl(0x1004e0b2,payloadVa+OFF_V2_SITTER_BUTTONS),va2f(0x1004e0b2));
+          opt.set(t32Bl(0x10047aa6,payloadVa+OFF_V2_SETTINGS_BACK),va2f(0x10047aa6));
+          hooksApplied.push('Hold the dial during sitter care for Settings');
           hooksApplied.push('Nighttime Connection > Download');
         }
 
@@ -3837,7 +3912,7 @@
         opt.set([...t32Bl(sus, payloadVa + OFF_V2_SOUND_UPDATE_HOOK), ...t16B(sus + 4, sue)], va2f(sus));
         opt.set(t32BW(syms.snd_ui_draw, payloadVa + OFF_V2_SOUND_DRAW_HOOK), va2f(syms.snd_ui_draw));
 
-        const hasPrograms = !syms.is_mylab && !!(opts.app_totp_vault || opts.app_pico8);
+        const hasPrograms = !syms.is_mylab && !!(hasProgramsEnabled(opts));
         const menuTblVa = (payloadVa + (syms.is_mylab ? OFF_SETTINGS_MENU_TABLE_MYLAB : (hasPrograms ? OFF_SETTINGS_MENU_TABLE_EXT : OFF_SETTINGS_MENU_TABLE))) >>> 0;
         opt.set([...t32Movw(1, menuTblVa & 0xFFFF), ...t32Movt(1, menuTblVa >>> 16)], va2f(syms.set_menu_tbl_va));
         opt.set(t16MovsImm(1, (syms.is_mylab || hasPrograms) ? 5 : 4), va2f(syms.set_menu_cnt_va));
@@ -4116,8 +4191,8 @@
       curVa += 8;
       if (!syms.is_mylab && opts && needsCatchupHook(opts)) curVa += 8;
       while ((curVa & 3) !== 0) curVa++;
-      const fontBytes = (opts?.app_totp_vault || opts?.app_pico8) && menuFont ? menuFont.length : 0;
-      return (curVa - syms.xip_slack_va) + payLen + fontBytes;
+      const fontBytes = (hasProgramsEnabled(opts)) && menuFont ? menuFont.length : 0;
+      return (curVa - syms.xip_slack_va) + payLen + fontBytes + (opts?.anki_bank_bytes?.length || 0) + (opts?.media_bank_bytes?.length || 0);
     }
 
     let cancelled = false;
@@ -4173,118 +4248,78 @@
       return rgba;
     }
 
-    // Neon Connection, composed from the local menu tile, navigation sprites
-    // and the owner's large menu font. No stock graphics are shipped in Studio.
-    const menuParts = new Map();
-    function connectionMenu(getFrame) {
-      if (!menuFont) return null;
-      const tile = getFrame(207, 0), cursor = getFrame(91, 1);
-      const up = getFrame(90, 0), down = getFrame(90, 1);
-      if (tile?.length !== 64*64*4 || [cursor, up, down].some(f => f?.length !== 16*16*4)) return null;
-      const rgba = new Uint8ClampedArray(128*128*4);
-      const color = v => [...rgb565ToRgb8Int(v), 255];
-      const ink = color(0x000c), rim = color(0x4c37), white = color(0xffff), faded = color(0x8fbb);
-      const put = (x, y, pixel) => rgba.set(pixel, 4*(y*128+x));
-      for (let y=0; y<128; y++) for (let x=0; x<128; x++) {
-        const offset = 4*((y%64)*64 + x%64);
-        put(x,y,tile.subarray(offset,offset+4));
+    // These streams encode complete LCD captures in panel scan order.
+    // A run copies pixels from the local archive dictionary or repeats a
+    // solid color. No placement, drawing, alpha blending or scene synthesis.
+    let recordings;
+    async function gameplayFrames(preset) {
+      if (!globalThis.ecoGameplay || !sec1HasLz4 || typeof DecompressionStream === 'undefined') return [];
+      if (!recordings) {
+        const stream = new Blob([decodeB64(globalThis.ecoGameplay)]).stream()
+          .pipeThrough(new DecompressionStream('gzip'));
+        recordings = await new Response(stream).json();
       }
-      const inset = [6,4,3,2,1,1,0,0,0,0,0,0,0,0,0,0,0,1,1,2,3,4,6];
-      for (const [i,label] of ['PLAYDATE','GIFTS','PLANETS','DOWNLOAD'].entries()) {
-        const y = 7 + 28*i;
-        for (let row=0; row<23; row++) {
-          const edge = inset[row];
-          const inner = row >= 16 ? [2,2,3,4,6][row-16] : Math.max(inset[row-1] || 0, edge+1);
-          for (let x=edge; x<128-edge; x++) {
-            const outline = !row || row>=21 || x<inner || x>=128-inner;
-            put(x,y+row,outline ? (row>=15 ? ink : rim) : white);
+      const mode = normalizeLossyPreset(preset);
+      const variant = ['off','hifi','balanced','extreme'].indexOf(mode);
+      const cache = new Map();
+      const reduced = new Map();
+      function source(id,frame,compressed) {
+        const key = id*512 + frame*2 + Number(compressed);
+        if (cache.has(key)) return cache.get(key);
+        const offset = offs[id];
+        const blob = dictionary.get(id) || (fontOffSet.has(offset) && {raw:origSec1.subarray(offset,nextMap.get(offset)),isChar:true});
+        if (!blob) return null;
+        if (compressed && !blob.isChar && !reduced.has(id)) {
+          reduced.set(id,tryRdLossySprite(blob.packed,mode,false));
+        }
+        const raw = compressed && !blob.isChar ? reduced.get(id) : blob.raw;
+        const rgba = pixels(raw,frame);
+        if (!rgba) return null;
+        const words = new Uint16Array(rgba.length/4);
+        for (let i=0;i<words.length;i++) {
+          const p=i*4;
+          words[i]=((rgba[p]>>3)<<11)|((rgba[p+1]>>2)<<5)|(rgba[p+2]>>3);
+        }
+        cache.set(key,words);
+        return words;
+      }
+      function decode(record,index) {
+        const words = new Uint16Array(16384);
+        let cursor=0;
+        for (const [id,frame,start,length] of record.spans) {
+          if (cursor+length>words.length) return null;
+          if (id<0) {
+            words.fill(id===-1 ? rd16(origSec1,start) : start,cursor,cursor+length);
+          } else {
+            const src = source(id,frame,index!==0);
+            if (!src || start+length>src.length) return null;
+            words.set(src.subarray(start,start+length),cursor);
           }
+          cursor+=length;
         }
-        let pen = 14;
-        for (let k=0; k<label.length; k++) {
-          const idx = label.charCodeAt(k)-65+12;
-          for (let row=0; row<12; row++) {
-            const mask = rd16(menuFont, 24*idx+row*2);
-            for (let x=0; x<12; x++) if (mask & (1<<x))
-              put(pen+x-(label[k] === 'I' ? 1 : 0), y+6+row, i===2 ? faded : ink);
-          }
-          pen += label[k] === 'I' ? 8 : 10;
+        if (cursor!==words.length || crc32Ieee(new Uint8Array(words.buffer))!==record.crc[index]) return null;
+        const image = new Uint8ClampedArray(65536);
+        for (let i=0;i<words.length;i++) {
+          image.set(rgb565ToRgb8Int(words[i]),i*4);
+          image[i*4+3]=255;
         }
+        return image;
       }
-      for (const [frame,x,y] of [[cursor,-2,10],[up,88,114],[down,108,112]]) {
-        for (let k=0; k<256; k++) {
-          const px=x+k%16, py=y+(k>>4);
-          if (frame[4*k+3] && px>=0 && px<128 && py>=0 && py<128)
-            put(px,py,frame.subarray(k*4,k*4+4));
-        }
-      }
-      return rgba;
-    }
-
-    // Arranged examples, not game captures. Only the layer references ship.
-    const layouts = [
-      ['Riverside',2511,[2516,42,78],[2519,76,79]],
-      ['Afternoon',2512,[2579,32,54]],
-      ['Pond',2513,[2517,34,48]],
-      ['Garden',2514,[2274,26,55]],
-      ['Night',2515,[2516,48,80],[2205,78,70]],
-      ['Concert',2537,[2425,32,55],[2182,86,37]],
-      ['Space',1303,[2579,32,38],[2312,8,5]],
-      ['Snack time',2512,[2516,40,83],[2520,50,20]],
-      ['Fruit tree',2511,[2573,55,40],[2516,20,77]],
-      ['Music',2514,[2425,25,55],[2182,89,37]],
-    ];
-    const layerIds = new Set(layouts.flatMap(([,bg,...layers]) => [bg,...layers.map(l => l[0])]));
-    const parts = new Map();
-    function compose([name,bg,...layers], read) {
-      const out = read(bg)?.slice();
-      if (out?.length !== 65536) return null;
-      for (const [id,x,y] of layers) {
-        const image = read(id), data = parts.get(id)?.raw;
-        if (!image || !data || x+data[8]>128 || y+data[9]>128) return null;
-        for (let j=0;j<data[9];j++) for (let i=0;i<data[8];i++) {
-          const q = (j*data[8]+i)*4;
-          if (image[q+3]) out.set(image.subarray(q,q+4), ((j+y)*128+x+i)*4);
-        }
-      }
-      for (let i=3;i<out.length;i+=4) if (out[i] !== 255) return null;
-      return out;
-    }
-    function sceneComparisons(preset) {
-      const decoded = new Map();
-      for (const [id,{raw,packed,isChar}] of parts) {
-        const output = isChar ? raw : tryRdLossySprite(packed, normalizeLossyPreset(preset),false);
-        decoded.set(id,[pixels(raw,0),pixels(output,0)]);
-      }
-      const scenes = [];
-      for (const layout of layouts) {
-        const before = compose(layout,id => decoded.get(id)?.[0]);
-        const after = compose(layout,id => decoded.get(id)?.[1]);
+      const results=[];
+      for (const record of recordings) {
+        const before=decode(record,0),after=variant ? decode(record,variant) : before;
         if (!before || !after) continue;
-        let changed=0,error=0;
-        for (let p=0;p<before.length;p+=4) {
-          if (rd32(before,p) === rd32(after,p)) continue;
+        let error=0,changed=0;
+        for (let p=0;p<65536;p+=4) {
+          if (rd32(before,p)===rd32(after,p)) continue;
           changed++;
-          for (let k=p;k<p+3;k++) error += (before[k]-after[k])**2;
+          for (let k=p;k<p+3;k++) error+=(before[k]-after[k])**2;
         }
-        scenes.push({id:layout[0],bg:layout[1],before,after,changed,error});
+        results.push({id:record.id,before,after,error,changed});
       }
-      return scenes.sort((a,b) => b.error-a.error);
+      return results.sort((a,b)=>b.error-a.error);
     }
-
-    function menuComparison(preset) {
-      if (menuParts.size !== 3) return null;
-      const before = connectionMenu((id, frame) => pixels(menuParts.get(id).raw, frame));
-      const after = connectionMenu((id, frame) => {
-        const {packed} = menuParts.get(id);
-        return pixels(tryRdLossySprite(packed, normalizeLossyPreset(preset), false), frame);
-      });
-      if (!before || !after) return null;
-      let changed = 0;
-      for (let p=0; p<before.length; p+=4)
-        if (rd32(before,p) !== rd32(after,p)) changed++;
-      return {id:'Connection', before, after, changed};
-    }
+    const dictionary = new Map();
 
     async function compareScreens(preset, progress, checkFrame) {
       if (!warmed) throw new Error('Wait for image analysis to finish.');
@@ -4311,7 +4346,7 @@
         if (best) results.push(best);
         if (i % 4 === 0) await new Promise(resolve => setTimeout(resolve, 0));
       }
-      return {frames, scenes: sceneComparisons(preset), menu: menuComparison(preset), results: results.sort((a,b) => b.error - a.error)};
+      return {frames, results: results.sort((a,b) => b.error - a.error)};
     }
 
     async function warmUp(onProgress) {
@@ -4368,12 +4403,8 @@
             }
           }
         }
-        if (menuFont && !isFont) {
-          for (const sid of sids) if (layerIds.has(sid)) parts.set(sid,{raw,packed,isChar});
-        }
-        if (menuFont && !isChar && !isFont) {
-          for (const sid of sids) if (sid === 207 || sid === 90 || sid === 91)
-            menuParts.set(sid, {raw, packed});
+        if (sec1HasLz4) {
+          for (const sid of sids) dictionary.set(sid,{raw,packed,isChar:isChar||isFont});
         }
         if (sec1HasLz4 && !isChar && !isFont && raw[8] === 128 && raw[9] === 128)
           screens.push({id: sids[0], raw, packed});
@@ -4480,7 +4511,7 @@
         throw new Error('Paradise QoL options apply only to Tamagotchi Paradise (Wave 1/2/3), not MyLab.');
       }
       const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) ||
-        (!mylab && (anyQolEnabled(opts) || opts.deflate_sprites || opts.app_totp_vault || opts.app_pico8));
+        (!mylab && (anyQolEnabled(opts) || opts.deflate_sprites || hasProgramsEnabled(opts)));
       const xipAdded = wantXip ? calcExactXipSlackAdded(opts) : 0;
 
       const sec0 = opts.compact_arc2 ? strippedSec0 : origSec0;
@@ -4558,7 +4589,7 @@
         sec1_lossy_bytes_saved: lossySaved,
         sec2_lang_bytes_saved: locStats.sec2_bytes_saved,
         char_lz4_extra_saved: charLz4ExtraSaved,
-        optional_font_bytes: wantXip && opts.app_pico8 && menuFont ? menuFont.length : 0,
+        optional_font_bytes: wantXip && hasProgramsEnabled(opts) && menuFont ? menuFont.length : 0,
         xip_slack_added_bytes: xipAdded,
         xip_slack_total_bytes: xipSlackTotal,
         total_space_saved_bytes: arc2Reclaimed - xipAdded,
@@ -4567,12 +4598,7 @@
 
     return {
       warmUp, compareScreens,
-      sceneFrame(name, archive) {
-        return compose(layouts.find(l => l[0] === name),id => archive.screenFrame(id,0));
-      },
-      menuFrame() {
-        return connectionMenu((id, frame) => this.screenFrame(id, frame));
-      },
+      gameplayFrames,
       screenFrame(id, frame) {
         const offset = offs[id];
         return pixels(origSec1.subarray(offset, nextMap.get(offset)), frame);
@@ -4590,6 +4616,7 @@
     inspectRom, withBackupSave, supportsNightDownload,
     patchRom,
     resolveSymbols,
+    validateProgramBank,
     createSpaceAnalyzer,
     computeTotpNow,
     decodeBase32,

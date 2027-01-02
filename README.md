@@ -42,11 +42,23 @@ Enable **Power saving** and **ECO menu and fine controls** on the supported Neon
 
 The patch uses the original bedtime check. It leaves the other Connection choices disabled while the pet sleeps. The emulator reached Download at a simulated 11 p.m. Physical sleep and data transfers still need testing. The first installation uses your existing firmware’s rules.
 
+### Open Settings during sitter care
+
+On the supported Neon Planets revision, enable **Power saving** and **ECO menu and fine controls**. While the sitter is active, hold the dial until Settings opens. Select **Programs** to launch an installed app. Back out of the app and its menu, then press C at the top of Settings to return directly to the sitter. A short dial click still requests pickup.
+
+### Install programs
+
+In **Programs**, turn on the apps you want. The 13 additional switches default to off. ParaFocus runs a timer, TamAnki reviews flashcards, Paracade offers 36 games and ParaMedia plays short clips. TamaBeat and ParaMorse use the speaker. BattLab, ThermoDrift, ParaChirp and TamaMine are experimental hardware tools. ParaKnob, ParaScreen and ParaDocks have [computer companions](host/). ParaScreen keeps eight colors per 8 × 8 tile to fit the device memory.
+
+Use [the deck importer](host/tamanki_import.py) for TAD1 files and [the clip packer](host/paramedia_pack.py) for PMV1 files. Select the resulting file under its program in Studio. These files share space with cartridges. The larger program runtime reduces available cartridge space even with the switches off. Flashcard progress and arcade scores are temporary. Both extra flash save addresses stay disabled.
+
+For a local CLI build, use `paradise-eco patch original.bin -o new.bin --profile safe-max-v3 --app-v2-suite`. Add `--app-totp --app-pico8 --p8-cart dist/Orbit.p8.png` for the full sitter test configuration. With a local device key and Capybara release dependencies, run `CHECK_SITTER=1 bash scripts/run_chipset_probe.sh new.bin`. This test seeds the sitter flag in emulated memory during startup and uses button input after the sitter appears. Physical operation remains unverified.
+
 ### Compare graphics
 
-In **Storage**, enable **Compress graphics** and choose a color setting. On supported Neon firmware, Studio builds ten 128 × 128 scenes from your local artwork. It ranks them by the sum of squared color differences across visible pixels and shows up to three of the biggest changes with distinct backgrounds. The remaining thumbnails show everyday examples and the English Connection menu.
+In **Storage**, enable **Compress graphics** and choose a color setting. Studio checks 12 full 128 × 128 gameplay captures from Capybara on the supported Neon revision. Each pair shows the same moment in the original and selected builds. Studio decodes the recordings with your local graphics and omits frames that fail their reference checksum.
 
-The scenes illustrate how compression looks with foregrounds over backgrounds. They use arranged poses and omit live game state. Select a thumbnail to compare your original with the chosen setting.
+Select a thumbnail to compare up to three of the largest changes across different scenes, followed by everyday gameplay and menus. The ranking uses the sum of squared RGB differences. The count above the images tells you how many pixels changed.
 
 For smooth playback, leave **Extra lossless compression** off. If you need space, try it on still images first (`--deflate-static-only`). **Include animations and fonts** (`--deflate-sprites`) saves more space but can slow down some scenes. Both options preserve the colors selected above.
 
