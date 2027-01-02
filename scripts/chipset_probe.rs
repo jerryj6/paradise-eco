@@ -532,6 +532,15 @@ fn main() {
         println!("PICO encoder edges through stock accumulator OK");
         println!("six-cart launcher, dial counter rollover, selection clamp and stable viewport OK");
     }
+    // A single cart skips the launcher test. Mirror the shell's entry
+    // initialization here so pause controls never depend on a prior test.
+    m.bus.sram.data[modal..modal + 28].fill(0);
+    m.relacher(0x20);
+    m.relacher(0x21);
+    call(&mut m, dial_tick, [0;3], none);
+    m.bus.sram.data[modal+8] = m.bus.sram.data[dial];
+    // Sample released buttons before the first falling edge.
+    call(&mut m, p8_update, [va,0,0], buttons_released);
     m.bus.sram.data[modal + 4] = 2;
     m.bus.sram.data[modal + 6] = 1;
     draw(&mut m, 0xbc8, "pause");

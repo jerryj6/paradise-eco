@@ -9,3 +9,6 @@
 .DS_Store
 *.log
 node_modules/
+
+__pycache__/
+.pytest_cache/

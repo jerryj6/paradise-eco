@@ -1,5 +1,13 @@
 # Eco Studio v1.9.0 hardware audit
 
+## RC6 checks on Neon
+
+The 155,496-byte payload passed the local alignment and relocation checks. In Capybara we used a disposable copy of a device save, seeded the active sitter byte during startup, then drove the buttons. The scene changed from sitter (0x44) to Settings (0x3A). The test opened Programs, checked that ParaFocus remained visible across draws and backed out with C. It returned to 0x44 with care active and never entered the Lab (0x2A).
+
+Stock firmware clears the framebuffer between draws. ParaFocus now repaints before Eco computes panel changes. ParaMedia rebuilds delta frames from a keyframe every four frames in new clips. ParaScreen uses an eight-color cache per 8 × 8 tile. The ARM tests clear the framebuffer before repeating draws. The device-side tests use simulated peripherals. The bundled ParaDocks and ParaKnob host scripts send demonstration data.
+
+The six-cartridge run used the same save and a synthetic vault. GPIO and the stock accumulator drove launcher and vault selection through direct calls to the two update functions. A separate single-cart test initializes the released dial state without relying on launcher scrolling. Orbit passed the RGB565 and input check. The supplied Celeste cart ran 125 ticks. A separate 80-input run completed 1,920 simulation windows. Planet dimmed and entered sleep. These checks leave physical animation stability, UART behavior and panel timing open.
+
 ## RC5 checks on Neon
 
 The linked ARM probe booted a disposable six-cart build with a private copy of a device save. It drove both directions on P2.0 and P2.1 through the dial hook and the Neon stock accumulator. Direct calls to the launcher and vault settings handlers verified ten moves in each list. Account data was synthetic. This checks the input path without reproducing human timing or natural navigation into both menus.
