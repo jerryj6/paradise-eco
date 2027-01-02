@@ -289,3 +289,11 @@ dialog h1 { font-size: 1.42rem }
 .extras .program-switch { grid-template-columns:minmax(0,1fr) 44px; border-top:1px solid var(--line); padding:11px 0 }
 .bank { padding:0 0 14px }
 .bank input { display:block; width:100%; margin:6px 0 }
+
+.local-files { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px }
+.local-files details { width: 100%; overflow-wrap: anywhere }
+#recovery-list > div { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px }
+#recovery-list button { max-width: 100%; white-space: normal }
+.connection-options { margin-block: 12px }
+.flash-opts p, #backup-status { margin: 5px 0 10px }
+.preflight-details { white-space: pre-wrap; overflow-wrap: anywhere }

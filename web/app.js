@@ -12,7 +12,6 @@
   const tauriInvoke = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   const ALL_LANGS = ['JP', 'EN', 'FR', 'DE', 'PT', 'ES', 'IT', 'ZH', 'KO'];
 
-  const verifyInput = document.getElementById('verify-backup');
   const maxButton = document.getElementById('btn-max-mods');
   const maxFlags = ['qolWakeFix', 'qolAutoSitter', 'qolDayPass', 'qolWakeShift',
     'qolNoPenalty', 'qolAlertVolume', 'qolTelemetryHud', 'qolTravelFreeze'];
@@ -24,8 +23,7 @@
     builtArtifact: null,
     preflightPlan: null,
     selectedSerialPort: null,
-    firstSavedBackups: new Map(),
-    liveBackups: new Map(), // unit_fingerprint -> { bytes, sha256, filename, edition_name, unit_fingerprint, savedToDisk }
+    liveBackups: new Map(), // unit_fingerprint -> { bytes, sha256, filename, edition_name, unit_fingerprint, recoveryLocation }
     profile: 'space_compactor',
     powerCore: false,
     fineUiEco: false,
@@ -129,8 +127,6 @@
     nativePortRow: document.getElementById('native-port-row'),
     portSelect: document.getElementById('serial-port-select'),
     btnRefreshPorts: document.getElementById('btn-refresh-ports'),
-    uartKeepSaves: document.getElementById('uart-keep-saves'),
-    uartOnlyChanged: document.getElementById('uart-only-changed'),
     uartPreflightBox: document.getElementById('uart-preflight-box'),
     uartPreflightDetails: document.getElementById('uart-preflight-details'),
     btnDownloadBackup: document.getElementById('btn-download-backup'),
@@ -144,7 +140,6 @@
     dialogRunFlash: document.getElementById('dialog-run-flash'),
     uartStepper: document.getElementById('uart-stepper'),
     step1: document.getElementById('step-1'),
-    step2: document.getElementById('step-2'),
     step3: document.getElementById('step-3'),
   };
 
@@ -229,10 +224,10 @@
     const matchesArtifact = p.candidate_sha256 === state.builtArtifact.outputSha256 || p.image_sha256 === state.builtArtifact.outputSha256;
     return Boolean(
       matchesArtifact &&
-      p.only_changed === el.uartOnlyChanged.checked &&
+      p.only_changed &&
       p.backup_sha256 &&
       bk &&
-      bk.savedToDisk === true &&
+      bk.recoveryLocation &&
       bk.sha256 === p.backup_sha256
     );
   }
@@ -273,65 +268,35 @@
     if (!canFlash) return;
     const plan = state.preflightPlan;
     const bk = currentUnitBackup();
-    const s1Done = Boolean(plan);
-    const s2Done = Boolean(plan && (bk && bk.savedToDisk && bk.sha256 === plan.backup_sha256));
-    const setCls = (node, stateName) => {
-      if (!node) return;
-      node.classList.toggle('done', stateName === 'done');
-      node.classList.toggle('active', stateName === 'active');
-    };
-    setCls(el.step1, s1Done ? 'done' : 'active');
-    setCls(el.step2, s2Done ? 'done' : (s1Done ? 'active' : ''));
-    setCls(el.step3, s2Done ? 'active' : '');
+    el.step1.classList.toggle('done', Boolean(plan));
+    el.step1.classList.toggle('active', !plan);
+    el.step3.classList.toggle('active', Boolean(bk?.recoveryLocation && plan));
   }
 
   function renderPreflightBox() {
     const plan = state.preflightPlan;
     const backup = currentUnitBackup();
-    const needsVerify = Boolean(state.flashDialog && plan && !isTauri && !(backup?.savedToDisk && backup?.sha256 === plan.backup_sha256));
-    document.getElementById('verify-row').hidden = !needsVerify;
-    if (needsVerify && backup) {
-      document.getElementById('verify-backup-label').textContent = `Select ${backup.filename} to verify this snapshot.`;
-    }
+    const reviewing = state.flashDialog && Boolean(plan);
+    el.dialogRunPreflight.hidden = !state.flashDialog || reviewing;
+    el.dialogRunFlash.hidden = !reviewing;
+    el.dialogRunFlash.textContent = plan?.sectors_to_write === 0 ? 'Finish on Tama' : 'Install update';
     el.btnDownloadBackup.hidden = !backup;
-    const original = backup && state.firstSavedBackups.get(backup.unit_fingerprint);
-    const referenceBackup = document.getElementById('reference-backup');
-    referenceBackup.hidden = !original || original.sha256 === backup.sha256;
-    referenceBackup.textContent = referenceBackup.hidden
-      ? '' : `Earlier verified backup · ${original.filename}`;
-    el.dialogRunFlash.textContent = plan?.sectors_to_write === 0 ? 'Finish on device' : 'Write verified update';
+    el.uartPreflightBox.hidden = !backup;
     updateUartStepper();
-    if (!plan) {
-      if (backup) {
-        const diskLabel = backup.savedToDisk ? 'Saved & verified on disk' : 'Captured in session';
-        el.uartPreflightBox.hidden = false;
-        el.uartPreflightDetails.textContent =
-          `Session backup:    ${backup.filename} (${diskLabel})\n` +
-          `Backup SHA-256:    ${backup.sha256}\n` +
-          `Next step:         Choose Prepare device update to review changes.`;
-      } else {
-        el.uartPreflightBox.hidden = true;
-        el.uartPreflightDetails.textContent = '';
-      }
-      return;
-    }
-    const ranges = plan.written_ranges.length
-      ? plan.written_ranges.map((r) => `${r.region} ${r.label}`).join(', ')
-      : 'None (device already matches candidate image)';
-    const bkStatus = backup?.savedToDisk && backup?.sha256 === plan.backup_sha256
-      ? 'Verified on disk'
-      : 'Awaiting Step 2 file confirmation';
-    const bkMode = plan.reused_backup ? ' (CRC-matched session backup, skipped re-dump)' : '';
-    el.uartPreflightBox.hidden = false;
-    el.uartPreflightDetails.textContent =
-      `Device:       ${plan.device.edition_name} (Wave ${plan.device.wave}, JEDEC 0x${(plan.device.jedec_id >>> 0).toString(16).toUpperCase()}, 16 MiB @ ${Number(plan.device.baud_rate).toLocaleString()} baud)\n` +
-      `Target SHA-256:    ${plan.image_sha256}\n` +
-      `Backup SHA-256:    ${plan.backup_sha256}${bkMode}\n` +
-      `Protected regions:  Boot/PRAM ${plan.protected_before.boot_pram_sha256.slice(0, 16)}… | DPD ${plan.protected_before.dpd_sha256.slice(0, 16)}… | Saves ${plan.protected_before.saves_sha256.slice(0, 16)}…\n` +
-      `Write plan:        ${plan.sectors_to_write} writable sector(s), ${plan.sectors_skipped} skipped, ${plan.protected_scheduled} protected scheduled\n` +
-      `Backup file:       ${bkStatus}\n` +
-      (plan.order ? `Changes:           ${plan.order.filter(off => off < 0x110000).length} code sectors, ${plan.order.filter(off => off >= 0x111000).length} asset sectors\n` : '') +
-      `Target ranges:     ${ranges}`;
+    if (!backup) return;
+    document.getElementById('update-summary').textContent = reviewing
+      ? (plan.sectors_to_write ? `${plan.sectors_to_write.toLocaleString()} sectors to update` : 'Your Tama already has this update')
+      : 'Recovery copy';
+    el.btnDownloadBackup.textContent = backup.recoveryLocation ? 'Download recovery copy' : 'Save recovery copy';
+    document.getElementById('update-settings').textContent = reviewing ? document.getElementById('selected-options').textContent.trim() : '';
+    document.getElementById('backup-status').textContent = backup.recoveryLocation
+      ? `Full recovery copy saved ${backup.recoveryLocation}.`
+      : 'Save the recovery copy to enable installation.';
+    el.uartPreflightDetails.textContent = [backup.filename, `Backup SHA-256  ${backup.sha256}`, ...(reviewing ? [
+      `${plan.device.edition_name} · ${Number(plan.device.baud_rate).toLocaleString()} baud`,
+      `Device save SHA-256  ${plan.protected_before.saves_sha256}`,
+      `Target SHA-256  ${plan.image_sha256}`,
+    ] : [])].join('\n');
   }
 
   function refreshImpactStats(opts) {
@@ -744,6 +709,106 @@
   /* ---- ROM Loading & Inspection ---- */
   const upgrade = document.getElementById('upgrade');
   const saveSource = document.getElementById('save-source');
+  const rememberRom = document.getElementById('remember-rom');
+  const forgetRom = document.getElementById('forget-rom');
+  const useRemembered = document.getElementById('use-remembered');
+  let rememberedRom;
+  let originalSource;
+  let storage;
+
+  function studioFiles(mode, operation) {
+    storage ??= new Promise((resolve, reject) => {
+      const open = indexedDB.open('paradise-eco-studio', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('files');
+      open.onsuccess = () => {
+        open.result.onversionchange = () => { open.result.close(); storage = null; };
+        resolve(open.result);
+      };
+      open.onerror = () => reject(open.error);
+    });
+    return storage.then(db => new Promise((resolve, reject) => {
+      const tx = db.transaction('files', mode);
+      const request = operation(tx.objectStore('files'));
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error);
+    }));
+  }
+
+  function renderRememberedRom() {
+    rememberRom.hidden = !originalSource || originalSource.sha256 === rememberedRom?.sha256;
+    forgetRom.hidden = !rememberedRom;
+    useRemembered.hidden = !rememberedRom || originalSource?.sha256 === rememberedRom.sha256;
+    if (rememberedRom) useRemembered.textContent = `Use ${rememberedRom.name}`;
+  }
+
+  async function refreshRecoveryList() {
+    const list = document.getElementById('recovery-list');
+    const keys = await studioFiles('readonly', store => store.getAllKeys(IDBKeyRange.bound('backup:', 'backup;')));
+    list.replaceChildren();
+    for (const key of keys.reverse()) {
+      const row = document.createElement('div');
+      const name = key.slice('backup:'.length);
+      const download = document.createElement('button');
+      download.type = 'button';
+      download.className = 'mini-chip';
+      download.textContent = name;
+      download.onclick = async () => {
+        try {
+          const saved = await studioFiles('readonly', store => store.get(key));
+          if (!saved || await window.ParadiseEcoFlash.sha256Hex(saved.bytes) !== saved.sha256)
+            throw new Error('This recovery copy failed its integrity check.');
+          await savePatchedRom(saved.bytes, name);
+        } catch (error) { setStatus(error.message, 'error'); }
+      };
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'mini-chip';
+      remove.textContent = 'Remove local copy';
+      remove.onclick = async () => {
+        if (!window.confirm(`Remove the Studio copy of ${name}?`)) return;
+        try {
+          await studioFiles('readwrite', store => store.delete(key));
+          for (const b of state.liveBackups.values()) if (b.filename === name && b.recoveryLocation === 'in Studio') b.recoveryLocation = null;
+          await refreshRecoveryList();
+          refreshUI();
+        } catch (error) { setStatus(error.message, 'error'); }
+      };
+      row.append(download, remove);
+      list.append(row);
+    }
+    document.getElementById('recovery-files').hidden = !keys.length;
+  }
+
+  async function openRememberedRom() {
+    if (state.uartBusy || !rememberedRom) return;
+    await loadRomBytes(rememberedRom.bytes, rememberedRom.name);
+  }
+
+  rememberRom.onclick = async () => {
+    const entry = originalSource;
+    if (!entry) return;
+    rememberRom.disabled = forgetRom.disabled = true;
+    try {
+      await studioFiles('readwrite', store => store.put(entry, 'original'));
+      rememberedRom = entry;
+      setStatus(`Studio will reopen ${entry.name} on this computer.`, 'success');
+    } catch (error) {
+      setStatus('Studio could not remember the original file. ' + error.message, 'error');
+    } finally {
+      rememberRom.disabled = forgetRom.disabled = false;
+      renderRememberedRom();
+    }
+  };
+  forgetRom.onclick = async () => {
+    try {
+      await studioFiles('readwrite', store => store.delete('original'));
+      rememberedRom = null;
+      renderRememberedRom();
+      setStatus('Studio removed the remembered original.');
+    } catch (error) { setStatus(error.message, 'error'); }
+  };
+  useRemembered.onclick = openRememberedRom;
+
   const stockFile = document.getElementById('stock-file');
   const chooseStock = document.getElementById('choose-stock');
   chooseStock.onclick = () => stockFile.click();
@@ -759,7 +824,7 @@
       const base = await window.ParadiseEcoEngine.inspectRom(stock);
       if (token !== state.analyzerToken || state.uartBusy) return;
       const copy = window.ParadiseEcoEngine.withBackupSave(stock, base, state.romBytes, state.inspection);
-      await loadRomBytes(copy, file.name, state.romName);
+      await loadRomBytes(copy, file.name, state.romName, {bytes: stock, name: file.name, sha256: base.sha256});
     } catch (error) {
       if (token === state.analyzerToken) setStatus(error.message, 'error');
     } finally {
@@ -767,13 +832,15 @@
     }
   };
 
-  async function loadRomBytes(readBytes, name, backupName) {
+  async function loadRomBytes(readBytes, name, backupName, original = null) {
     if (state.uartBusy && typeof readBytes === 'function') return;
     upgrade.hidden = true;
     saveSource.textContent = 'Studio keeps your original files and the save on your Tama.';
     const token = ++state.analyzerToken;
     state.romBytes = null;
     state.romName = '';
+    originalSource = null;
+    renderRememberedRom();
     resetDropzoneUi();
     state.romUnitFingerprint = null;
     state.inspection = null;
@@ -824,13 +891,27 @@
       el.waveTag.classList.toggle('ok', !insp.already_patched);
 
       if (insp.already_patched) {
+        if (rememberedRom && insp.wave !== 'MyLab') {
+          try {
+            const base = await window.ParadiseEcoEngine.inspectRom(rememberedRom.bytes);
+            if (token !== state.analyzerToken) return;
+            const copy = window.ParadiseEcoEngine.withBackupSave(rememberedRom.bytes, base, bytes, insp);
+            await loadRomBytes(copy, rememberedRom.name, name, rememberedRom);
+            return;
+          } catch {
+            // A different unit needs its own original.
+          }
+        }
         upgrade.hidden = insp.wave === 'MyLab';
         setStatus(upgrade.hidden ? 'Open an original MyLab file. Studio cannot rebuild a modified MyLab image.' : 'Studio needs the original firmware to rebuild this backup.');
         refreshUI();
         return;
       } else {
-        saveSource.textContent = `The new file uses the save from ${backupName || name}. ` +
-          (insp.wave === 'MyLab' ? 'MyLab supports file export only.' : 'A device update keeps the current save on your Tama.');
+        originalSource = original || {bytes, name, sha256: insp.sha256};
+        renderRememberedRom();
+        saveSource.textContent = `A firmware export includes the save from ${backupName || name}. ` +
+          (insp.wave === 'MyLab' ? 'MyLab supports file export only.' :
+            'Update Tama keeps the progress currently on your device, including when you update an existing Eco installation.');
         setStatus('Choose your settings, then save a copy or prepare an update.');
       }
       refreshUI();
@@ -957,6 +1038,7 @@
   /* ---- UART Modal & Progress Handling ---- */
   const speedSelect = document.getElementById('uart-speed');
   const linkStats = document.getElementById('uart-stats');
+  const chooseAdapter = document.getElementById('choose-adapter');
   const maxBaud = () => Number(speedSelect.value);
   function connectBrowser(port) {
     return window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port, maxBaud(), stats => {
@@ -1003,6 +1085,7 @@
   function setUartBusy(busy) {
     state.uartBusy = busy;
     speedSelect.disabled = busy;
+    chooseAdapter.disabled = busy;
     if (busy) linkStats.textContent = '';
     el.uartDialog.setAttribute('closedby', busy ? 'none' : 'any');
     for (const button of el.uartDialog.querySelectorAll('form[method="dialog"] button')) {
@@ -1013,12 +1096,7 @@
     el.dialogRunFlash.disabled = busy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
     el.btnRefreshPorts.disabled = busy;
     el.portSelect.disabled = busy;
-    el.uartOnlyChanged.disabled = true;
-    verifyInput.disabled = busy;
     el.btnDownloadBackup.disabled = busy;
-    // Keep Saves is ALWAYS locked ON in Studio
-    el.uartKeepSaves.checked = true;
-    el.uartKeepSaves.disabled = true;
   }
 
   function openUartDialog(focusFlash) {
@@ -1028,12 +1106,12 @@
     el.dialogRunDump.hidden = focusFlash;
     el.dialogRunPreflight.hidden = el.dialogRunFlash.hidden = !focusFlash;
     document.getElementById('flash-options-box').hidden = !focusFlash;
+    document.getElementById('wiring-guide').open = !hasValidPreflightForCurrentBuild();
     document.getElementById('connection-next').textContent = focusFlash
-      ? 'Select Back up and check. Review the changes before writing.'
+      ? 'Select Check device. Studio will prepare the update and show what will change.'
       : 'Select Read 16 MiB to copy the device into Studio. This leaves the device storage unchanged.';
     el.uartProgressWrap.hidden = true;
-    el.uartKeepSaves.checked = true;
-    el.uartKeepSaves.disabled = true;
+    document.getElementById('uart-dialog-title').textContent = focusFlash ? 'Update your Tama' : 'Connect your Tama';
     setUartLog(state.inspection?.wave === 'MyLab' ? 'Direct MyLab flashing is disabled in Studio.' : '');
     renderPreflightBox();
     el.dialogRunPreflight.disabled = state.uartBusy || !canFlashInStudio();
@@ -1053,7 +1131,7 @@
     }
   }
 
-  async function recordLiveBackup(bytes, edName, savedToDisk = false) {
+  async function recordLiveBackup(bytes, edName) {
     const bpSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0, 0x11000));
     const dpdSha = await window.ParadiseEcoFlash.sha256Hex(bytes.subarray(0x110000, 0x111000));
     const fullSha = await window.ParadiseEcoFlash.sha256Hex(bytes);
@@ -1061,18 +1139,20 @@
     const current = state.liveBackups.get(fp);
     if (current?.sha256 === fullSha) return current;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const kind = state.firstSavedBackups.has(fp) ? 'DeviceSnapshot' : 'PreFlashBackup';
-    const filename = `Paradise_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_${kind}_${stamp}_${fullSha.slice(0, 8)}.bin`;
-    const entry = { bytes, sha256: fullSha, filename, edition_name: edName, unit_fingerprint: fp, savedToDisk: Boolean(savedToDisk) };
+    const filename = `Paradise_Recovery_${stamp}_${edName.replace(/[^A-Za-z0-9]+/g, '_')}_${fullSha.slice(0, 12)}.bin`;
+    const entry = { bytes, sha256: fullSha, filename, edition_name: edName, unit_fingerprint: fp, recoveryLocation: null };
     state.liveBackups.set(fp, entry);
     return entry;
   }
 
-  function rememberVerifiedBackup(backup) {
-    if (!state.firstSavedBackups.has(backup.unit_fingerprint)) {
-      const { sha256, filename } = backup;
-      state.firstSavedBackups.set(backup.unit_fingerprint, { sha256, filename });
-    }
+  async function storeRecoveryCopy(backup) {
+    const key = 'backup:' + backup.filename;
+    await studioFiles('readwrite', store => store.put({bytes: backup.bytes, sha256: backup.sha256}, key));
+    const verified = await studioFiles('readonly', store => store.get(key));
+    if (await window.ParadiseEcoFlash.sha256Hex(verified.bytes) !== backup.sha256)
+      throw new Error('Recovery copy failed verification.');
+    backup.recoveryLocation = 'in Studio';
+    refreshRecoveryList().catch(() => {});
   }
 
   async function runUartDump() {
@@ -1088,7 +1168,7 @@
         romBytes = new Uint8Array(res.rom);
         edName = res.device.edition_name;
       } else {
-        const port = await window.ParadiseEcoFlash.requestWebSerialPort();
+        const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
         state.selectedSerialPort = port;
         let dev;
         try {
@@ -1104,9 +1184,16 @@
           await dev.close();
         }
       }
-      const bk = await recordLiveBackup(romBytes, edName, false);
-      setUartLog(`Studio read 16 MiB from ${edName}.`, 'success');
+      const bk = await recordLiveBackup(romBytes, edName);
+      let savedLocally = true;
+      try {
+        await storeRecoveryCopy(bk);
+      } catch {
+        savedLocally = false;
+        await savePatchedRom(bk.bytes, bk.filename);
+      }
       await loadRomBytes(romBytes, bk.filename);
+      if (!savedLocally) setStatus('Studio could not store the read locally. Check that you saved the downloaded copy.', 'warning');
       if (el.uartDialog.open) el.uartDialog.close('dumped');
     } catch (err) {
       setUartLog(`Studio could not read the device. ${err.message || err}`, 'error');
@@ -1128,9 +1215,7 @@
       }
       if (!hasValidBuiltArtifact()) throw new Error('Studio could not build this firmware. Check the build error and try again.');
       const artifact = state.builtArtifact;
-      const onlyChanged = el.uartOnlyChanged.checked;
       state.preflightPlan = null;
-      verifyInput.value = '';
       renderPreflightBox();
       let plan;
       let capturedBackupBytes = null;
@@ -1142,7 +1227,7 @@
           port, maxBaud: maxBaud(),
           rom: Array.from(artifact.patchedBytes),
           opts: {
-            only_changed: onlyChanged,
+            only_changed: true,
             keep_saves: true,
             verify_after: true,
             expected_image_sha256: artifact.outputSha256,
@@ -1151,7 +1236,7 @@
         plan = res.plan;
         if (res.backup_bytes) capturedBackupBytes = new Uint8Array(res.backup_bytes);
       } else {
-        setUartLog('Studio is connecting to your Tama for backup.');
+        setUartLog('Checking the connected Tama…');
         let dev;
         try {
           dev = await connectBrowser(browserPort);
@@ -1163,9 +1248,9 @@
           const existingBk = state.romUnitFingerprint ? state.liveBackups.get(state.romUnitFingerprint) : null;
           plan = await dev.preflight(artifact.patchedBytes, {
             source: state.romBytes,
-            knownBackup: existingBk?.bytes || null,
+            knownBackup: existingBk?.bytes || state.romBytes,
             studio: true,
-            only_changed: onlyChanged,
+            only_changed: true,
             keep_saves: true,
           }, updateUartProgress, undefined);
           capturedBackupBytes = plan.backup_bytes || null;
@@ -1174,47 +1259,43 @@
         }
       }
 
-      let unitBk = state.liveBackups.get(plan.unit_fingerprint) || null;
-      const alreadyVerifiedSameBackup = Boolean(unitBk && unitBk.sha256 === plan.backup_sha256 && unitBk.savedToDisk);
-      if (capturedBackupBytes && !alreadyVerifiedSameBackup) {
-        unitBk = await recordLiveBackup(capturedBackupBytes, plan.device.edition_name, false);
+      const backup = capturedBackupBytes
+        ? await recordLiveBackup(capturedBackupBytes, plan.device.edition_name)
+        : currentUnitBackup();
+      if (!backup || backup.sha256 !== plan.backup_sha256) {
+        throw new Error('The device snapshot did not match its check. Check the device again.');
       }
-      if (!unitBk || unitBk.sha256 !== plan.backup_sha256) {
-        throw new Error('Verified 16 MiB pre-flash backup missing for this device. Re-run Preflight.');
-      }
-      if (!unitBk.savedToDisk) {
-        setUartLog('Studio is saving the 16 MiB backup.');
-        const savedOk = await savePatchedRom(unitBk.bytes, unitBk.filename);
-        if (!savedOk) {
-          throw new Error('You canceled the backup. Save a full backup before writing firmware.');
-        }
-        unitBk.savedToDisk = isTauri;
-        if (unitBk.savedToDisk) rememberVerifiedBackup(unitBk);
-      }
-
       state.preflightPlan = plan;
-      renderPreflightBox();
-      if (plan.sectors_to_write === 0) {
-        setUartLog('Your Tama already matches this file. ' + (unitBk.savedToDisk
-          ? 'Choose Finish on device to exit the flash session without writing.'
-          : 'Confirm your backup to enable Finish on device.'), 'success');
-        return;
+      document.getElementById('wiring-guide').open = false;
+      document.getElementById('connection-next').textContent = '';
+      if (!backup.recoveryLocation) {
+        try {
+          await storeRecoveryCopy(backup);
+        } catch {
+          setUartLog('Studio could not store the recovery copy here. Use Save recovery copy to continue.', 'warning');
+          renderPreflightBox();
+          return;
+        }
       }
-      const counts = `Studio will write ${plan.sectors_to_write} sectors at ${Number(plan.device.baud_rate).toLocaleString()} baud. `;
-      setUartLog(counts + (unitBk.savedToDisk ? 'Review the changes before writing.' : 'Select your downloaded backup to verify it.'));
+      renderPreflightBox();
+      setUartLog(plan.sectors_to_write
+        ? 'Ready to install. The update keeps your current progress.'
+        : 'Choose Finish on Tama to leave the flash tool without writing.', 'success');
     } catch (err) {
       state.preflightPlan = null;
       renderPreflightBox();
       setUartLog(`Studio stopped before writing. ${err.message || err}`, 'error');
     } finally {
+      el.uartProgressWrap.hidden = true;
       setUartBusy(false);
+      if (!el.dialogRunFlash.disabled) el.dialogRunFlash.focus();
     }
   }
 
   async function runUartFlash() {
     if (state.uartBusy || !canFlashInStudio()) return;
     if (!hasValidPreflightForCurrentBuild()) {
-      setUartLog('Studio needs a new backup check. Run "1. Back up and check" first.', 'error');
+      setUartLog('Choose Check device to prepare a fresh update.', 'error');
       return;
     }
     setUartBusy(true);
@@ -1222,11 +1303,11 @@
       const artifact = state.builtArtifact;
       const plan = state.preflightPlan;
       const backup = state.liveBackups.get(plan.unit_fingerprint);
-      if (!backup || !backup.savedToDisk) {
-        throw new Error('Verified on-disk 16 MiB pre-flash backup missing for this device. Re-run Preflight.');
+      if (!backup || !backup.recoveryLocation) {
+        throw new Error('Save the current recovery copy before installing.');
       }
 
-      setUartLog('Connecting to Paradise to execute verified write plan...');
+      setUartLog('Checking the live device before installation…');
       let report;
       if (isTauri) {
         const port = el.portSelect.value;
@@ -1259,7 +1340,7 @@
             only_changed: plan.only_changed,
             keep_saves: true,
             verify_after: true,
-            diskBackup: new Uint8Array(await backup.diskFile.arrayBuffer()),
+            snapshot: backup.bytes,
             plan,
           }, updateUartProgress, undefined);
         } finally {
@@ -1268,8 +1349,8 @@
       }
       const secs = (report.elapsed_ms / 1000).toFixed(1);
       const summary = report.sectors_written
-        ? `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. All protected regions matched. `
-        : 'Your Tama already matches this update. Studio verified the protected data. ';
+        ? `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. Your current save matched byte for byte. `
+        : 'Your Tama already matches this update. Your current save matched. ';
       const finished = report.finalization === 'acknowledged';
       const detail = report.finalization === 'rejected' ? 'The device rejected the finish command.' : 'Studio could not confirm the finish command.';
       const result = summary + (finished
@@ -1302,11 +1383,6 @@
         event.returnValue = true;
       }
     });
-    if (isTauri) {
-      el.dialogRunFlash.textContent = '2. Write firmware';
-      el.step2.hidden = true;
-      el.step3.querySelector('.step-num').textContent = '2';
-    }
     // Runtime badge
     el.runtimeBadge.textContent = 'Connection help';
 
@@ -1595,6 +1671,23 @@
       refreshUI();
     });
 
+    chooseAdapter.hidden = isTauri || !window.ParadiseEcoFlash.isSupported();
+    chooseAdapter.onclick = async () => {
+      if (state.uartBusy) return;
+      setUartBusy(true);
+      try {
+        state.selectedSerialPort = await window.ParadiseEcoFlash.requestWebSerialPort();
+        window.ParadiseEcoFlash.resetSessionBaud();
+        state.preflightPlan = null;
+        setUartLog('Adapter selected. Check the connected device.');
+      } catch (error) {
+        if (error.name !== 'NotFoundError') setUartLog(error.message, 'error');
+      } finally {
+        renderPreflightBox();
+        setUartBusy(false);
+      }
+    };
+
     speedSelect.addEventListener('change', () => {
       window.ParadiseEcoFlash?.resetSessionBaud?.();
       linkStats.textContent = '';
@@ -1624,52 +1717,32 @@
       el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
     });
 
-    el.uartOnlyChanged.addEventListener('change', () => {
-      state.preflightPlan = null;
-      renderPreflightBox();
-      el.dialogRunFlash.disabled = state.uartBusy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
-    });
-
-    verifyInput.addEventListener('change', async () => {
-      const plan = state.preflightPlan;
-      const bk = currentUnitBackup();
-      const file = verifyInput.files[0];
-      if (!plan || !bk || state.uartBusy) return;
-      bk.savedToDisk = false;
-      bk.diskFile = null;
+    el.btnDownloadBackup.addEventListener('click', async () => {
+      const backup = currentUnitBackup();
+      if (!backup || state.uartBusy) return;
       setUartBusy(true);
       try {
-        if (!file || file.size !== bk.bytes.length ||
-            await window.ParadiseEcoFlash.sha256Hex(new Uint8Array(await file.arrayBuffer())) !== plan.backup_sha256)
-          throw new Error(`File does not match the current snapshot. Select ${bk.filename}.`);
-        if (state.preflightPlan !== plan) throw new Error('Run preflight again.');
-        bk.savedToDisk = true;
-        bk.diskFile = file;
-        rememberVerifiedBackup(bk);
-        setUartLog('The backup matches. Review the changes before writing.', 'success');
-      } catch (err) {
-        setUartLog(err.message, 'error');
+        if (backup.recoveryLocation || isTauri) {
+          const saved = await savePatchedRom(backup.bytes, backup.filename);
+          if (saved && isTauri) backup.recoveryLocation = 'to your computer';
+        } else if ('showSaveFilePicker' in window) {
+          const handle = await window.showSaveFilePicker({suggestedName: backup.filename});
+          const writer = await handle.createWritable();
+          await writer.write(backup.bytes);
+          await writer.close();
+          const saved = await handle.getFile();
+          if (await window.ParadiseEcoFlash.sha256Hex(new Uint8Array(await saved.arrayBuffer())) !== backup.sha256)
+            throw new Error('The saved recovery file did not match.');
+          backup.recoveryLocation = 'to your computer';
+        } else {
+          throw new Error('Storage is unavailable here. Open Studio in a regular Chrome or Edge window, or use the desktop app.');
+        }
+        if (backup.recoveryLocation && state.preflightPlan) setUartLog('Recovery copy saved. Ready to install.', 'success');
+      } catch (error) {
+        if (error.name !== 'AbortError') setUartLog(error.message, 'error');
       } finally {
-        verifyInput.value = '';
         renderPreflightBox();
         setUartBusy(false);
-      }
-    });
-
-    el.btnDownloadBackup.addEventListener('click', async () => {
-      const bk = currentUnitBackup();
-      if (bk) {
-        try {
-          const savedOk = await savePatchedRom(bk.bytes, bk.filename);
-          if (savedOk && isTauri) {
-            bk.savedToDisk = true;
-            rememberVerifiedBackup(bk);
-            refreshUI();
-          }
-          renderPreflightBox();
-        } catch (error) {
-          setUartLog(error.message || String(error), 'error');
-        }
       }
     });
 
@@ -1956,4 +2029,11 @@
   bindEvents();
   syncLangChips();
   refreshUI();
+  studioFiles('readonly', store => store.get('original')).then(async entry => {
+    if (!entry || await window.ParadiseEcoFlash.sha256Hex(entry.bytes) !== entry.sha256) return;
+    rememberedRom = entry;
+    renderRememberedRom();
+    if (!state.analyzerToken) await openRememberedRom();
+  }).catch(() => {});
+  refreshRecoveryList().catch(() => {});
 })();

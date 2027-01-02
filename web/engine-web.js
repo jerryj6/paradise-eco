@@ -255,7 +255,7 @@
       return cachedPayload;
     }
     let lastIntegrityErr = null;
-    for (const url of ['./assets/eco_payload.bin?v=1.9.0-rc.6', '../firmware/eco_payload.bin', './eco_payload.bin']) {
+    for (const url of ['./assets/eco_payload.bin?v=2.0.0', '../firmware/eco_payload.bin', './eco_payload.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {

@@ -96,6 +96,7 @@ function makeMockIo(initialFlash, faults = {}) {
       if (type === CMD_READ) {
         stats.readCalls++;
         const len = u32(pl, 0);
+        if (faults.preflightReadStall && off === 0) return;
         if (faults.stalled && off === 0xcb000 && stats.writtenAddrs.includes(off)) return;
         if (faults.interruptReadback && stats.writtenAddrs.includes(off)) return;
         if (faults.retryReadback && stats.writtenAddrs.includes(off)) {
@@ -226,9 +227,9 @@ async function device(b,f={}){
 for(const base of [live,target]){
  const {dev,io}=await device(base);
  const plan=await dev.preflight(target,{source:base});
- const options={plan,diskBackup:base};
- await assert.rejects(dev.flash(target,{plan}),/disk backup/);
- await assert.rejects(dev.flash(target,{plan,diskBackup:new Uint8Array(32)}),/Backup file/);
+ const options={plan,snapshot:base};
+ await assert.rejects(dev.flash(target,{plan}),/recovery snapshot/);
+ await assert.rejects(dev.flash(target,{plan,snapshot:new Uint8Array(32)}),/Backup snapshot/);
  for(const i of [0x12000,0xd29010,0x111035,0,0x110010]){
   io.flashMem[i]^=1;
   await assert.rejects(dev.flash(target,options),/contents changed/);
@@ -251,7 +252,7 @@ for(const fault of ['timeoutAfterCommit','timeoutWithoutCommit','badAckStatus','
   const put=dev.putSector.bind(dev);
   dev.putSector=async(...a)=>{await put(...a);io.flashMem[a[0]+150]^=1;};
  }
- const result=dev.flash(target,{plan,diskBackup:live});
+ const result=dev.flash(target,{plan,snapshot:live});
  if(fault.startsWith('timeout')){
   assert((await result).write_verified);assert.equal(Buffer.compare(io.flashMem,target),0);
   assert.equal(io.stats.writeCommitCalls,Number(fault==='timeoutWithoutCommit'));
@@ -272,13 +273,13 @@ for(let k=0;k<fixedPlan.order.length;k++){
    await put(...args);
    if(args[0]===fixedPlan.order[k])io.flashMem.fill(255,args[0],args[0]+4096);
  };
- await assert.rejects(dev.flash(target,{plan:fixedPlan,diskBackup:live}),/Immediate readback mismatch/);
+ await assert.rejects(dev.flash(target,{plan:fixedPlan,snapshot:live}),/Immediate readback mismatch/);
  assert.equal(io.stats.writtenAddrs.length,k+1);
  assert(io.stats.writtenAddrs.every((x,i)=>fixedPlan.order[i]===x));
 }
 console.log('PASS erased readback at every write position, no further writes');
 const {dev:wrong,io:wrongIo}=await device(live);
-await assert.rejects(wrong.flash(target,{plan:{...fixedPlan,order:[...fixedPlan.order].reverse()},diskBackup:live}),/order changed/);
+await assert.rejects(wrong.flash(target,{plan:{...fixedPlan,order:[...fixedPlan.order].reverse()},snapshot:live}),/order changed/);
 assert.equal(wrongIo.stats.writeSectorCalls,0);
 
 const {dev,io}=await device(live);
@@ -301,10 +302,19 @@ await assert.rejects(dev.preflight(target,{source:diffDpdSource}),/Boot\/PRAM or
   const targetWithBlankVault = target.slice();
   targetWithBlankVault.fill(0xFF, 0xD20000, 0xD21000);
   const { dev: upDev, io: upIo } = await device(liveWithNewerSave);
-  const upPlan = await upDev.preflight(targetWithBlankVault, { source: live, knownBackup: liveWithNewerSave });
-  assert.equal(upPlan.reused_backup, true, 'knownBackup matching live CRC should skip re-dump');
+  const matching = await upDev.preflight(targetWithBlankVault, { source: live, knownBackup: liveWithNewerSave });
+  assert.equal(matching.reused_backup, true, 'unchanged snapshot should skip the full dump');
+  const upPlan = await upDev.preflight(targetWithBlankVault, {source: live, knownBackup: live});
+  const oldVault = targetWithBlankVault.slice();
+  oldVault.set(new TextEncoder().encode('T2FA'), 0xD20000);
+  const oldPlan = await upDev.preflight(oldVault, {source: live, knownBackup: liveWithNewerSave});
+  assert.equal(oldPlan.order.includes(0xd20000), false);
+  oldVault[0xd20000] = 1;
+  await assert.rejects(upDev.preflight(oldVault,{source: live, knownBackup: liveWithNewerSave}), /overlaps the device’s 2FA vault/);
+  assert.equal(upPlan.reused_backup, false);
+  assert.deepEqual(upPlan.backup_bytes, liveWithNewerSave, 'refresh changed blocks including the device save');
   assert.equal(upPlan.order.includes(0xD20000), false, 'existing live 2FA vault must NOT be erased when candidate leaves 0xD20000 blank');
-  const upRes = await upDev.flash(targetWithBlankVault, { plan: upPlan, diskBackup: liveWithNewerSave });
+  const upRes = await upDev.flash(targetWithBlankVault, { plan: upPlan, snapshot: liveWithNewerSave });
   assert(upRes.write_verified);
   assert.equal(upRes.verified_blocks, 256);
   assert.equal(upIo.flashMem[0xD29010], liveWithNewerSave[0xD29010], 'newer live save byte must remain untouched');
@@ -317,7 +327,7 @@ for (const addr of [0,0x110000,0xd29000]) {
   assert.throws(()=>flash.planSectors(live,bad),/must match/);
 }
 assert.equal(io.stats.writeSectorCalls,0);
-assert((await dev.flash(target,{plan:fixedPlan,diskBackup:live})).write_verified);
+assert((await dev.flash(target,{plan:fixedPlan,snapshot:live})).write_verified);
 assert.deepEqual(io.flashMem,target);
 assert.deepEqual(io.stats.writtenAddrs.slice(0,4),[0xb7000,0xb8000,0xb9000,0xba000]);
 // Regression: Link.parse accepts real hardware session=0 replies and rejects mismatched non-zero sessions.
@@ -342,7 +352,7 @@ console.log('PASS backup, protected ranges, dependency order, session=0 hardware
 {
   const {dev,io} = await device(live, { retryReadback: true, lostFinish: true });
   const plan = await dev.preflight(target, {source: live});
-  const report = await dev.flash(target, {plan, diskBackup: live});
+  const report = await dev.flash(target, {plan, snapshot: live});
   assert.equal(dev.stats.readFailures, 2);
   assert.equal(dev.stats.recoveredReads, 1);
   assert.equal(dev.stats.completedWrites, plan.order.length);
@@ -356,7 +366,7 @@ console.log('PASS backup, protected ranges, dependency order, session=0 hardware
 {
   const {dev,io} = await device(live, { finishStatus: 7 });
   const plan = await dev.preflight(target, {source: live});
-  const report = await dev.flash(target, {plan, diskBackup: live});
+  const report = await dev.flash(target, {plan, snapshot: live});
   assert.equal(report.finalization, 'rejected');
   assert.match(report.finalization_detail, /status 7/);
   assert.equal(report.write_verified, true);
@@ -366,14 +376,14 @@ console.log('PASS backup, protected ranges, dependency order, session=0 hardware
 {
   const {dev,io} = await device(live, { interruptReadback: true });
   const plan = await dev.preflight(target, {source: live});
-  await assert.rejects(dev.flash(target, {plan, diskBackup: live}), /Flash read error/);
+  await assert.rejects(dev.flash(target, {plan, snapshot: live}), /Flash read error/);
   assert.deepEqual(io.stats.writtenAddrs, plan.order.slice(0, 1));
   const partial = io.flashMem.slice();
   partial[0xd29010] ^= 0x61;
   const resumed = await device(partial);
   const fresh = await resumed.dev.preflight(target, {source: live, knownBackup: live});
   assert.deepEqual(fresh.order, plan.order.slice(1));
-  const report = await resumed.dev.flash(target, {plan: fresh, diskBackup: partial});
+  const report = await resumed.dev.flash(target, {plan: fresh, snapshot: partial});
   assert.equal(report.finalization, 'acknowledged');
   assert.deepEqual(resumed.io.stats.writtenAddrs, plan.order.slice(1));
   assert.deepEqual(resumed.io.flashMem.subarray(0xd29000), partial.subarray(0xd29000));
@@ -416,7 +426,7 @@ for (const changed of [false,true]) {
     faults.stalled = false;
     if (changed) io.flashMem[0xd29001] ^= 1;
   };
-  const run = dev.flash(image,{plan,diskBackup:live});
+  const run = dev.flash(image,{plan,snapshot:live});
   if (changed) {
     await assert.rejects(run,/Interrupted image differs/);
     assert.deepEqual(io.stats.writtenAddrs,plan.order.slice(0,plan.order.indexOf(0xcb000)+1));
@@ -429,3 +439,37 @@ for (const changed of [false,true]) {
   assert.equal(io.deviceBaud,460800);
 }
 console.log('PASS 0xCB000 stall, same-port reopen, 460800 fallback, no repeated writes, stop on changed save');
+
+{
+  flash.resetSessionBaud();
+  const faults = {};
+  const {dev, io} = await device(live, faults);
+  await flash.configureSpeed(dev, 2000000);
+  const image = target.slice();
+  image[0xcb000] ^= 1;
+  const plan = await dev.preflight(image, {knownBackup: live});
+  io.reopen = async () => { faults.stalled = false; };
+  const report = await dev.flash(image, {plan, snapshot: live}, progress => {
+    if (progress.phase === 'write' && progress.done === progress.total) faults.stalled = true;
+  });
+  assert.equal(report.write_verified, true);
+  assert.equal(report.verified_written_sectors, plan.order.length);
+  assert.deepEqual(io.stats.writtenAddrs, plan.order);
+  assert.equal(dev.stats.reopens, 1);
+  assert.equal(io.deviceBaud, 460800);
+  console.log('PASS final verification resumes at compatibility speed without issuing another write');
+}
+
+{
+  flash.resetSessionBaud();
+  const faults = {preflightReadStall:true};
+  const {dev, io} = await device(live, faults);
+  await flash.configureSpeed(dev, 2000000);
+  io.reopen = async () => { faults.preflightReadStall = false; };
+  const plan = await dev.preflight(target, {knownBackup: live});
+  assert.deepEqual(plan.backup_bytes, live);
+  assert.equal(dev.stats.reopens, 1);
+  assert.equal(io.deviceBaud, 460800);
+  assert.equal(io.stats.writeSectorCalls, 0);
+  console.log('PASS device check recovers a stalled read before writing');
+}

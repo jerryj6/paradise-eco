@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use paradise_core::uart::{
     list_serial_ports, DeviceInfo, ParadiseDevice,
@@ -14,6 +14,9 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 #[derive(Default)]
 struct UartBusy(Arc<AtomicBool>);
+
+#[derive(Default)]
+struct UartSnapshot(Mutex<Option<Vec<u8>>>);
 
 struct UartOperation(Arc<AtomicBool>);
 
@@ -143,6 +146,7 @@ async fn uart_preflight_rom(
                 emit_uart_progress(&app, &p)
             })
             .map_err(|e| e.to_string())?;
+        *app.state::<UartSnapshot>().0.lock().map_err(|e| e.to_string())? = backup_bytes.clone();
         Ok(PreflightResult { plan, backup_bytes })
     })
     .await
@@ -162,7 +166,9 @@ async fn uart_flash_rom(
         let _operation = operation;
         let cancel = AtomicBool::new(false);
         let mut dev = connect_studio(&app, &port, max_baud, &cancel)?;
-        dev.flash_in_mode(&rom, opts, FlashMode::Studio, &cancel, |p| {
+        let snapshot = app.state::<UartSnapshot>().0.lock().map_err(|e| e.to_string())?.take();
+        let snapshot = snapshot.as_deref().ok_or("Choose Check device before installing.")?;
+        dev.flash_with_snapshot(&rom, opts, FlashMode::Studio, Some(snapshot), &cancel, |p| {
             emit_uart_progress(&app, &p)
         })
         .map_err(|e| e.to_string())
@@ -174,6 +180,7 @@ async fn uart_flash_rom(
 fn main() {
     tauri::Builder::default()
         .manage(UartBusy::default())
+        .manage(UartSnapshot::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<UartBusy>().active() {

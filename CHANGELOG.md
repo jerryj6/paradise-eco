@@ -2,6 +2,14 @@
 
 All notable changes to **Paradise Eco** are documented in this file.
 
+## [2.0.0]
+
+- Remember a matching original ROM locally. Studio reopens it on startup and pairs it automatically when opening a backup from the same device.
+- Check the device and install in two actions. Studio verifies a full local recovery copy and offers a download.
+- Refresh changed blocks when making recovery copies. Desktop verifies the snapshot against live flash before writing.
+- Preserve live pet progress and the device’s 2FA vault during repeat updates. An export uses the save from the source file shown in Studio.
+- Recover from stalled final readback in the browser by reconnecting at compatibility speed and repeating verification.
+
 ## [1.9.0-rc.6]
 
 - Hold the dial during sitter care on supported Neon firmware to open Settings. Press C at the top level to return to care.

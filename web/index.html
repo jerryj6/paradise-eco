@@ -6,7 +6,7 @@
   <title>Paradise Eco Studio</title>
   <meta name="description" content="Power optimizer, selective multi-language space compactor, and USB-UART flasher for Tamagotchi Paradise (Wave 1, 2, 3) and Tamagotchi MyLab.">
   <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
-  <link rel="stylesheet" href="./styles.css?v=1.9.0-rc.6">
+  <link rel="stylesheet" href="./styles.css?v=2.0.0">
 </head>
 <body>
 <div class="app-shell">
@@ -17,7 +17,7 @@
 <h1>Paradise Eco <span class="brand-studio">Studio</span></h1>
 </div>
 </div>
-<div class="header-pills"><span class="ver-pill">v1.9.0-rc.6</span>
+<div class="header-pills"><span class="ver-pill">v2.0.0</span>
 <button class="pill-badge uart-pill-btn" id="open-wiring-btn" title="Open USB-UART connection &amp; wiring guide" type="button"><span id="runtime-badge-text">Connection help</span></button>
 </div>
 </header>
@@ -38,11 +38,21 @@
 <button class="btn-pill uart-btn" id="btn-dump-uart" type="button">Read from Tama</button>
 </div>
 <div hidden="" id="upgrade">
-<p>This backup already contains Eco. Choose the original file from this Tama to rebuild with the backup’s save. Select your settings and cartridges again.</p>
+<p>This file contains Eco. Use the matching original to rebuild with the progress from this backup.</p>
 <button id="choose-stock" type="button">Choose original .bin</button>
 <input accept=".bin" hidden="" id="stock-file" type="file">
 </div>
-<p id="save-source">Already using Eco? Start with your latest intact backup. Keep the original file from your Tama nearby.</p>
+<p id="save-source">Open your original device dump. If you already use Eco, you can update from that original without uploading a new backup.</p>
+<div class="local-files">
+<button class="mini-chip" id="remember-rom" type="button" hidden>Remember original on this computer</button>
+<button class="mini-chip" id="use-remembered" type="button" hidden>Use remembered original</button>
+<button class="mini-chip" id="forget-rom" type="button" hidden>Forget original</button>
+<details id="recovery-files" hidden>
+<summary>Local recovery copies</summary>
+<p>Studio stores these on this computer. Download a copy to keep it outside Studio.</p>
+<div id="recovery-list"></div>
+</details>
+</div>
 <a class="build-jump" href="#build">View build ↓</a>
 </section><div class="workspace"><nav aria-label="Settings"><button aria-controls="power" aria-pressed="true" type="button">Power</button><button aria-controls="qol-card" aria-pressed="false" type="button">Care</button><button aria-controls="programs-card" aria-pressed="false" type="button">Programs</button><button aria-controls="storage" aria-pressed="false" type="button">Storage</button></nav><section aria-labelledby="step2-title" id="power">
 <div class="card-title">
@@ -283,8 +293,8 @@
 <p id="selected-options"></p>
 <div class="action-stack">
 <button class="btn-pill primary" disabled="" id="btn-build-save" type="button">Save new firmware</button>
-<button class="btn-pill flash-btn" disabled="" id="btn-flash-uart" type="button">Prepare device update</button>
-<div class="compat-line">A device update starts with a verified backup.</div>
+<button class="btn-pill flash-btn" disabled="" id="btn-flash-uart" type="button">Update Tama</button>
+<div class="compat-line">A device update keeps the progress currently on your Tama.</div>
 </div>
 <details><summary>Build details</summary><div class="resolved-box" id="resolved-options-box">
 <div class="resolved-head">
@@ -313,25 +323,22 @@
 </form>
 </div>
 <div class="dialog-body">
-<div class="wiring-box">
+<details class="wiring-box" id="wiring-guide" open>
+<summary>Wiring and Download mode</summary>
 <ol class="wiring-steps">
 <li>Connect a 3.3 V USB-UART adapter (CH340, FT232 or CP2102) to the top connector. Match TX to RX, RX to TX and GND to GND.</li>
 <li>Press A on the Planet or Tama Lab screen. Choose Connection → Download. Confirm Download.</li>
-<li id="connection-next"></li>
 </ol>
-</div>
-<ol aria-label="Flashing steps" class="uart-stepper" id="uart-stepper">
+</details>
+<p id="connection-next"></p>
+<ol aria-label="Update steps" class="uart-stepper" id="uart-stepper">
 <li class="uart-step active" id="step-1">
 <span class="step-num">1</span>
-<span class="step-txt"><strong>Back up and check</strong><small>Studio saves a 16 MiB copy.</small></span>
-</li>
-<li class="uart-step" id="step-2">
-<span class="step-num">2</span>
-<span class="step-txt"><strong>Verify backup</strong><small>Select the saved file.</small></span>
+<span class="step-txt"><strong>Check device</strong><small>Studio saves a recovery copy.</small></span>
 </li>
 <li class="uart-step" id="step-3">
-<span class="step-num">3</span>
-<span class="step-txt"><strong>Write firmware</strong><small>Studio checks all 16 MiB after writing.</small></span>
+<span class="step-num">2</span>
+<span class="step-txt"><strong>Install update</strong><small>Studio writes and verifies changes.</small></span>
 </li>
 </ol>
 <div class="port-row" hidden="" id="native-port-row">
@@ -341,7 +348,7 @@
 <button class="mini-chip" id="btn-refresh-ports" type="button">Refresh</button>
 </div>
 </div>
-<div class="link-speed">
+<details class="connection-options"><summary>Connection options</summary><div class="link-speed">
 <label for="uart-speed">Transfer speed</label>
 <select id="uart-speed">
 <option value="460800">460,800 baud · Compatibility</option>
@@ -349,30 +356,23 @@
 <option value="2000000">Auto · Up to 2,000,000 baud</option>
 </select>
 <small>Use Compatibility if reads have failed. Higher speeds depend on your adapter and wiring.</small>
+<button class="mini-chip" id="choose-adapter" type="button" hidden>Choose USB adapter</button>
 <output id="uart-stats" aria-live="off"></output>
-</div>
+</div></details>
+
 <div class="flash-opts" id="flash-options-box">
-<strong>This firmware is experimental. Keep power and USB connected. A failed write or boot may require an external programmer. The final check verifies stored bytes only.</strong>
-<label class="mini-switch locked-switch">
-<input checked="" disabled="" id="uart-keep-saves" type="checkbox">
-<span>Studio never writes to the current save, boot or device data regions. It compares each region’s SHA-256 checksum before and after writing.</span>
-</label>
-<label class="mini-switch">
-<input checked="" disabled="" id="uart-only-changed" type="checkbox">
-<span>Write changed sectors only</span>
-</label>
+<strong>Your current progress stays on your Tama.</strong>
+<p>Studio uses the save it reads from the connected device, including when you update an existing Eco installation. Keep the USB cable and power connected until verification finishes.</p>
 </div>
 <div class="preflight-box" hidden="" id="uart-preflight-box">
 <div class="preflight-head">
-<span>Full device backup</span>
-<button class="mini-chip" hidden="" id="btn-download-backup" type="button">Save full backup</button>
+<span id="update-summary">Recovery copy</span>
+<button class="mini-chip" hidden="" id="btn-download-backup" type="button">Download recovery copy</button>
 </div>
-<details><summary>Device and backup details</summary><p id="reference-backup" hidden></p>
+<p id="backup-status"></p>
+<p id="update-settings"></p>
+<details><summary>Device and backup details</summary>
 <pre class="preflight-details" id="uart-preflight-details"></pre><p>Studio protects boot data (0x000000–0x010FFF), device data (0x110000–0x110FFF) and saves (0xD29000–0xFFFFFF).</p></details>
-<label class="verify-callout" hidden="" id="verify-row">
-<span id="verify-backup-label">Select the 16 MiB file Studio just saved.</span>
-<input accept=".bin,application/octet-stream" id="verify-backup" type="file">
-</label>
 </div>
 <div class="uart-progress-wrap" hidden="" id="uart-progress-wrap">
 <div class="uart-progress-head">
@@ -385,18 +385,18 @@
 </div>
 <div class="dialog-actions">
 <button autofocus="" class="btn-pill uart-btn" id="dialog-run-dump" type="button">Read 16 MiB</button>
-<button class="btn-pill primary" disabled="" id="dialog-run-preflight" type="button">1. Back up and check</button>
-<button class="btn-pill flash-btn" disabled="" id="dialog-run-flash" type="button">3. Write firmware</button>
+<button class="btn-pill primary" disabled="" id="dialog-run-preflight" type="button">Check device</button>
+<button class="btn-pill flash-btn" disabled="" id="dialog-run-flash" type="button">Install update</button>
 <form method="dialog">
 <button class="btn-pill" id="dialog-cancel-btn" type="submit" value="cancel">Close</button>
 </form>
 </div>
 </dialog>
-<script src="./assets/p8-samples.js?v=1.9.0-rc.6"></script>
-  <script src="./assets/gameplay.js?v=1.9.0-rc.6"></script>
-  <script src="./p8-compiler.js?v=1.9.0-rc.6"></script>
-  <script src="./engine-web.js?v=1.9.0-rc.6"></script>
-  <script src="./flash-web.js?v=1.9.0-rc.6"></script>
-  <script src="./app.js?v=1.9.0-rc.6"></script>
+<script src="./assets/p8-samples.js?v=2.0.0"></script>
+  <script src="./assets/gameplay.js?v=2.0.0"></script>
+  <script src="./p8-compiler.js?v=2.0.0"></script>
+  <script src="./engine-web.js?v=2.0.0"></script>
+  <script src="./flash-web.js?v=2.0.0"></script>
+  <script src="./app.js?v=2.0.0"></script>
 </body>
 </html>

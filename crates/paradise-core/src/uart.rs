@@ -165,26 +165,29 @@ pub struct PreflightPlan {
 
 const TOTP_VAULT_SECTOR: usize = 0xD20000;
 
-fn splice_live_totp_vault<'a>(live: &[u8], image: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
-    if live.get(TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + 4) == Some(b"T2FA")
-        && image[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR]
-            .iter()
-            .all(|&b| b == 0xFF)
-    {
-        let mut out = image.to_vec();
-        out[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR]
-            .copy_from_slice(&live[TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR]);
-        std::borrow::Cow::Owned(out)
-    } else {
-        std::borrow::Cow::Borrowed(image)
+fn splice_live_totp_vault<'a>(live: &[u8], image: &'a [u8]) -> Result<std::borrow::Cow<'a, [u8]>> {
+    let range = TOTP_VAULT_SECTOR..TOTP_VAULT_SECTOR + SECTOR;
+    if !live[range.clone()].starts_with(b"T2FA") {
+        return Ok(std::borrow::Cow::Borrowed(image));
     }
+    let archive_end = ARC2_MAIN_OFFSET
+        + parse_arc2(&image[..SAVE_AREA_START], ARC2_MAIN_OFFSET)?.total_size();
+    let candidate_vault = &image[range.clone()];
+    if archive_end > TOTP_VAULT_SECTOR
+        || !(candidate_vault.starts_with(b"T2FA") || candidate_vault.iter().all(|&b| b == 0xFF))
+    {
+        return Err(EcoError::Uart(
+            "This build overlaps the device’s 2FA vault. Choose settings that free more space before updating.".into(),
+        ));
+    }
+    let mut out = image.to_vec();
+    out[range.clone()].copy_from_slice(&live[range]);
+    Ok(std::borrow::Cow::Owned(out))
 }
 
 // Derive the Studio plan from the same full read used for the backup.
 // Appended helpers must exist before a changed call site can reach them.
 fn studio_order(live: &[u8], image: &[u8]) -> Vec<usize> {
-    let eff = splice_live_totp_vault(live, image);
-    let image = eff.as_ref();
     let end = live[..DPD_START].iter().rposition(|&b| b != 0xff).map_or(0, |p| p + 1);
     let appended = image[end..DPD_START].iter().any(|&b| b != 0xff);
     let mut order: Vec<_> = (PRAM_END..SAVE_AREA_START).step_by(SECTOR)
@@ -1686,13 +1689,22 @@ impl ParadiseDevice {
         let unit_fingerprint = format!("{boot_pram_sha256}:{dpd_sha256}");
 
         let (backup_sha256, backup_bytes, saves_sha256) = {
-            on_progress(UartProgress {
-                phase: "backup".into(),
-                done: 0,
-                total: ROM_SIZE,
-                message: "Capturing mandatory 16 MiB pre-flash live backup...".into(),
-            });
-            let bk = self.dump(cancel, &mut on_progress)?;
+            let mut bk = rom.to_vec();
+            for off in (0..ROM_SIZE).step_by(BLOCK64) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(EcoError::Uart("Cancelled while preparing the recovery copy.".into()));
+                }
+                let block = &mut bk[off..off + BLOCK64];
+                if self.crc(off, BLOCK64)? != crc32_slice(block) {
+                    block.copy_from_slice(&self.read_bytes(off, BLOCK64)?);
+                }
+                on_progress(UartProgress {
+                    phase: "backup".into(),
+                    done: off + BLOCK64,
+                    total: ROM_SIZE,
+                    message: "Checking the device and preparing its recovery copy…".into(),
+                });
+            }
             validate_sonix_rom(&bk)?;
             if sha256_hex(&bk[0..PRAM_END]) != boot_pram_sha256
                 || sha256_hex(&bk[DPD_START..DPD_END]) != dpd_sha256
@@ -1708,7 +1720,9 @@ impl ParadiseDevice {
 
         let protected = FlashLayout::Paradise.protected();
         let scan_end = SAVE_AREA_START;
-        let order = studio_order(backup_bytes.as_deref().unwrap(), rom);
+        let live = backup_bytes.as_deref().expect("recovery snapshot captured");
+        let target = splice_live_totp_vault(live, rom)?;
+        let order = studio_order(live, &target);
         for &s in &order {
             if protected.iter().any(|&(a, b)| (a..b).contains(&s)) || s >= SAVE_AREA_START {
                 return Err(EcoError::Uart(format!(
@@ -1758,6 +1772,21 @@ impl ParadiseDevice {
         rom: &[u8],
         opts: FlashOptions,
         mode: FlashMode,
+        cancel: &AtomicBool,
+        on_progress: F,
+    ) -> Result<FlashReport>
+    where
+        F: FnMut(UartProgress),
+    {
+        self.flash_with_snapshot(rom, opts, mode, None, cancel, on_progress)
+    }
+
+    pub fn flash_with_snapshot<F>(
+        &mut self,
+        rom: &[u8],
+        opts: FlashOptions,
+        mode: FlashMode,
+        snapshot: Option<&[u8]>,
         cancel: &AtomicBool,
         mut on_progress: F,
     ) -> Result<FlashReport>
@@ -1873,16 +1902,40 @@ impl ParadiseDevice {
         let first_user = image_layout.map_or(ARC2_MAIN_OFFSET, FlashLayout::archive_start);
 
         let studio_live = if mode == FlashMode::Studio {
-            let live = self.dump(cancel, &mut on_progress)?;
-            if sha256_hex(&live) != backup_sha256 {
-                return Err(EcoError::Uart("Device contents changed after preflight. No writes allowed.".into()));
-            }
+            let live = if let Some(snapshot) = snapshot {
+                if snapshot.len() != ROM_SIZE || sha256_hex(snapshot) != backup_sha256 {
+                    return Err(EcoError::Uart("Recovery snapshot does not match the device check.".into()));
+                }
+                for off in (0..ROM_SIZE).step_by(BLOCK64) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(EcoError::Uart("Cancelled before writing.".into()));
+                    }
+                    if self.crc(off, BLOCK64)? != crc32_slice(&snapshot[off..off + BLOCK64]) {
+                        return Err(EcoError::Uart(format!(
+                            "Device contents changed after preflight at 0x{off:06X}. No writes allowed."
+                        )));
+                    }
+                    on_progress(UartProgress {
+                        phase: "verify".into(),
+                        done: off + BLOCK64,
+                        total: ROM_SIZE,
+                        message: "Checking the device against the recovery copy…".into(),
+                    });
+                }
+                std::borrow::Cow::Borrowed(snapshot)
+            } else {
+                let live = self.dump(cancel, &mut on_progress)?;
+                if sha256_hex(&live) != backup_sha256 {
+                    return Err(EcoError::Uart("Device contents changed after preflight. No writes allowed.".into()));
+                }
+                std::borrow::Cow::Owned(live)
+            };
             Some(live)
         } else {
             None
         };
         let eff_image = match &studio_live {
-            Some(live) if opts.keep_saves => splice_live_totp_vault(live, image),
+            Some(live) if opts.keep_saves => splice_live_totp_vault(live, image)?,
             _ => std::borrow::Cow::Borrowed(image),
         };
         let image: &[u8] = eff_image.as_ref();
@@ -2572,9 +2625,16 @@ mod tests {
             existing_backup_sha256: Some(plan.backup_sha256.clone()),
             ..opts
         };
+        let mut stale = live.clone();
+        stale[SAVE_AREA_START + 0x10] ^= 1;
+        let err = mock_device(stale, MockFaults::default())
+            .flash_with_snapshot(&cand, flash_opts.clone(), FlashMode::Studio, Some(&backup), &cancel, |_| {})
+            .unwrap_err();
+        assert!(err.to_string().contains("Device contents changed after preflight"));
         let rep = dev
-            .flash_in_mode(&cand, flash_opts, FlashMode::Studio, &cancel, |_| {})
+            .flash_with_snapshot(&cand, flash_opts, FlashMode::Studio, Some(&backup), &cancel, |_| {})
             .expect("flash ok");
+        assert_eq!(dev.read_bytes(SAVE_AREA_START+0x10, 1).unwrap(), [0x77]);
         assert!(rep.write_verified);
         assert_eq!(rep.finalization, FlashFinalization::Acknowledged);
         assert!(!rep.boot_and_save_verified);

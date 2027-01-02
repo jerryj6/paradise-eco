@@ -96,7 +96,7 @@
       cachedFlashApp = decodeB64(EMBEDDED_FLASHAPP_B64);
       return cachedFlashApp;
     }
-    for (const url of ['./assets/flashapp.bin?v=1.9.0-rc.6', '../firmware/flashapp.bin', './flashapp.bin']) {
+    for (const url of ['./assets/flashapp.bin?v=2.0.0', '../firmware/flashapp.bin', './flashapp.bin']) {
       try {
         const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
@@ -175,6 +175,16 @@
     if (!rom || rom.length < off + SECTOR) return false;
     for (let i = 0; i < SECTOR; i++) if (rom[off + i] !== 0xFF) return false;
     return true;
+  }
+
+  function keepLiveVault(snapshot, target) {
+    if (!hasLiveTotpVault(snapshot)) return;
+    const archiveEnd = PARADISE_ARCHIVE + 16 + u32(target, PARADISE_ARCHIVE + 8);
+    if (archiveEnd > TOTP_VAULT_SECTOR ||
+        (!hasLiveTotpVault(target) && !isSectorBlankFf(target, TOTP_VAULT_SECTOR))) {
+      throw new Error('This build overlaps the device’s 2FA vault. Choose settings that free more space before updating.');
+    }
+    target.set(snapshot.subarray(TOTP_VAULT_SECTOR, TOTP_VAULT_SECTOR + SECTOR), TOTP_VAULT_SECTOR);
   }
 
   function hexAddr(a) {
@@ -698,7 +708,7 @@
           if (c.payload.length === 4 && !c.status) return u32(c.payload, 0);
         } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
-      throw new Error(`No CRC reply at 0x${off.toString(16)}`);
+      throw new ReadExhausted(`No CRC reply at 0x${off.toString(16)}`);
     }
     async compareSectors(img, off, at = off) {
       const want = new Uint8Array(64);
@@ -709,7 +719,7 @@
           if (c.payload.length === 2 && !c.status) return c.payload[0] | (c.payload[1] << 8);
         } catch (e) { if (!(e instanceof TimeoutError)) throw e; }
       }
-      throw new Error(`No sector comparison reply at 0x${at.toString(16)}`);
+      throw new ReadExhausted(`No sector comparison reply at 0x${at.toString(16)}`);
     }
     async putSector(addr, data, fast = false, onProgress = null) {
       if (!data || data.length !== SECTOR) {
@@ -873,7 +883,27 @@
       }
       return { ok: true, firstBadAddr: null, checkedBlocks: totalBlocks };
     }
+    async recoverReadLink(onProgress, message) {
+      onProgress?.({phase: 'recover_check', done: 0, total: 1, message});
+      await sleep(500);
+      await this.io.reopen();
+      this.stats.reopens++;
+      this.link.clear();
+      await this.hello(2000);
+      this.ensureReady();
+      await configureSpeed(this, BAUD, onProgress);
+      sessionBestBaud = BAUD;
+    }
     async preflight(rom, opts = {}, onProgress, shouldCancel) {
+      try {
+        return await this.prepareUpdate(rom, opts, onProgress, shouldCancel);
+      } catch (error) {
+        if (!(error instanceof ReadExhausted) || !this.io.reopen || this.io.closed || shouldCancel?.()) throw error;
+        await this.recoverReadLink(onProgress, 'Device reads stalled. Reconnecting to check the recovery copy.');
+        return this.prepareUpdate(rom, opts, onProgress, shouldCancel);
+      }
+    }
+    async prepareUpdate(rom, opts, onProgress, shouldCancel) {
       if (rom.length !== FLASH_SIZE || String.fromCharCode(...rom.subarray(0, 8)) !== 'SONIXDEV') {
         throw new Error('Image must be a valid 16 MiB SONIXDEV Paradise ROM.');
       }
@@ -927,23 +957,30 @@
       const dpdSha = await sha256Hex(liveDpd);
       const unitFingerprint = `${bootPramSha}:${dpdSha}`;
 
-      // Mandatory full 16 MiB live backup (fast-reuse via on-device 256-block CRC check if identical)
-      let backupBytes = null;
+      // Reconstruct a fresh snapshot by reading the blocks that have changed.
+      // The full snapshot is checked again immediately before any write.
+      const known = opts.knownBackup?.length === FLASH_SIZE ? opts.knownBackup : null;
+      let backupBytes;
       let reusedBackup = false;
-      if (opts.knownBackup && opts.knownBackup.length === FLASH_SIZE && this.info.fast_write) {
-        onProgress?.({ phase: 'preflight', done: 1, total: 4, message: 'Checking if live flash matches current session backup (on-device CRC)...' });
-        const chk = await this.verifyAllBlocksCrc(opts.knownBackup, onProgress, shouldCancel, 'Checking session backup match');
-        if (chk.ok) {
-          backupBytes = new Uint8Array(opts.knownBackup);
-          reusedBackup = true;
+      if (known) {
+        backupBytes = new Uint8Array(known);
+        reusedBackup = true;
+        for (let off = 0; off < FLASH_SIZE; off += BLOCK64) {
+          if (shouldCancel?.()) throw new Error('Cancelled while checking the recovery copy.');
+          if (await this.crc(off, BLOCK64) !== crc32(known, off, BLOCK64)) {
+            backupBytes.set(await this.read(off, BLOCK64), off);
+            reusedBackup = false;
+          }
+          if ((off / BLOCK64 & 7) === 7) {
+            onProgress?.({ phase: 'backup', done: off + BLOCK64, total: FLASH_SIZE,
+              message: 'Checking the device and preparing its recovery copy…' });
+          }
         }
-      }
-      if (!backupBytes) {
-        onProgress?.({ phase: 'backup', done: 0, total: FLASH_SIZE, message: 'Capturing mandatory 16 MiB pre-flash live backup...' });
+      } else {
         backupBytes = await this.dump(onProgress, shouldCancel);
-        if (backupBytes.length !== FLASH_SIZE || String.fromCharCode(...backupBytes.subarray(0, 8)) !== 'SONIXDEV') {
-          throw new Error('Mandatory pre-flash backup failed validation (invalid header or size).');
-        }
+      }
+      if (backupBytes.length !== FLASH_SIZE || String.fromCharCode(...backupBytes.subarray(0, 8)) !== 'SONIXDEV') {
+        throw new Error('The recovery snapshot has an invalid header or size.');
       }
       const bkBootSha = await sha256Hex(backupBytes.subarray(0x000000, 0x011000));
       const bkDpdSha = await sha256Hex(backupBytes.subarray(0x110000, 0x111000));
@@ -959,9 +996,7 @@
       const targetRom = new Uint8Array(rom);
       if (keepSaves) {
         targetRom.set(backupBytes.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
-        if (hasLiveTotpVault(backupBytes) && isSectorBlankFf(targetRom, TOTP_VAULT_SECTOR)) {
-          targetRom.set(backupBytes.subarray(TOTP_VAULT_SECTOR, TOTP_VAULT_SECTOR + SECTOR), TOTP_VAULT_SECTOR);
-        }
+        keepLiveVault(backupBytes, targetRom);
       }
 
       const scanEnd = keepSaves ? SAVE_AREA_START : FLASH_SIZE;
@@ -1039,31 +1074,29 @@
       const plan = opts.plan;
       const planMatchesCandidate = plan && (plan.candidate_sha256 === candidateSha || plan.image_sha256 === candidateSha);
       if (!planMatchesCandidate) throw new Error('Stale preflight plan or missing backup.');
-      if (!verifyAfter || !keepSaves || !plan.only_changed || !opts.diskBackup) throw new Error('Verified disk backup and delta verification required.');
-      const disk = new Uint8Array(opts.diskBackup);
-      if (disk.length !== FLASH_SIZE || await sha256Hex(disk) !== plan.backup_sha256)
-        throw new Error('Backup file does not match preflight.');
+      if (!verifyAfter || !keepSaves || !plan.only_changed || !opts.snapshot) throw new Error('A checked recovery snapshot is required.');
+      const snapshot = new Uint8Array(opts.snapshot);
+      if (snapshot.length !== FLASH_SIZE || await sha256Hex(snapshot) !== plan.backup_sha256)
+        throw new Error('Backup snapshot does not match the device check.');
       checkDevice(this.info);
       if (plan.device.jedec_id !== this.info.jedec_id || plan.device.edition_id !== this.info.edition_id)
         throw new Error('Device identity changed. Run preflight again.');
 
       const targetRom = plan.target_rom ? new Uint8Array(plan.target_rom) : new Uint8Array(candidateRom);
       if (keepSaves) {
-        targetRom.set(disk.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
-        if (hasLiveTotpVault(disk) && isSectorBlankFf(targetRom, TOTP_VAULT_SECTOR)) {
-          targetRom.set(disk.subarray(TOTP_VAULT_SECTOR, TOTP_VAULT_SECTOR + SECTOR), TOTP_VAULT_SECTOR);
-        }
+        targetRom.set(snapshot.subarray(SAVE_AREA_START, FLASH_SIZE), SAVE_AREA_START);
+        keepLiveVault(snapshot, targetRom);
       }
       const imageSha = await sha256Hex(targetRom);
       if (plan.image_sha256 !== imageSha) throw new Error('Stale preflight target hash. Run preflight again.');
 
       // Fast on-device 256-block CRC check (~3s) confirms live flash has not changed since preflight backup
-      const preCheck = await this.verifyAllBlocksCrc(disk, onProgress, shouldCancel, 'Confirming live flash unchanged');
+      const preCheck = await this.verifyAllBlocksCrc(snapshot, onProgress, shouldCancel, 'Confirming live flash unchanged');
       if (!preCheck.ok) {
         throw new Error(`Device contents changed after preflight (mismatch at ${hexAddr(preCheck.firstBadAddr)}). No writes allowed.`);
       }
 
-      const order = planSectors(disk, targetRom);
+      const order = planSectors(snapshot, targetRom);
       if (order.length !== plan.order.length || order.some((s, i) => s !== plan.order[i]))
         throw new Error('Sector order changed. Preflight again.');
       const sectorsSkipped = plan.sectors_skipped;
@@ -1130,19 +1163,10 @@
           // The sector was acknowledged. Never replay it. Reopen only the
           // same port and verify the complete intermediate image before
           // letting the existing loop issue another write.
-          onProgress?.({ phase: 'recover_check', done: i, total: order.length,
-            message: `Paused at ${hexAddr(s)}. Reopening the port to check the write.` });
-          await sleep(500);
-          await this.io.reopen();
-          this.stats.reopens++;
-          this.link.clear();
-          await this.hello(2000);
-          this.ensureReady();
-          await configureSpeed(this, BAUD, onProgress);
-          sessionBestBaud = BAUD;
+          await this.recoverReadLink(onProgress, `Paused at ${hexAddr(s)}. Reopening the port to check the write.`);
           readback = await this.read(s, SECTOR);
           if (!bytesEqual(readback, data)) throw Error('Recovered sector differs at ' + hexAddr(s));
-          const expected = disk.slice();
+          const expected = snapshot.slice();
           for (let j = 0; j <= i; j++) {
             const start = order[j];
             expected.set(targetRom.subarray(start, start + SECTOR), start);
@@ -1170,7 +1194,8 @@
 
       let verifiedBlocks = 0;
       let verifiedWrittenSectors = 0;
-      if (verifyAfter) {
+      const verifyInstalled = async () => {
+        verifiedWrittenSectors = 0;
         // Full 16 MiB (256 x 64 KiB) on-device CRC-32 verification (~3s)
         const postCrc = await this.verifyAllBlocksCrc(targetRom, onProgress, shouldCancel, 'Verifying full 16 MiB CRCs');
         if (!postCrc.ok) {
@@ -1193,10 +1218,19 @@
             message: `Reading back written sectors (${verifiedWrittenSectors}/${order.length})...`,
           });
         }
-      }
+        return this.hashProtectedRegions(onProgress, shouldCancel, 'Checking boot, device data and save');
+      };
 
-      // Mandatory independent post-write SHA-256 verification of ALL protected regions (Boot/PRAM, DPD, Saves)
-      const postProt = await this.hashProtectedRegions(onProgress, shouldCancel, 'Post-write protected verification');
+      let postProt;
+      try {
+        postProt = await verifyInstalled();
+      } catch (error) {
+        if (!(error instanceof ReadExhausted) || !this.io.reopen || this.io.closed) throw error;
+        await this.recoverReadLink(onProgress, 'Reads stalled after writing. Reconnecting to verify the installed bytes.');
+        postProt = await verifyInstalled();
+        this.stats.recoveredReads++;
+        this.reportLink();
+      }
       if (postProt.boot_pram_sha256 !== plan.protected_before.boot_pram_sha256) {
         throw new Error('CRITICAL: Post-write Boot/PRAM SHA-256 changed! Do NOT power-cycle; restore backup immediately.');
       }

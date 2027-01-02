@@ -16,12 +16,12 @@
 
 [Open Studio](https://jerryj6.github.io/paradise-eco/) or [download the desktop app or standalone HTML](https://github.com/jerryj6/paradise-eco/releases).
 
-1. Open your own 16 MiB Paradise or MyLab file. **Read from Tama** copies a connected Paradise over a 3.3 V USB-UART adapter. Browser transfers require Chrome or Edge with Web Serial.
-2. If you already use Eco, open your latest full backup first. Select **Choose original .bin** and open the original firmware from the same Tama. Studio checks the edition, boot data and device data. It copies the backup’s save into a new working copy. You need to select your settings and cartridges again.
-3. Choose **Save new firmware** to export a separate file for Paramix Studio or ParaLab. The desktop app refuses to overwrite an existing file. Use a new filename when your browser asks where to save.
-4. Choose **Prepare device update** to write to a supported Paradise. Studio keeps the current save on the device, even when the input file contains an older save. Studio supports file export only for MyLab.
+1. Open your own 16 MiB Paradise or MyLab dump, or choose **Read from Tama** with a 3.3 V USB-UART adapter. Browser transfers require Chrome or Edge with Web Serial.
+2. Choose **Remember original on this computer** to reopen that file automatically next time. Studio stores the original locally. Use **Forget original** to remove that copy.
+3. For a connected Tama, open the original and choose **Update Tama**. This also works when Eco is already installed. The update keeps the pet and progress currently on the device, even if the original file contains an older save.
+4. To export a file with newer progress from an Eco backup, open the backup first. Studio uses the remembered original if it matches the same device. Otherwise, select **Choose original .bin**. **Save new firmware** exports a separate file with the backup’s progress. MyLab supports file export only.
 
-Keep both original files. Studio needs original firmware because a previous build may have removed graphics or languages. It cannot recover them from a modified backup alone. Two-factor accounts occupy a separate region. Keep a separate recovery method.
+Keep a copy of your original dump outside Studio. A modified file can omit graphics or languages required for a rebuild. Two-factor accounts occupy a separate region.
 
 ## Choose settings
 
@@ -64,7 +64,7 @@ For smooth playback, leave **Extra lossless compression** off. If you need space
 
 Keep character compression off for playdates. Solo compression can repack bodies, mouths and eyes. Physical playdate and breeding compatibility still need testing. If you remove languages, omitted slots use the primary retained language. Removing unused letters can hide names, visitor text and downloaded content.
 
-## Programs in v1.9.0
+## Programs
 
 Programs require a supported Wave 3 Neon Planets firmware layout and the native ECO menu. Other editions retain their existing patch options.
 
@@ -95,13 +95,15 @@ The automatic sitter requires the morning fix. Studio enables both together. Whe
 
 ## Update your Tama
 
-- Normal direct flashing compares the image's boot and loader regions with the connected device, then excludes those sectors from the write plan. Use your own device's dump as the input.
-- Keep Saves excludes sectors from `0xD29000` on Paradise and `0xCA0000` on MyLab through the end of flash. On Paradise it also requires a recognized, matching edition family.
-- Choose **Prepare device update**. Run **Back up and check**. Save the full 16 MiB backup. In the browser, reopen the backup in step 2. Studio checks its SHA-256. If live data has changed, take a fresh dump and rebuild.
-- Check the sector counts before choosing **Write firmware**. Moving from a compressed build to original graphics can change asset sectors. Studio rereads the whole chip before writing, checks each changed sector immediately, verifies protected regions and compares the full final image. Keep power and USB connected throughout.
-- A successful readback confirms the bytes. Boot, Continue and save persistence still need a physical test. An interrupted erase or an incompatible firmware image may require external recovery. Keep the original backup separately.
-- The embedded Paramix Studio v1.7.7 RAM flasher starts at 460800 baud, can negotiate 921600 baud with compatible adapters, and uses batched 64 KiB reads, 16-sector CRC comparisons, and single-exchange sector writes when the applet reports support. Older applet capabilities fall back to the checked two-step write path.
-- The CLI exposes `flash --recovery` for intentionally restoring protected boot sectors from a trusted device backup. Use `--overwrite-saves` only when you intend to replace saves. Direct MyLab flashing has been exercised on virtual UART. Physical MyLab flashing remains unverified.
+1. Connect your adapter and open **Connection → Download → Download** on the Tama.
+2. Choose **Update Tama**, then **Check device**. Studio checks that the firmware belongs to your device. It reconstructs a full recovery copy from the device’s current bytes and verifies the copy in local storage.
+3. Review the sector count and choose **Install update**. Studio rechecks the device before writing, writes changed sectors and verifies the result. After Studio confirms the update, leave the flash tool with C and choose **Continue**.
+
+The boot, device data and save sectors are excluded from Studio’s write plan. Studio keeps the live 2FA vault and stops before writing if the build overlaps that sector. For a hard copy of the pre-update device snapshot, use **Download recovery copy** or **Local recovery copies**. If local storage is unavailable, Studio asks for a file location and checks the saved copy directly.
+
+Connection options include a baud limit. The browser flasher can reopen the same port at 460,800 baud after a stalled readback. It verifies the interrupted image before resuming writes and can retry the final verification without writing again. Physical boot and timing tests are still needed on supported devices.
+
+The CLI exposes `flash --recovery` for intentional recovery from a trusted backup. Use `--overwrite-saves` only if you intend to replace the saves.
 
 <details>
 <summary>USB-UART wiring</summary>
