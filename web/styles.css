@@ -297,3 +297,7 @@ dialog h1 { font-size: 1.42rem }
 .connection-options { margin-block: 12px }
 .flash-opts p, #backup-status { margin: 5px 0 10px }
 .preflight-details { white-space: pre-wrap; overflow-wrap: anywhere }
+
+#uart-dialog[open] { display: flex; flex-direction: column; overflow: hidden }
+#uart-dialog .dialog-head, #uart-dialog .dialog-actions { flex-shrink: 0 }
+#uart-dialog .dialog-body { min-height: 0; overflow-y: auto; padding-right: 8px }
