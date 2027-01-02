@@ -66,6 +66,30 @@ static u8* const frm  = (u8*)FRAME;
 static u8* const outf = (u8*)OUTF;
 static u8* const cob  = (u8*)COBSO;
 
+#ifdef FW_FLASH_PROFILE
+/* Read-only performance counters in the unused PRAM applet workspace.
+ * Report raw core cycles so the client need not assume a peripheral clock. */
+#define WRITE_PROFILE 27u
+#define CAP_WRITE_PROFILE 4096u
+#define PROFILE_WORDS 12u
+static volatile u32* const wp = (volatile u32*)0x1801A840u;
+enum { WP_COUNT, WP_ADDR, WP_RX, WP_FRAME, WP_PREP, WP_ERASE, WP_ERASE_GUARD,
+       WP_PROGRAM, WP_PROGRAM_GUARD, WP_LCD, WP_VERIFY, WP_ACK };
+static u32 profile_now(void){ return REG(0xE0001004u); }
+static u32 profile_available(void){ return (REG(0xE0001000u) & 1u) != 0; }
+static void profile_init(void){
+  REG(0xE000EDFCu) |= 1u << 24;  /* DEMCR.TRCENA */
+  if(!(REG(0xE0001000u) & (1u << 25))) REG(0xE0001000u) |= 1u;  /* CYCCNTENA, if implemented */
+  for(u32 i=0;i<PROFILE_WORDS;i++) wp[i]=0;
+}
+#define PROFILE_BEGIN(name) u32 name = profile_now()
+#define PROFILE_END(field, name) wp[field] = profile_now() - name
+#else
+#define CAP_WRITE_PROFILE 0u
+#define PROFILE_BEGIN(name) ((void)0)
+#define PROFILE_END(field, name) ((void)0)
+#endif
+
 /* ============================ Hardware init ============================ */
 /* Faithful to the firmware (SystemInit, clock routine 0x8c38+0x8a58). XIP is
  * NOT needed: we run from PRAM and read the flash via DMA. */
@@ -217,12 +241,17 @@ static void prog_sector_fu(u32 addr, u32 src){
   u32 a1=addr>>1;
   u32 hi=(a1>>16)&0xFFFFu;   /* = addr>>17 */
   u32 lo=a1 & 0xFFFFu;       /* = (addr>>1)&0xFFFF */
+  PROFILE_BEGIN(erase_t);
   /* Step 1: ERASE the sector - command WITHOUT mode bit (like 0x38b0 in the FU). */
   REG(FCTL+0x008)=hi;
   REG(FCTL+0x00C)=lo;
   REG(FCTL+0x004)=0x00000400u;
   for(u32 g=0; (REG(FCTL+0x004)&0x400u) && g<60000000u; g++){}
+  PROFILE_END(WP_ERASE, erase_t);
+  PROFILE_BEGIN(erase_guard_t);
   for(volatile u32 i=0;i<2000000u;i++){}
+  PROFILE_END(WP_ERASE_GUARD, erase_guard_t);
+  PROFILE_BEGIN(program_t);
   /* Step 2: PROGRAM - command WITH mode bit 0x3000, then DMA. */
   REG(FCTL+0x008)=0x3000u | hi;
   REG(FCTL+0x00C)=lo;
@@ -237,7 +266,10 @@ static void prog_sector_fu(u32 addr, u32 src){
   F_DCTL=0u;
   F_DCTL=1u;
   for(u32 g=0; (F_DCTL & 1u) && g<20000000u; g++){}
+  PROFILE_END(WP_PROGRAM, program_t);
+  PROFILE_BEGIN(program_guard_t);
   for(volatile u32 i=0;i<2000000u;i++){}
+  PROFILE_END(WP_PROGRAM_GUARD, program_guard_t);
 }
 static void flash_program(u32 foff, u32 src, u32 len){
   fctl_bracket();
@@ -574,6 +606,7 @@ static void handle(const u8* f, u32 flen){
   if(flen < 28u+plen) return;
   if( (crc32_buf(0xFFFFFFFFu,f,28+plen-4)^0xFFFFFFFFu) != rd32(f+28+plen-4) ) return;
   u8 type=f[6];
+  PROFILE_BEGIN(prep_t);
   u32 seq=rd32(f+12), off=rd32(f+16);
 #ifdef FW_BAUD
   g_bd[0]=0;   /* a valid frame: the speed works */
@@ -593,6 +626,15 @@ static void handle(const u8* f, u32 flen){
 #endif
   const u8* pl=f+24;
 
+#ifdef FW_FLASH_PROFILE
+  if(type==WRITE_PROFILE){
+    if(plen || off || !profile_available()) { reply_head(type,seq,off,1,0); send_frame(28); return; }
+    u8* p=reply_head(type,seq,off,0,PROFILE_WORDS*4u);
+    for(u32 i=0;i<PROFILE_WORDS;i++) wr32(p + i*4u, wp[i]);
+    send_frame(28+PROFILE_WORDS*4u);
+    return;
+  }
+#endif
   if(type==2){ /* ECHO */
     u8* p=reply_head(2,seq,off,0,plen);
     for(u32 i=0;i<plen;i++) p[i]=pl[i];
@@ -612,9 +654,9 @@ static void handle(const u8* f, u32 flen){
     wr32(p+36, 0);           /* flashError */
 #ifdef FAST_UART
 #ifdef FW_BAUD
-    wr32(p+40, CAP_FAST_WRITE | 128u | CAP_BATCH_READ);   /* 128: SET_BAUD */
+    wr32(p+40, CAP_FAST_WRITE | 128u | CAP_BATCH_READ | CAP_WRITE_PROFILE);   /* 128: SET_BAUD */
 #else
-    wr32(p+40, CAP_FAST_WRITE | CAP_BATCH_READ);
+    wr32(p+40, CAP_FAST_WRITE | CAP_BATCH_READ | CAP_WRITE_PROFILE);
 #endif
 #endif
     send_frame(28+44); return;
@@ -775,18 +817,30 @@ static void handle(const u8* f, u32 flen){
       if(have!=want){ u8* p=reply_head(11,seq,off,0,8); wr32(p,have); wr32(p+4,2); send_frame(28+8); return; }
     }
 #endif
+    PROFILE_END(WP_PREP, prep_t);
     prog_sector_fu(base, SECBUF);            /* erase + program (our own code) */
+    PROFILE_BEGIN(lcd_t);
 #if ANZEIGE && HALTBILD
     /* Bar based on counted sectors (keeps the display moving forward, since the
        write order is not sequential). Redraw every 16 sectors. */
     { u32 n=++(*g_wrcnt); if((n & 0x0Fu)==0) draw_live(st_schreiben, n, FLASH_SIZE/0x1000u); }
 #endif
+    PROFILE_END(WP_LCD, lcd_t);
+    PROFILE_BEGIN(verify_t);
     u32 c=crc32_flash(base, 0x1000u);        /* CRC read back (XIP), checked by the tool */
     /* Byte compare on the device: 0 = sector matches, otherwise error status 1 */
     u32 bad=0; flash_read(base, DMABUF, 0x1000u);
     for(u32 i=0;i<0x1000u;i++){ if(dma[i]!=sec[i]){ bad=1; break; } }
+    PROFILE_END(WP_VERIFY, verify_t);
+    PROFILE_BEGIN(ack_t);
     u8* p=reply_head(type,seq,off,0,8); wr32(p,c); wr32(p+4,bad);
-    send_frame(28+8); return;
+    send_frame(28+8);
+    PROFILE_END(WP_ACK, ack_t);
+#ifdef FW_FLASH_PROFILE
+    wp[WP_ADDR]=base;
+    wp[WP_COUNT]++;
+#endif
+    return;
   }
   if(type==12){ /* WRITE_FINISH */
     reply_head(12,seq,off,0,0); send_frame(28);
@@ -812,10 +866,30 @@ static void handle(const u8* f, u32 flen){
 
 static void pau1_loop(void){
   u32 w=0;
+#ifdef FW_FLASH_PROFILE
+  u32 rx_start=0;
+#endif
   for(;;){
     int b=getb();
-    if(b==0){ if(w>0){ u32 dl=cobs_decode(rxac,w,frm); handle(frm,dl); } w=0; }
-    else { if(w<8000u) rxac[w++]=(u8)b; else w=0; }   /* RXACC 8 KB */
+    if(b==0){
+      if(w>0){
+        PROFILE_BEGIN(decode_t);
+        u32 dl=cobs_decode(rxac,w,frm);
+#ifdef FW_FLASH_PROFILE
+        if(dl>=28u && (frm[6]==11u || frm[6]==18u)){
+          wp[WP_RX]=decode_t-rx_start;
+          PROFILE_END(WP_FRAME, decode_t);
+        }
+#endif
+        handle(frm,dl);
+      }
+      w=0;
+    } else {
+#ifdef FW_FLASH_PROFILE
+      if(!w) rx_start=profile_now();
+#endif
+      if(w<8000u) rxac[w++]=(u8)b; else w=0;
+    }   /* RXACC 8 KB */
   }
 }
 
@@ -929,6 +1003,9 @@ void Reset_Handler(void){
   g_idle[0]=0; g_idle[1]=0; g_idle[2]=0;
   REG(GPIO0+0x04) &= ~(1u<<10);   /* C as input (as the menu does) */
 #endif
+#endif
+#ifdef FW_FLASH_PROFILE
+  profile_init();
 #endif
   pau1_loop();
   for(;;){}

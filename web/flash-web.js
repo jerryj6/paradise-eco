@@ -49,6 +49,10 @@
   const CMD_COMPARE_SECTORS = 19;
   const CMD_SET_BAUD = 20;
   const CMD_BATCH_READ = 26;
+  const CMD_WRITE_PROFILE = 27;
+  const CAP_WRITE_PROFILE = 4096;
+  const PROFILE_FIELDS = ['count', 'address', 'rx', 'decode', 'prepare', 'erase_busy', 'erase_guard',
+    'program_busy', 'program_guard', 'lcd', 'verify', 'ack'];
   const CAP_FAST_WRITE = 64;
   const CAP_SET_BAUD = 128;
   const CAP_BATCH_READ = 2048;
@@ -313,6 +317,11 @@
 
   class CommandRejectedError extends Error {}
 
+  function linkInterrupted(error) {
+    return error instanceof TimeoutError || error instanceof ReadExhausted ||
+      ['NetworkError', 'NotReadableError', 'InvalidStateError'].includes(error?.name);
+  }
+
   class Link {
     constructor(io) {
       this.io = io;
@@ -320,6 +329,7 @@
       this.seq = 0;
       this.rejectedFrames = 0;
       this.badCrc = 0;
+      this.commandTimings = {};
       this.asm = new Uint8Array(0x10000);
       this.an = 0;
       this.line = [];
@@ -395,7 +405,26 @@
       w32(d, 24 + payload.length, crc32(d, 0, 24 + payload.length));
       return cobsEncode(d);
     }
-    async request(type, off, payload = new Uint8Array(0), ms = 6000) {
+    async timedExchange(type, operation) {
+      const start = performance.now();
+      const stats = this.commandTimings[type] ??= {count:0, timeouts:0, errors:0, total_ms:0, max_ms:0};
+      stats.count++;
+      try {
+        return await operation();
+      } catch (error) {
+        if (error instanceof TimeoutError) stats.timeouts++;
+        else stats.errors++;
+        throw error;
+      } finally {
+        const ms = performance.now() - start;
+        stats.total_ms += ms;
+        stats.max_ms = Math.max(stats.max_ms, ms);
+      }
+    }
+    request(type, off, payload, ms) {
+      return this.timedExchange(type, () => this.exchange(type, off, payload, ms));
+    }
+    async exchange(type, off, payload = new Uint8Array(0), ms = 6000) {
       const seq = ++this.seq;
       await this.io.write(this.frame(type, seq, off >>> 0, payload));
       return this.until(() => {
@@ -408,7 +437,10 @@
         return null;
       }, ms, `cmd=${type} off=0x${(off >>> 0).toString(16)}`);
     }
-    async requestBatch(type, off, take, ms) {
+    requestBatch(type, off, take, ms) {
+      return this.timedExchange(type, () => this.exchangeBatch(type, off, take, ms));
+    }
+    async exchangeBatch(type, off, take, ms) {
       const seq = ++this.seq;
       await this.io.write(this.frame(type, seq, off >>> 0, new Uint8Array(0)));
       return this.until(() => {
@@ -574,7 +606,21 @@
       this.stats = { timeouts: 0, shortReplies: 0, reopens: 0, readFailures: 0, recoveredReads: 0, completedWrites: 0 };
     }
     reportLink() {
-      this.onLink?.({ ...this.stats, baud: this.io.baud, badCrc: this.link.badCrc, rejectedFrames: this.link.rejectedFrames });
+      if (!this.onLink) return;
+      this.onLink({ ...this.stats, baud: this.io.baud, badCrc: this.link.badCrc, rejectedFrames: this.link.rejectedFrames,
+        commands: this.link.commandTimings, applet: this.writeProfile ?? null,
+        write_bytes: this.stats.completedWrites * SECTOR });
+    }
+    async collectWriteProfile() {
+      if (!(this.info.capabilities & CAP_WRITE_PROFILE)) return;
+      try {
+        const {payload} = await this.link.request(CMD_WRITE_PROFILE, 0, undefined, 600);
+        if (payload.length === PROFILE_FIELDS.length * 4)
+          this.writeProfile = Object.fromEntries(PROFILE_FIELDS.map((field, i) => [field, u32(payload, i * 4)]));
+      } catch (_) {
+        // An unsupported or unavailable performance counter cannot establish
+        // write success or make a verified sector fail.
+      }
     }
     get block() {
       const b = this.info?.maxBlock;
@@ -721,7 +767,7 @@
       }
       throw new ReadExhausted(`No sector comparison reply at 0x${at.toString(16)}`);
     }
-    async putSector(addr, data, fast = false, onProgress = null) {
+    async putSector(addr, data, fast = false, onProgress = null, previous = null, recover = null) {
       if (!data || data.length !== SECTOR) {
         throw new Error(`Invalid sector buffer length at ${hexAddr(addr)} (expected ${SECTOR}).`);
       }
@@ -740,6 +786,7 @@
         try {
           live = await this.read(addr, SECTOR);
         } catch (readErr) {
+          if (recover && linkInterrupted(readErr)) return recover();
           throw new Error(
             `Write interrupted at ${hexAddr(addr)}: ${phaseLabel} timed out and sector readback failed (${readErr.message || readErr}). ` +
             'Flash state is UNKNOWN. Keep the device powered on. Do not retry before checking the failure. Your pre-flash backup is retained.'
@@ -754,11 +801,14 @@
           });
           return true;
         }
+        if (!previous || !bytesEqual(live, previous)) {
+          throw new Error(`Interrupted sector ${hexAddr(addr)} is neither the original nor the intended data. Keep the device powered on.`);
+        }
         onProgress?.({
           phase: 'recover_check',
           done: 1,
           total: 1,
-          message: `Sector ${hexAddr(addr)} readback differs after ACK timeout (CRC 0x${crc32(live).toString(16).padStart(8, '0')} != 0x${want.toString(16).padStart(8, '0')}). Studio will retry once in smaller chunks.`,
+          message: `Sector ${hexAddr(addr)} still contains its original bytes after the missing acknowledgment. Studio will retry once in smaller chunks.`,
         });
         return false;
       };
@@ -796,7 +846,7 @@
           }
           return;
         } catch (e) {
-          if (!(e instanceof TimeoutError)) throw e;
+          if (!linkInterrupted(e)) throw e;
           const alreadyOk = await inspectAfterTimeout('fast write');
           if (alreadyOk) return;
           // At most 1 controlled chunked retry after readback confirmed bytes are not yet written
@@ -828,7 +878,7 @@
           }
           return;
         } catch (e) {
-          if (!(e instanceof TimeoutError)) throw e;
+          if (!linkInterrupted(e)) throw e;
           const alreadyOk = await inspectAfterTimeout('commit');
           if (alreadyOk) return;
           if (attempt === 1) {
@@ -883,7 +933,7 @@
       }
       return { ok: true, firstBadAddr: null, checkedBlocks: totalBlocks };
     }
-    async recoverReadLink(onProgress, message) {
+    async recoverReadLink(onProgress, message, compatibility = false) {
       onProgress?.({phase: 'recover_check', done: 0, total: 1, message});
       await sleep(500);
       await this.io.reopen();
@@ -891,8 +941,13 @@
       this.link.clear();
       await this.hello(2000);
       this.ensureReady();
-      await configureSpeed(this, BAUD, onProgress);
-      sessionBestBaud = BAUD;
+      if (compatibility) {
+        await configureSpeed(this, BAUD, onProgress);
+        sessionBestBaud = BAUD;
+      } else {
+        this.info.baud_rate = this.io.baud;
+        this.reportLink();
+      }
     }
     async preflight(rom, opts = {}, onProgress, shouldCancel) {
       try {
@@ -900,7 +955,13 @@
       } catch (error) {
         if (!(error instanceof ReadExhausted) || !this.io.reopen || this.io.closed || shouldCancel?.()) throw error;
         await this.recoverReadLink(onProgress, 'Device reads stalled. Reconnecting to check the recovery copy.');
-        return this.prepareUpdate(rom, opts, onProgress, shouldCancel);
+        try {
+          return await this.prepareUpdate(rom, opts, onProgress, shouldCancel);
+        } catch (retryError) {
+          if (!(retryError instanceof ReadExhausted) || this.io.baud === BAUD || shouldCancel?.()) throw retryError;
+          await this.recoverReadLink(onProgress, 'Reads still stalled. Switching to compatibility speed.', true);
+          return this.prepareUpdate(rom, opts, onProgress, shouldCancel);
+        }
       }
     }
     async prepareUpdate(rom, opts, onProgress, shouldCancel) {
@@ -1052,7 +1113,44 @@
           finalization: e instanceof CommandRejectedError ? 'rejected' : 'unconfirmed',
           finalization_detail: e.message,
         };
+      } finally {
+        this.reportLink();
       }
+    }
+    async checkInterruptedUpdate(snapshot, target, order, checkpoint, onProgress, shouldCancel) {
+      const {verified, pending} = checkpoint;
+      if (!Number.isInteger(verified) || verified < 0 || verified > order.length ||
+          (pending !== null && (pending !== verified || pending >= order.length))) {
+        throw new Error('Invalid recovery journal.');
+      }
+      const expected = snapshot.slice();
+      for (const addr of order.slice(0, verified))
+        expected.set(target.subarray(addr, addr + SECTOR), addr);
+      const addr = pending === null ? null : order[pending];
+      const pendingBlock = addr === null ? null : addr & ~(BLOCK64 - 1);
+      if (addr !== null) {
+        const block = await this.read(pendingBlock, BLOCK64);
+        const known = expected.subarray(pendingBlock, pendingBlock + BLOCK64);
+        if (!bytesEqual(block, known)) {
+          expected.set(target.subarray(addr, addr + SECTOR), addr);
+          if (!bytesEqual(block, expected.subarray(pendingBlock, pendingBlock + BLOCK64)))
+            throw new Error('Interrupted sector or its neighbors differ at ' + hexAddr(addr) + '. Keep your Tama powered on.');
+        }
+      }
+      const check = await this.verifyAllBlocksCrc(expected, onProgress, shouldCancel, 'Checking interrupted update');
+      if (!check.ok) throw new Error('Interrupted image differs at ' + hexAddr(check.firstBadAddr) + '. Keep your Tama powered on.');
+      // CRC comparison classifies the complete intermediate image. Before
+      // skipping a write, require full bytes for every previously written sector.
+      const limit = addr !== null &&
+        bytesEqual(expected.subarray(addr, addr + SECTOR), target.subarray(addr, addr + SECTOR))
+        ? verified + 1 : verified;
+      for (const [i, sector] of order.slice(0, limit).entries()) {
+        if (shouldCancel?.()) throw new Error('Cancelled while checking the interrupted update.');
+        if (!bytesEqual(await this.read(sector, SECTOR), target.subarray(sector, sector + SECTOR)))
+          throw new Error('Previously written bytes differ at ' + hexAddr(sector) + '.');
+        onProgress?.({phase:'recover_check', done:i + 1, total:limit, message:'Reading back previously written sectors…'});
+      }
+      return limit;
     }
     async flash(rom, opts = {}, onProgress, shouldCancel) {
       if (rom.length !== FLASH_SIZE || String.fromCharCode(...rom.subarray(0, 8)) !== 'SONIXDEV') {
@@ -1090,17 +1188,24 @@
       const imageSha = await sha256Hex(targetRom);
       if (plan.image_sha256 !== imageSha) throw new Error('Stale preflight target hash. Run preflight again.');
 
-      // Fast on-device 256-block CRC check (~3s) confirms live flash has not changed since preflight backup
-      const preCheck = await this.verifyAllBlocksCrc(snapshot, onProgress, shouldCancel, 'Confirming live flash unchanged');
-      if (!preCheck.ok) {
-        throw new Error(`Device contents changed after preflight (mismatch at ${hexAddr(preCheck.firstBadAddr)}). No writes allowed.`);
-      }
-
       const order = planSectors(snapshot, targetRom);
       if (order.length !== plan.order.length || order.some((s, i) => s !== plan.order[i]))
         throw new Error('Sector order changed. Preflight again.');
       const sectorsSkipped = plan.sectors_skipped;
-      const sectorsKeptSaves = keepSaves ? Math.floor((FLASH_SIZE - SAVE_AREA_START) / SECTOR) : 0;
+      const sectorsKeptSaves = Math.floor((FLASH_SIZE - SAVE_AREA_START) / SECTOR);
+      let startSector = 0;
+      let preCheck;
+      if (opts.resume) {
+        const protectedNow = await this.hashProtectedRegions(onProgress, shouldCancel, 'Rechecking protected data');
+        for (const key of ['boot_pram_sha256', 'dpd_sha256', 'saves_sha256']) {
+          if (protectedNow[key] !== plan.protected_before[key]) throw new Error('Protected data changed. This journal cannot be resumed.');
+        }
+        startSector = await this.checkInterruptedUpdate(snapshot, targetRom, order, opts.resume, onProgress, shouldCancel);
+      } else {
+        preCheck = await this.verifyAllBlocksCrc(snapshot, onProgress, shouldCancel, 'Confirming live flash unchanged');
+        if (!preCheck.ok)
+          throw new Error(`Device contents changed after preflight (mismatch at ${hexAddr(preCheck.firstBadAddr)}). No writes allowed.`);
+      }
 
       if (!order.length) {
         return {
@@ -1113,7 +1218,7 @@
           written_ranges: [],
           sectors_skipped: sectorsSkipped,
           sectors_kept_saves: sectorsKeptSaves,
-          verified_blocks: preCheck.checkedBlocks,
+          verified_blocks: preCheck?.checkedBlocks ?? FLASH_SIZE / BLOCK64,
           verified_written_sectors: 0,
           protected_before: plan.protected_before,
           protected_after: plan.protected_before,
@@ -1124,36 +1229,49 @@
         };
       }
 
-      // Check writer state
-      let st = null;
-      for (let t = 0; t < 3 && !st; t++) {
-        try { st = await this.link.request(CMD_WRITE_STATE, 0, undefined, 6000); }
-        catch (e) { if (!(e instanceof TimeoutError)) throw e; }
-      }
-      if (!st || st.status !== 0 || st.payload.length < 16) {
-        throw new Error('Device stopped answering or returned invalid WRITE_STATE before write began (nothing written).');
-      }
-      if (!u32(st.payload, 12)) {
-        onProgress?.({ phase: 'prepare', done: 0, total: 1, message: 'Preparing flash controller...' });
-        const test = await this.link.request(CMD_WRITE_TEST, 0, undefined, 15000);
-        if (test.status !== 0 || test.payload.length !== 4 || u32(test.payload, 0) !== 0) {
-          throw new Error('Applet flash self-test failed (nothing written).');
+      if (startSector < order.length) {
+        // Check writer state
+        let st = null;
+        for (let t = 0; t < 3 && !st; t++) {
+          try { st = await this.link.request(CMD_WRITE_STATE, 0, undefined, 6000); }
+          catch (e) { if (!(e instanceof TimeoutError)) throw e; }
         }
+        if (!st || st.status !== 0 || st.payload.length < 16) {
+          throw new Error('Device stopped answering or returned invalid WRITE_STATE before write began (nothing written).');
+        }
+        if (!u32(st.payload, 12)) {
+          onProgress?.({ phase: 'prepare', done: 0, total: 1, message: 'Preparing flash controller...' });
+          const test = await this.link.request(CMD_WRITE_TEST, 0, undefined, 15000);
+          if (test.status !== 0 || test.payload.length !== 4 || u32(test.payload, 0) !== 0) {
+            throw new Error('Applet flash self-test failed (nothing written).');
+          }
+        }
+
+        const begin = new Uint8Array(36);
+        begin.set(await sha256(targetRom), 0);
+        w32(begin, 32, crc32(targetRom));
+        const beginRep = await this.link.request(CMD_WRITE_BEGIN, 0, begin, 15000);
+        if (beginRep.status !== 0) throw new Error(`CMD_WRITE_BEGIN rejected (status ${beginRep.status}).`);
       }
 
-      const begin = new Uint8Array(36);
-      begin.set(await sha256(targetRom), 0);
-      w32(begin, 32, crc32(targetRom));
-      const beginRep = await this.link.request(CMD_WRITE_BEGIN, 0, begin, 15000);
-      if (beginRep.status !== 0) throw new Error(`CMD_WRITE_BEGIN rejected (status ${beginRep.status}).`);
-
-      for (let i = 0; i < order.length; i++) {
+      for (let i = startSector; i < order.length; i++) {
         if (shouldCancel?.()) {
           throw new Error(`Write cancelled after ${i}/${order.length} sectors! Keep device powered on; inspect flash state before next write.`);
         }
         const s = order[i];
         const data = targetRom.slice(s, s + SECTOR);
-        await this.putSector(s, data, true, onProgress);
+        await opts.checkpoint?.({verified: i, pending: i});
+        const recoverWrite = this.io.reopen ? async () => {
+          await this.recoverReadLink(onProgress, `Checking the interrupted write at ${hexAddr(s)}.`);
+          const protectedNow = await this.hashProtectedRegions(onProgress, shouldCancel, 'Rechecking protected data');
+          for (const key of ['boot_pram_sha256', 'dpd_sha256', 'saves_sha256']) {
+            if (protectedNow[key] !== plan.protected_before[key]) throw new Error('Protected data changed during recovery.');
+          }
+          return await this.checkInterruptedUpdate(snapshot, targetRom, order, {verified:i, pending:i},
+            onProgress, shouldCancel) === i + 1;
+        } : null;
+        await this.putSector(s, data, true, onProgress, snapshot.subarray(s, s + SECTOR), recoverWrite);
+        await this.collectWriteProfile();
         await sleep(25);
         let readback;
         try {
@@ -1164,7 +1282,13 @@
           // same port and verify the complete intermediate image before
           // letting the existing loop issue another write.
           await this.recoverReadLink(onProgress, `Paused at ${hexAddr(s)}. Reopening the port to check the write.`);
-          readback = await this.read(s, SECTOR);
+          try {
+            readback = await this.read(s, SECTOR);
+          } catch (error) {
+            if (!(error instanceof ReadExhausted) || this.io.baud === BAUD) throw error;
+            await this.recoverReadLink(onProgress, 'Reads still stalled. Switching to compatibility speed.', true);
+            readback = await this.read(s, SECTOR);
+          }
           if (!bytesEqual(readback, data)) throw Error('Recovered sector differs at ' + hexAddr(s));
           const expected = snapshot.slice();
           for (let j = 0; j <= i; j++) {
@@ -1182,6 +1306,7 @@
         if (!bytesEqual(readback, data))
           throw new Error('Immediate readback mismatch at ' + hexAddr(s) + '. Stop and keep power on.');
 
+        await opts.checkpoint?.({verified: i + 1, pending: null});
         this.stats.completedWrites++;
         this.reportLink();
         onProgress?.({
@@ -1227,7 +1352,13 @@
       } catch (error) {
         if (!(error instanceof ReadExhausted) || !this.io.reopen || this.io.closed) throw error;
         await this.recoverReadLink(onProgress, 'Reads stalled after writing. Reconnecting to verify the installed bytes.');
-        postProt = await verifyInstalled();
+        try {
+          postProt = await verifyInstalled();
+        } catch (retryError) {
+          if (!(retryError instanceof ReadExhausted) || this.io.baud === BAUD) throw retryError;
+          await this.recoverReadLink(onProgress, 'Verification still stalled. Switching to compatibility speed.', true);
+          postProt = await verifyInstalled();
+        }
         this.stats.recoveredReads++;
         this.reportLink();
       }
@@ -1265,7 +1396,10 @@
         elapsed_ms: Math.round(performance.now() - t0),
       };
     }
-    async close() { await this.io.close(); }
+    async close() {
+      this.reportLink();
+      await this.io.close();
+    }
   }
 
   function requestWebSerialPort() {

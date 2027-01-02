@@ -97,6 +97,7 @@ function makeMockIo(initialFlash, faults = {}) {
         stats.readCalls++;
         const len = u32(pl, 0);
         if (faults.preflightReadStall && off === 0) return;
+        if (faults.stallAtHighSpeed && this.baud > 460800 && stats.writtenAddrs.includes(off)) return;
         if (faults.stalled && off === 0xcb000 && stats.writtenAddrs.includes(off)) return;
         if (faults.interruptReadback && stats.writtenAddrs.includes(off)) return;
         if (faults.retryReadback && stats.writtenAddrs.includes(off)) {
@@ -436,9 +437,9 @@ for (const changed of [false,true]) {
   }
   assert.equal(dev.stats.timeouts,5);
   assert.equal(dev.stats.reopens,1);
-  assert.equal(io.deviceBaud,460800);
+  assert.equal(io.deviceBaud,2000000);
 }
-console.log('PASS 0xCB000 stall, same-port reopen, 460800 fallback, no repeated writes, stop on changed save');
+console.log('PASS 0xCB000 stall, same-port reopen at 2 Mbps, no repeated writes, stop on changed save');
 
 {
   flash.resetSessionBaud();
@@ -456,8 +457,8 @@ console.log('PASS 0xCB000 stall, same-port reopen, 460800 fallback, no repeated 
   assert.equal(report.verified_written_sectors, plan.order.length);
   assert.deepEqual(io.stats.writtenAddrs, plan.order);
   assert.equal(dev.stats.reopens, 1);
-  assert.equal(io.deviceBaud, 460800);
-  console.log('PASS final verification resumes at compatibility speed without issuing another write');
+  assert.equal(io.deviceBaud, 2000000);
+  console.log('PASS final verification resumes at the current speed without issuing another write');
 }
 
 {
@@ -469,7 +470,57 @@ console.log('PASS 0xCB000 stall, same-port reopen, 460800 fallback, no repeated 
   const plan = await dev.preflight(target, {knownBackup: live});
   assert.deepEqual(plan.backup_bytes, live);
   assert.equal(dev.stats.reopens, 1);
-  assert.equal(io.deviceBaud, 460800);
+  assert.equal(io.deviceBaud, 2000000);
   assert.equal(io.stats.writeSectorCalls, 0);
   console.log('PASS device check recovers a stalled read before writing');
 }
+
+{
+  flash.resetSessionBaud();
+  const {dev, io} = await device(live, {stallAtHighSpeed:true});
+  await flash.configureSpeed(dev, 2000000);
+  io.reopen = async () => {};
+  const plan = await dev.preflight(target, {knownBackup: live});
+  const report = await dev.flash(target, {plan, snapshot:live});
+  assert.ok(report.write_verified);
+  assert.deepEqual(io.stats.writtenAddrs, plan.order);
+  assert.equal(dev.stats.reopens, 2);
+  assert.equal(io.deviceBaud, 460800);
+  console.log('PASS compatibility fallback only after a second failure at the current speed');
+}
+
+// Simulate a restart after persistence recorded an in-flight sector. Test
+// both possible outcomes and unknown bytes anywhere in the snapshot.
+for (const state of ['sent','unsent','torn','changed-save','changed-boot','changed-program','changed-neighbor']) {
+  const {dev: first, io: firstIo} = await device(live);
+  const {target_rom, backup_bytes, ...plan} = await first.preflight(target, {knownBackup:live});
+  let checkpoint;
+  await assert.rejects(first.flash(target, {plan, snapshot:live, checkpoint: next => {
+    checkpoint = JSON.parse(JSON.stringify(next));
+    if (next.verified === 1 && next.pending === null) throw new Error('Simulated tab crash');
+  }}), /Simulated tab crash/);
+  assert.deepEqual(firstIo.stats.writtenAddrs, plan.order.slice(0,1));
+  // The attempted post-write checkpoint never commits in this scenario.
+  assert.deepEqual(checkpoint, {pending:null, verified:1});
+  checkpoint = {pending:0, verified:0};
+  const intermediate = firstIo.flashMem.slice();
+  const addr = plan.order[0];
+  if (state === 'unsent') intermediate.set(live.subarray(addr,addr+4096),addr);
+  if (state === 'torn') intermediate[addr+99] ^= 1;
+  if (state === 'changed-save') intermediate[0xd29010] ^= 1;
+  if (state === 'changed-boot') intermediate[0x40] ^= 1;
+  if (state === 'changed-program') intermediate[0x81000] ^= 1;
+  if (state === 'changed-neighbor') intermediate[(addr & ~0xffff) + 0x77] ^= 1;
+  const {dev, io} = await device(intermediate);
+  const run = dev.flash(target, {plan, snapshot:live, resume:checkpoint});
+  if (['sent','unsent'].includes(state)) {
+    const report = await run;
+    assert.ok(report.write_verified);
+    assert.deepEqual(io.stats.writtenAddrs, plan.order.slice(state === 'sent' ? 1 : 0));
+    assert.deepEqual(io.flashMem, target);
+  } else {
+    await assert.rejects(run, /differ|changed/);
+    assert.equal(io.stats.writeSectorCalls, 0);
+  }
+}
+console.log('PASS journal validates live bytes, skips committed sectors, stops on unknown bytes');

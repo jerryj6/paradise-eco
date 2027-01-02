@@ -47,6 +47,7 @@
 <button class="mini-chip" id="remember-rom" type="button" hidden>Remember original on this computer</button>
 <button class="mini-chip" id="use-remembered" type="button" hidden>Use remembered original</button>
 <button class="mini-chip" id="forget-rom" type="button" hidden>Forget original</button>
+<button class="mini-chip" id="resume-update" type="button" hidden>Resume interrupted update</button>
 <details id="recovery-files" hidden>
 <summary>Local recovery copies</summary>
 <p>Studio stores these on this computer. Download a copy to keep it outside Studio.</p>
@@ -358,6 +359,7 @@
 <small>Use Compatibility if reads have failed. Higher speeds depend on your adapter and wiring.</small>
 <button class="mini-chip" id="choose-adapter" type="button" hidden>Choose USB adapter</button>
 <output id="uart-stats" aria-live="off"></output>
+<button class="mini-chip" id="save-link-report" type="button" hidden>Download serial log</button>
 </div></details>
 
 <div class="flash-opts" id="flash-options-box">
@@ -387,6 +389,7 @@
 <button autofocus="" class="btn-pill uart-btn" id="dialog-run-dump" type="button">Read 16 MiB</button>
 <button class="btn-pill primary" disabled="" id="dialog-run-preflight" type="button">Check device</button>
 <button class="btn-pill flash-btn" disabled="" id="dialog-run-flash" type="button">Install update</button>
+<button class="btn-pill flash-btn" id="dialog-run-resume" type="button" hidden>Check device and resume</button>
 <form method="dialog">
 <button class="btn-pill" id="dialog-cancel-btn" type="submit" value="cancel">Close</button>
 </form>
