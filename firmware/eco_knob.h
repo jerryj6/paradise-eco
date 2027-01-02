@@ -3,14 +3,13 @@
  *
  * Bespoke Aesthetic: Machined Anodized Silver Studio Knob + Warm-Amber Twin VU Meters
  *   - KNOB Mode : Giant brushed-aluminum rotary dial w/ 16 radial ticks, glowing value arc,
- *                 rotating pointer dot, 2x numeric readout, profile selector
+ *                 rotating pointer dot and 2x numeric readout
  *   - VU Mode   : Classic backlit cream/amber twin analog VU needles (L / R) w/ red +dB zone
  *   - Protocol  : PKB1 (COBS + CRC-16/CCITT-FALSE over UART1 0x4000B000, 3.3 V TTL ONLY)
  *   - Restores UART1 registers cleanly on exit.
  *
  * Controls:
  *   - Dial  : turn value (0..100) and emit live PKB_EVT delta back to Mac host
- *   - A     : cycle profile (VOL / BRT / SCRUB / MIDI / TABS)
  *   - Click : trigger press/mute/play action (PKB_EVT edge)
  *   - B     : toggle KNOB <-> VU METERS view
  *   - C     : restore UART1 & exit to PROGRAMS
@@ -44,25 +43,26 @@ typedef struct {
     uint32_t rx_overflow;
     uint16_t tx_seq;
     uint16_t crc_errs;
-    uint8_t  profile;       /* 0=VOL,1=BRT,2=SCRUB,3=MIDI,4=TABS */
     uint8_t  value;         /* 0..100 */
     uint8_t  vu_l;          /* 0..100 */
     uint8_t  vu_r;          /* 0..100 */
     uint8_t  vu_mode;       /* 0=KNOB, 1=VU */
     uint8_t  connected;
     uint8_t  muted;
-    uint8_t  pad0;
+    uint8_t  control;
+    uint8_t  vu_valid;
+    uint16_t last_rx;
     char     label[16];
 } KnobArena;
 
 _Static_assert(sizeof(KnobArena) <= PROG_ARENA_MAX, "KnobArena must fit inside 16 KiB arena");
 
 static void pkb_send_evt(KnobArena *ka, int8_t delta, uint8_t edges) {
-    uint8_t pl[4] = { ka->profile, ka->value, (uint8_t)delta, edges };
+    uint8_t pl[4] = { 0u, ka->value, (uint8_t)delta, edges };
     eco_tmm_send(PKB_EVT, ka->tx_seq++, pl, sizeof(pl), ka->tx_raw, sizeof(ka->tx_raw), ka->tx_cobs, sizeof(ka->tx_cobs));
 }
 
-static void pkb_handle_frame(KnobArena *ka, uint32_t raw_len) {
+static void pkb_handle_frame(KnobArena *ka, uint32_t raw_len, uint16_t frame) {
     if (raw_len < 8u || ka->rx_raw[0] != PKB_VER) { ka->crc_errs++; return; }
     uint8_t typ = ka->rx_raw[1];
     uint16_t plen = (uint16_t)((uint16_t)ka->rx_raw[4] | ((uint16_t)ka->rx_raw[5] << 8));
@@ -72,7 +72,10 @@ static void pkb_handle_frame(KnobArena *ka, uint32_t raw_len) {
     const uint8_t *pl = &ka->rx_raw[6];
     if (typ == PKB_STATE && plen >= 20u) {
         ka->connected = 1u;
-        ka->profile = pl[0] % 5u;
+        ka->last_rx = frame;
+        ka->vu_valid = pl[2] <= 100u && pl[3] <= 100u;
+        ka->control = plen >= 21u && (pl[20] & 2u);
+        ka->muted = plen >= 21u && (pl[20] & 1u);
         ka->value = pl[1] > 100u ? 100u : pl[1];
         ka->vu_l = pl[2] > 100u ? 100u : pl[2];
         ka->vu_r = pl[3] > 100u ? 100u : pl[3];
@@ -82,17 +85,15 @@ static void pkb_handle_frame(KnobArena *ka, uint32_t raw_len) {
     }
 }
 
-static void knob_app_enter(const EcoConfig *c) {
+static uint32_t knob_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c); prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(KnobArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     KnobArena *ka = (KnobArena *)(uintptr_t)mem;
-    ka->profile = 0u; ka->value = 64u; ka->vu_l = 52u; ka->vu_r = 46u;
-    ka->label[0] = 'M'; ka->label[1] = 'A'; ka->label[2] = 'C'; ka->label[3] = ' ';
-    ka->label[4] = 'V'; ka->label[5] = 'O'; ka->label[6] = 'L'; ka->label[7] = '\0';
     eco_uart1_open(&ka->uart_bak, 460800u);
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void knob_app_exit(const EcoConfig *c, uint32_t *obj) {
@@ -111,31 +112,19 @@ static void knob_app_update(const EcoConfig *c, uint32_t *obj) {
     int32_t dial = app_poll_dial_delta(c, &ps->last_detent);
     uint32_t fell = app_poll_edges(&ps->prev_p0);
     if (fell & PIN_BIT_C) { knob_app_exit(c, obj); return; }
-    if (fell & PIN_BIT_B) { ka->vu_mode ^= 1u; prog_sfx(c, 0u); }
-    if (fell & PIN_BIT_A) {
-        ka->profile = (uint8_t)((ka->profile + 1u) % 5u);
-        pkb_send_evt(ka, 0, 1u);
-        prog_sfx(c, 0u);
-    }
-    if (fell & PIN_BIT_DIAL_CLICK) {
-        ka->muted ^= 1u;
-        pkb_send_evt(ka, 0, 8u);
-        prog_sfx(c, 0u);
-    }
-    if (dial != 0) {
-        int32_t nv = (int32_t)ka->value + dial * 4;
-        if (nv < 0) nv = 0; if (nv > 100) nv = 100;
-        ka->value = (uint8_t)nv;
-        int8_t d = dial > 127 ? 127 : (dial < -128 ? -128 : (int8_t)dial);
-        pkb_send_evt(ka, d, 0u);
-        prog_sfx(c, 0u);
-    }
+    if (ka->connected && (uint16_t)(ps->frame_cnt - ka->last_rx) >= 160u) ka->connected = 0u;
+    if (ka->connected) {
+        if (fell & PIN_BIT_B) { ka->vu_mode ^= 1u; prog_sfx(c, 0u); }
+        if (ka->control && (fell & PIN_BIT_DIAL_CLICK)) {
+            pkb_send_evt(ka, 0, 8u);
+            prog_sfx(c, 0u);
+        }
+        if (ka->control && dial != 0) {
+            int8_t d = dial > 127 ? 127 : (dial < -128 ? -128 : (int8_t)dial);
+            pkb_send_evt(ka, d, 0u);
+            prog_sfx(c, 0u);
+        }
 
-    /* Demo needle bounce when host not yet connected */
-    if (!ka->connected) {
-        uint32_t f = ps->frame_cnt;
-        ka->vu_l = (uint8_t)(28u + ((f * 17u) % 56u));
-        ka->vu_r = (uint8_t)(22u + ((f * 13u + 19u) % 62u));
     }
 
     uint32_t budget = 2048u;
@@ -144,7 +133,7 @@ static void knob_app_update(const EcoConfig *c, uint32_t *obj) {
         if (b == 0u) {
             if (!ka->rx_overflow && ka->rx_len > 0u) {
                 uint32_t rlen = eco_cobs_decode(ka->rx_cobs, ka->rx_len, ka->rx_raw, PKB_RAW_CAP);
-                if (rlen > 0u) pkb_handle_frame(ka, rlen); else ka->crc_errs++;
+                if (rlen > 0u) pkb_handle_frame(ka, rlen, ps->frame_cnt); else ka->crc_errs++;
             }
             ka->rx_len = 0u; ka->rx_overflow = 0u;
         } else if (ka->rx_len < PKB_RX_CAP) ka->rx_cobs[ka->rx_len++] = b;
@@ -180,15 +169,17 @@ static void knob_app_draw(const EcoConfig *c) {
     uint16_t *fb = prog_fb(c);
     KnobArena *ka = (KnobArena *)(uintptr_t)ps->arena_ptr;
     if (!ka) return;
+    if (!ka->connected) { prog_draw_disconnected(fb, "PARAKNOB"); return; }
 
-    static const char PNAMES[5][7] = { "VOLUME", "BRIGHT", "SCRUB ", "MIDI  ", "TABS  " };
     if (ka->vu_mode) {
         /* Vintage Analog Twin VU Meter Panel */
         prog_fill_screen(fb, 0x18E3u);
         prog_text5x7(fb, 8, 3, 0xE71Cu, 0u, 0u, "PARAKNOB");
-        prog_text5x7(fb, 92, 3, ka->connected ? P_COL_GREEN : KB_ACCENT, 0u, 0u, ka->connected ? "LIVE" : "DEMO");
-        knob_draw_vu_meter(fb, 16, ka->vu_l, "L");
-        knob_draw_vu_meter(fb, 66, ka->vu_r, "R");
+        prog_text5x7(fb, 92, 3, P_COL_GREEN, 0u, 0u, "LIVE");
+        if (ka->vu_valid) {
+            knob_draw_vu_meter(fb, 16, ka->vu_l, "L");
+            knob_draw_vu_meter(fb, 66, ka->vu_r, "R");
+        } else prog_text5x7_center(fb, 59, P_COL_MUTED, "NO LEVEL DATA");
         prog_text5x7_center(fb, 116, 0xC618u, "B:KNOB  DL:VAL  C:EX");
         return;
     }
@@ -198,8 +189,7 @@ static void knob_app_draw(const EcoConfig *c) {
     static const int8_t RY[16] = {  18,  8, -4,-15,-24,-29,-29,-24,-15,-4, 8,18,26,30,31,30 };
     prog_fill_screen(fb, KB_CHASSIS);
     eco_fb_rect(fb, 3, 3, 124, 124, KB_RING);
-    prog_text5x7(fb, 8, 7, 0xDEDBu, 0u, 0u, PNAMES[ka->profile % 5u]);
-    prog_text5x7(fb, 90, 7, ka->connected ? P_COL_GREEN : KB_ACCENT, 0u, 0u, ka->connected ? "UART" : "DEMO");
+    prog_text5x7(fb, 8, 7, 0xDEDBu, 0u, 0u, ka->label[0] ? ka->label : "VOLUME");
 
     const int32_t cx = 64, cy = 62;
     /* 12-segment value ring arc */
@@ -231,7 +221,7 @@ static void knob_app_draw(const EcoConfig *c) {
         prog_fmt_str_cat(buf, sizeof(buf), "%");
         prog_text5x7_s2(fb, ka->value == 100u ? 40 : (ka->value < 10u ? 52 : 46), 88, 0xFFFFu, buf);
     }
-    prog_text5x7_center(fb, 113, 0x9CD3u, "A:PROF B:VU CLK:MUTE");
+    prog_text5x7_center(fb, 113, 0x9CD3u, ka->control ? "B:VU  CLICK:MUTE" : "READ ONLY  B:VU");
 }
 
 #endif /* ECO_KNOB_H */

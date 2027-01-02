@@ -461,7 +461,7 @@ typedef struct {
     char     b32_buf[33];     /* up to 32 Base32 chars = 160-bit secret */
 } TotpUiState;
 
-_Static_assert(sizeof(TotpUiState) <= 88u, "TotpUiState must fit in EcoScratch.app_buf");
+_Static_assert(sizeof(TotpUiState) <= 80u, "TotpUiState must fit in EcoScratch.app_buf");
 
 static inline TotpUiState *totp_state(const EcoConfig *c) {
     return (TotpUiState *)(uintptr_t)&eco_scratch(c)->app_buf[0];
@@ -582,16 +582,14 @@ static char totp_b32_char(uint32_t idx) {
     return '>'; /* [SAVE] */
 }
 
-static void totp_app_enter(const EcoConfig *c) {
+static uint32_t totp_app_enter(const EcoConfig *c) {
     TotpUiState *st = totp_state(c);
     uint8_t *raw = (uint8_t *)st;
     for (uint32_t i = 0u; i < sizeof(TotpUiState); ++i) raw[i] = 0u;
 
-    EcoTotpVault *v = 0;
-    if (c->fn_malloc != 0u) {
-        v = (EcoTotpVault *)((malloc_fn)c->fn_malloc)(sizeof(EcoTotpVault), 0u);
-    }
+    EcoTotpVault *v = eco_app_malloc(c, sizeof(EcoTotpVault));
     st->vault_ptr = (uint32_t)(uintptr_t)v;
+    if (!v) return 0u;
     if (v && totp_vault_load(c, v)) {
         st->unlocked = (v->pin_enabled == 0u) ? 1u : 0u;
         st->mode = (v->pin_enabled == 0u) ? TOTP_M_DASH : TOTP_M_PIN_LOCK;
@@ -600,19 +598,26 @@ static void totp_app_enter(const EcoConfig *c) {
     }
     st->last_detent = app_dial_position(c);
     st->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void totp_app_exit(const EcoConfig *c, uint32_t *obj) {
     TotpUiState *st = totp_state(c);
     if (st->vault_ptr != 0u && c->fn_free != 0u) {
-        uint8_t *vp = (uint8_t *)(uintptr_t)st->vault_ptr;
+        volatile uint8_t *vp = reg8(st->vault_ptr);
         for (uint32_t i = 0u; i < sizeof(EcoTotpVault); ++i) vp[i] = 0u;
         ((free_fn)c->fn_free)((void *)(uintptr_t)st->vault_ptr);
         st->vault_ptr = 0u;
     }
     st->unlocked = 0u;
     for (uint32_t i = 0u; i < 4u; ++i) { st->pin[i] = 0u; st->new_pin[i] = 0u; }
-    for (uint32_t i = 0u; i < 33u; ++i) st->b32_buf[i] = 0;
+    volatile uint8_t *raw = (volatile uint8_t *)st;
+    for (uint32_t i = 0u; i < sizeof(*st); ++i) raw[i] = 0u;
+    if (!obj) return;
+    if (eco_scratch(c)->app_owner) {
+        eco_scratch(c)->app_owner = 0u;
+        v2_apply_idle_timeouts();
+    }
     ((sfx_play_fn)c->fn_sfx_play)(1u, 100u);
     ((state_set_fn)c->fn_state_set)(obj, 0xBD0u); /* Return to PROGRAMS menu */
     ((substate_set_fn)c->fn_substate_set)(obj, 0);

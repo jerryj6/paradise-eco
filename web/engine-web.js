@@ -91,46 +91,46 @@
 
   const OFF_V2_DMA_START_GUARD = 1260;
   const OFF_V2_DIRTY_SYNC_AND_BLIT = 1340;
-  const OFF_V2_W1_DMA_BUSY_WFI = 2208;
-  const OFF_V2_W1_DMA_START_DIRTY = 2226;
-  const OFF_V2_IDLE_DIM_HOOK = 2346;
-  const OFF_V2_ADC_POWER_GATE_HOOK = 2948;
-  const OFF_V2_DIAL_SYSTICK_HOOK = 3214;
-  const OFF_V2_AUDIO_SYSTICK_HOOK = 3302;
-  const OFF_V2_BL_SET = 3448;
-  const OFF_V2_BOOT_APPLY_CONTRAST = 3546;
-  const OFF_V2_AUDIO_SET = 3564;
-  const OFF_V2_BOOT_APPLY_SOUND = 3620;
-  const OFF_V2_APPLY_IDLE_TIMEOUTS = 3780;
-  const OFF_V2_BRIGHTNESS_INIT_HOOK = 3946;
-  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 3988;
-  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4220;
-  const OFF_V2_SITTER_BUTTONS = 53882;
-  const OFF_V2_SETTINGS_BACK = 54044;
-  const OFF_V2_NIGHT_MENU = 53748;
-  const OFF_V2_SOUND_INIT_HOOK = 4684;
-  const OFF_V2_SOUND_UPDATE_HOOK = 4748;
-  const OFF_V2_SOUND_DRAW_HOOK = 5024;
-  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5374;
-  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5502;
-  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5542;
-  const OFF_V2_QOL_SITTER_SPEND_HOOK = 5660;
-  const OFF_V2_QOL_ALERT_SFX_HOOK = 5756;
-  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 5808;
-  const OFF_V2_QOL_TICK_HOOK = 5912;
-  const OFF_V2_QOL_ROLLOVER_HOOK = 6508;
-  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6546;
-  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7516;
-  const OFF_V2_OEM_MENU_STR_HOOK = 7940;
-  const OFF_V2_SETTINGS_SELECT_HOOK = 9114;
-  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9344;
-  const OFF_V2_SETTINGS_SWITCH_TAIL = 11944;
-  const OFF_V2_SETTINGS_DRAW_HOOK = 29620;
+  const OFF_V2_W1_DMA_BUSY_WFI = 2536;
+  const OFF_V2_W1_DMA_START_DIRTY = 2554;
+  const OFF_V2_IDLE_DIM_HOOK = 2674;
+  const OFF_V2_ADC_POWER_GATE_HOOK = 3312;
+  const OFF_V2_DIAL_SYSTICK_HOOK = 3578;
+  const OFF_V2_AUDIO_SYSTICK_HOOK = 3666;
+  const OFF_V2_BL_SET = 3812;
+  const OFF_V2_BOOT_APPLY_CONTRAST = 3910;
+  const OFF_V2_AUDIO_SET = 3928;
+  const OFF_V2_BOOT_APPLY_SOUND = 3984;
+  const OFF_V2_APPLY_IDLE_TIMEOUTS = 4144;
+  const OFF_V2_BRIGHTNESS_INIT_HOOK = 4310;
+  const OFF_V2_BRIGHTNESS_UPDATE_HOOK = 4352;
+  const OFF_V2_BRIGHTNESS_DRAW_HOOK = 4584;
+  const OFF_V2_SITTER_BUTTONS = 60746;
+  const OFF_V2_SETTINGS_BACK = 60908;
+  const OFF_V2_NIGHT_MENU = 60612;
+  const OFF_V2_SOUND_INIT_HOOK = 5048;
+  const OFF_V2_SOUND_UPDATE_HOOK = 5112;
+  const OFF_V2_SOUND_DRAW_HOOK = 5388;
+  const OFF_V2_QOL_TIME_BUCKET_HOOK = 5738;
+  const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK = 5866;
+  const OFF_V2_QOL_SITTER_GP_CHECK_HOOK = 5906;
+  const OFF_V2_QOL_SITTER_SPEND_HOOK = 6024;
+  const OFF_V2_QOL_ALERT_SFX_HOOK = 6120;
+  const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK = 6172;
+  const OFF_V2_QOL_TICK_HOOK = 6276;
+  const OFF_V2_QOL_ROLLOVER_HOOK = 6872;
+  const OFF_V2_QOL_CATCHUP_ENTRY_HOOK = 6910;
+  const OFF_V2_STR_LOOKUP_LANG_HOOK = 7880;
+  const OFF_V2_OEM_MENU_STR_HOOK = 8304;
+  const OFF_V2_SETTINGS_SELECT_HOOK = 9478;
+  const OFF_V2_LZ4_OR_DEFLATE_DISPATCH = 9708;
+  const OFF_V2_SETTINGS_SWITCH_TAIL = 18004;
+  const OFF_V2_SETTINGS_DRAW_HOOK = 36040;
 
-  const ECO_PAYLOAD_EXPECTED_LEN = 155496;
+  const ECO_PAYLOAD_EXPECTED_LEN = 156328;
   const ECO_PAYLOAD_EXPECTED_MAGIC = 0x4F434550; // "PECO"
   const ECO_PAYLOAD_EXPECTED_VER = 12;
-  const ECO_PAYLOAD_EXPECTED_SHA256 = 'c78cccfea78e4d18a3e479169e8ba8d05c6b200851f881d19103a02108c29133';
+  const ECO_PAYLOAD_EXPECTED_SHA256 = '82754c61bf42ba0f4a334d5770c5c1ec6cda033ff86d24a6f96458a6471245cc';
 
   const APP_F_DEFLATE_CODEC = 1 << 0;
   const APP_F_TOTP_VAULT = 1 << 1;
@@ -3661,6 +3661,42 @@
     return rows;
   }
 
+  function planXipLayout(capacity, prefix, payload, font, p8, anki, media) {
+    const align = (n) => (n + 3) & ~3;
+    const endFor = (fontBytes, cartBytes) => {
+      const fontOffset = prefix + payload + (cartBytes ? align(payload) - payload : 0);
+      const p8Offset = fontOffset + fontBytes;
+      const afterCarts = p8Offset + cartBytes;
+      const ankiOffset = anki ? align(afterCarts) : afterCarts;
+      const afterDeck = ankiOffset + anki;
+      const mediaOffset = media ? align(afterDeck) : afterDeck;
+      return { fontOffset, p8Offset, ankiOffset, mediaOffset, used: mediaOffset + media };
+    };
+    const fontBytes = endFor(font, p8).used <= capacity ? font : 0;
+    const result = endFor(fontBytes, p8);
+    let low = 0, high = capacity;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (endFor(0, mid).used <= capacity) low = mid;
+      else high = mid - 1;
+    }
+    return { ...result, capacity, payload, prefix, font: fontBytes, p8, anki, media,
+      padding: result.used - prefix - payload - fontBytes - p8 - anki - media, cartCapacity: low };
+  }
+
+  function compileProgramCarts(opts) {
+    const p8 = root.ParadiseP8 || (typeof require === 'function' ? require('./p8-compiler.js') : null);
+    if (!p8) throw new Error('p8-compiler.js not loaded');
+    const carts = opts.p8_cart_blobs;
+    const maps = opts.p8_controls || [];
+    if (maps.length && maps.length !== carts.length) throw new Error('Expected one control map per cartridge.');
+    const compiled = carts.map((item, i) => {
+      const [name, blob] = Array.isArray(item) ? item : [item.name, item.bytes];
+      return p8.compileP8Cart(p8.parseP8Cart(blob, name), maps[i]);
+    });
+    return p8.buildP8Bank(compiled);
+  }
+
   async function patchRom(origRom, opts, payloadOverride) {
     validateSonixRom(origRom);
     const mylab = isMyLabRom(origRom);
@@ -3751,41 +3787,22 @@
 
       // Optional Real PICO-8 Multi-Cart Bank (`P8BK`) appended right after eco_payload.bin in XIP slack!
       let p8BankBytes = null;
-      const p8Carts = opts.p8_cart_blobs || [];
-      if (!syms.is_mylab && opts.fine_ui_eco && opts.app_pico8 && p8Carts.length > 0) {
-        const P8 = (typeof root !== 'undefined' && root.ParadiseP8) || (typeof require === 'function' ? require('./p8-compiler.js') : null);
-        if (!P8) throw new Error('p8-compiler.js not loaded');
-        const maps = opts.p8_controls || [];
-        if (maps.length && maps.length !== p8Carts.length) throw new Error('Expected one control map per cartridge.');
-        const compiled = p8Carts.map((item, i) => {
-          const name = Array.isArray(item) ? item[0] : item.name;
-          const blob = Array.isArray(item) ? item[1] : item.bytes;
-          return P8.compileP8Cart(P8.parseP8Cart(blob, name), maps[i]);
-        });
-        p8BankBytes = P8.buildP8Bank(compiled);
-        const pad = (4 - (payload.length & 3)) & 3;
-        if (pad) {
-          const padded = new Uint8Array(payload.length + pad);
-          padded.set(payload); padded.fill(0xFF, payload.length);
-          payload = padded;
-        }
-        wr32(payload, OFF_P8_BANK_VA, (payloadVa + payload.length) >>> 0);
+      if (!syms.is_mylab && opts.fine_ui_eco && opts.app_pico8 && opts.p8_cart_blobs?.length) {
+        p8BankBytes = compileProgramCarts(opts);
       }
 
-      if ((hasProgramsEnabled(opts)) &&
-          slackFileStart + slack.length + payload.length + 38 * 24 + (p8BankBytes?.length || 0) <= slackFileEnd) {
-        const font = programFont(origArc.sections[0].data, origArc.sections[1].data);
-        if (font) {
-          wr32(payload, 0x45c, payloadVa + payload.length);
-          if (p8BankBytes) wr32(payload, OFF_P8_BANK_VA, payloadVa + payload.length + font.length);
-          const extended = new Uint8Array(payload.length + font.length);
-          extended.set(payload);
-          extended.set(font, payload.length);
-          payload = extended;
-        }
+      const font = hasProgramsEnabled(opts) ? programFont(origArc.sections[0].data, origArc.sections[1].data) : null;
+      const layout = planXipLayout(slackFileEnd - slackFileStart, slack.length, payload.length,
+        font?.length || 0, p8BankBytes?.length || 0, opts.anki_bank_bytes?.length || 0, opts.media_bank_bytes?.length || 0);
+      if (layout.used > layout.capacity) {
+        throw new Error(`Payload (${layout.used} B) exceeds safe XIP slack window (${layout.capacity} B)`);
       }
       const payloadStart = slack.length;
+      if (layout.font) wr32(payload, 0x45c, payloadVa + layout.fontOffset - payloadStart);
+      if (layout.p8) wr32(payload, OFF_P8_BANK_VA, payloadVa + layout.p8Offset - payloadStart);
       for (let i = 0; i < payload.length; i++) slack.push(payload[i]);
+      while (slack.length < layout.fontOffset) slack.push(255);
+      if (layout.font) for (const byte of font) slack.push(byte);
       if (p8BankBytes) {
         for (let i = 0; i < p8BankBytes.length; i++) slack.push(p8BankBytes[i]);
       }
@@ -3795,17 +3812,16 @@
         if (!data?.length) continue;
         if (!opts['app_'+key]) throw new Error('Enable the program before adding its file.');
         validateProgramBank(key,data);
-        while (slack.length % 4) slack.push(255);
-        wr32(slack,payloadStart+offset,payloadVa+slack.length-payloadStart);
+        const bankOffset = layout[key + 'Offset'];
+        while (slack.length < bankOffset) slack.push(255);
+        wr32(slack,payloadStart+offset,payloadVa+bankOffset-payloadStart);
         for (const byte of data) slack.push(byte);
       }
 
       const idleTramp = [...t32Bl(idleDimTrampVa, payloadVa + OFF_V2_IDLE_DIM_HOOK), 0x06, 0xB0, 0x80, 0xBD];
       for (let i = 0; i < 8; i++) slack[idleTrampIdx + i] = idleTramp[i];
 
-      if (slackFileStart + slack.length > slackFileEnd) {
-        throw new Error(`Payload (${slack.length} B) exceeds safe XIP slack window (${slackFileEnd - slackFileStart} B)`);
-      }
+      if (slack.length !== layout.used) throw new Error('XIP layout changed while building.');
       xipSlackAdded = slack.length;
       opt.set(slack, slackFileStart);
 
@@ -4180,9 +4196,9 @@
       if (!EMBEDDED_PAYLOAD_B64.startsWith('__')) return decodeB64(EMBEDDED_PAYLOAD_B64).length;
       return ECO_PAYLOAD_EXPECTED_LEN;
     }
-    function calcExactXipSlackAdded(opts) {
+    function planXip(opts, p8Bytes) {
       const payLen = getEcoPayloadLen();
-      if (!syms) return payLen + 64;
+      if (!syms) throw new Error('Studio could not find a safe code space for this firmware.');
       let curVa = syms.xip_slack_va;
       if (syms.dma_clear_entry !== null && syms.fn_fb_get_ptr !== 0) {
         curVa += buildDmaLcdClear(curVa, syms.fn_fb_zero_fill, syms.fn_fb_get_ptr, syms.fn_dma_start, syms.fn_dma_busy).length;
@@ -4191,8 +4207,9 @@
       curVa += 8;
       if (!syms.is_mylab && opts && needsCatchupHook(opts)) curVa += 8;
       while ((curVa & 3) !== 0) curVa++;
-      const fontBytes = (hasProgramsEnabled(opts)) && menuFont ? menuFont.length : 0;
-      return (curVa - syms.xip_slack_va) + payLen + fontBytes + (opts?.anki_bank_bytes?.length || 0) + (opts?.media_bank_bytes?.length || 0);
+      const fontBytes = hasProgramsEnabled(opts) && menuFont ? menuFont.length : 0;
+      return planXipLayout(syms.xip_slack_end_va - syms.xip_slack_va, curVa - syms.xip_slack_va, payLen,
+        fontBytes, p8Bytes, opts.anki_bank_bytes?.length || 0, opts.media_bank_bytes?.length || 0);
     }
 
     let cancelled = false;
@@ -4500,7 +4517,7 @@
       return { fontBytes, fontPrunedSaved, fontRleSaved, fontLz4Saved, fontDedupSaved };
     }
 
-    function compute(opts) {
+    function compute(opts, p8Bytes = null) {
       if (opts.fine_ui_eco && (!opts.power_core || opts.profile !== 'safe_max_v3')) {
         throw new Error('Fine UI requires the Safe-Max Power Engine.');
       }
@@ -4512,7 +4529,11 @@
       }
       const wantXip = (opts.profile !== 'space_compactor' && opts.power_core) ||
         (!mylab && (anyQolEnabled(opts) || opts.deflate_sprites || hasProgramsEnabled(opts)));
-      const xipAdded = wantXip ? calcExactXipSlackAdded(opts) : 0;
+      if (p8Bytes === null && opts.app_pico8 && opts.p8_cart_blobs?.length) {
+        p8Bytes = compileProgramCarts(opts).length;
+      }
+      const xipLayout = wantXip ? planXip(opts, opts.app_pico8 ? p8Bytes || 0 : 0) : null;
+      const xipAdded = xipLayout?.used || 0;
 
       const sec0 = opts.compact_arc2 ? strippedSec0 : origSec0;
       const sec0Saved = opts.compact_arc2 ? strippedSec0Saved : 0;
@@ -4589,9 +4610,9 @@
         sec1_lossy_bytes_saved: lossySaved,
         sec2_lang_bytes_saved: locStats.sec2_bytes_saved,
         char_lz4_extra_saved: charLz4ExtraSaved,
-        optional_font_bytes: wantXip && hasProgramsEnabled(opts) && menuFont ? menuFont.length : 0,
+        xip_layout: xipLayout,
         xip_slack_added_bytes: xipAdded,
-        xip_slack_total_bytes: xipSlackTotal,
+        xip_slack_total_bytes: xipLayout?.capacity ?? xipSlackTotal,
         total_space_saved_bytes: arc2Reclaimed - xipAdded,
       };
     }

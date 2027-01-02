@@ -148,6 +148,8 @@ pre, .uart-log { font: .85rem/1.5 ui-monospace, monospace }
 .legend, .xip-meta, .stat-duo, .prog-two-col, .cart-grid, .comparison { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)) }
 .legend, .xip-meta { grid-template-columns: repeat(3,minmax(0,1fr)); font-size: .79rem; margin: 7px 0; color: var(--muted); font-variant-numeric: tabular-nums }
 .legend strong, .xip-meta strong { display: block; color: #fff }
+.storage-breakdown dl { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; margin:8px 0; font-size:.85rem }
+.storage-breakdown dd { margin:0; font-variant-numeric:tabular-nums }
 #leg-saved { color: var(--lime) }
 .prog-subpanel { margin-bottom: 20px; padding: 17px; border: 1px solid var(--line); background: #f4f6ff; border-radius: 8px }
 .prog-field, .prog-field-inline, .prog-settings-row, .p8-budget-row { margin-top: 10px }
@@ -257,6 +259,7 @@ dialog h1 { font-size: 1.42rem }
 .cart-picker select { flex: 1 1 150px }
 .p8-cart-item { padding: 0; border-radius: 12px; border-color: var(--rim) }
 .cart-head { background: #e9effe; padding: 10px 14px; border-radius: 11px 11px 0 0 }
+.p8-cart-meta > span { display:block; overflow-wrap:anywhere }
 .p8-thumb { width: 46px }
 .cart-controls { padding: 14px 16px; display: flex; align-items: center; flex-wrap: wrap; column-gap: 14px }
 .cart-controls .cart-presets { margin: 0 0 0 auto }
@@ -289,6 +292,8 @@ dialog h1 { font-size: 1.42rem }
 .extras .program-switch { grid-template-columns:minmax(0,1fr) 44px; border-top:1px solid var(--line); padding:11px 0 }
 .bank { padding:0 0 14px }
 .bank input { display:block; width:100%; margin:6px 0 }
+.program-help { margin:0 0 12px; font-size:.85rem }
+.program-help p { margin:6px 0 }
 
 .local-files { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px }
 .local-files details { width: 100%; overflow-wrap: anywhere }

@@ -208,7 +208,7 @@ meta = {
     "sram_stub": {"offset": stub_off, "size_bytes": stub_sz0},
     "exports": exports,
     "audit_offsets": {k: v for k, v in s0.items() if k in (
-        "totp_vault_load", "totp_vault_save_flash", "p8_vm_load_cart", "p8_vm_tick_and_draw",
+        "eco_app_launch", "eco_app_sync", "totp_vault_load", "totp_vault_save_flash", "p8_vm_load_cart", "p8_vm_tick_and_draw",
         "p8_load_controls", "p8_map_input", "pico8_app_update", "totp_app_update",
         "tamamine_app_enter", "tamamine_app_update", "tamamine_app_draw",
         "tamamine_mine_batch", "tamamine_mine_batch_end",

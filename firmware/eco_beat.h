@@ -85,10 +85,10 @@ static void beat_load_preset(BeatArena *ba, uint8_t p) {
     ba->ticks_per_step = SPD[ba->preset];
 }
 
-static void beat_app_enter(const EcoConfig *c) {
+static uint32_t beat_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c); prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(BeatArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     BeatArena *ba = (BeatArena *)(uintptr_t)mem;
     beat_bz_save(ba);
     ba->rng = 0x1337C0DEu;
@@ -96,6 +96,7 @@ static void beat_app_enter(const EcoConfig *c) {
     beat_load_preset(ba, 0u);
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void beat_app_exit(const EcoConfig *c, uint32_t *obj) {

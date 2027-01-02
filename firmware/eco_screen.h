@@ -46,9 +46,10 @@ typedef struct {
     uint32_t frames_rx;
     uint32_t bytes_rx;
     uint32_t tiles_rx;
-    uint32_t last_stat_frame;
     uint16_t crc_errs;
     uint16_t tx_seq;
+    uint16_t next_rx_seq;
+    uint16_t last_rx_frame;
     uint16_t fps_x10;
     uint16_t kbps;
     uint16_t win_frames;
@@ -60,7 +61,8 @@ typedef struct {
     uint8_t  show_hud;
     uint8_t  need_keyframe;
     uint8_t  hist_head;
-    uint8_t  pad[2];
+    uint8_t  sync_protocol;
+    uint8_t  receiving_keyframe;
     /* Each 8x8 tile retains eight RGB565 colors and 64 three-bit indices.
      * The stock renderer clears the display buffer between packets. */
     struct { uint16_t palette[8]; uint8_t indices[24]; } tiles[256];
@@ -161,7 +163,7 @@ static uint32_t psc_apply_tile(uint16_t *fb, uint8_t tile_idx, uint8_t enc,
     return 0u;
 }
 
-static void psc_handle_frame(const EcoConfig *c, ScreenArena *sa, uint32_t raw_len) {
+static void psc_handle_frame(const EcoConfig *c, ScreenArena *sa, uint32_t raw_len, uint16_t frame) {
     if (raw_len < 8u || sa->rx_raw[0] != PSC_VER) { sa->crc_errs++; return; }
     uint8_t typ = sa->rx_raw[1];
     uint16_t plen = psc_read_u16le(&sa->rx_raw[4]);
@@ -169,37 +171,64 @@ static void psc_handle_frame(const EcoConfig *c, ScreenArena *sa, uint32_t raw_l
         sa->crc_errs++; return;
     }
     const uint8_t *pl = &sa->rx_raw[6];
-    if (typ == PSC_HELLO) { sa->connected = 1u; sa->need_keyframe = 1u; psc_send_hello_ack(sa); }
-    else if (typ == PSC_SET_BAUD && plen >= 1u) {
+    if (typ == PSC_HELLO) {
+        sa->connected = 1u; sa->need_keyframe = 1u; sa->has_frame = 0u;
+        sa->sync_protocol = plen && (pl[0] & 1u);
+        sa->receiving_keyframe = 0u;
+        psc_send_hello_ack(sa);
+    } else if (!sa->connected) {
+        return;
+    } else if (typ == PSC_SET_BAUD && plen >= 1u) {
         uint8_t code = pl[0] & 3u, ack[1] = { code };
         psc_send_pkt(sa, PSC_BAUD_ACK, ack, 1u);
         for (uint32_t i = 0u; i < 65536u; ++i) if (U1_LSR & U1_LSR_TEMT) break;
         sa->baud_code = code; sa->baud = psc_baud_from_code(code); eco_uart1_set_baud(sa->baud);
     } else if (typ == PSC_TILE_DELTA && plen >= 2u) {
         uint16_t *fb = prog_fb(c);
-        uint32_t n_tiles = pl[0], frame_end = pl[1] & 1u, off = 2u;
+        uint32_t n_tiles = pl[0], frame_end = pl[1] & 1u, off = 2u, valid = 1u;
+        uint16_t seq = psc_read_u16le(sa->rx_raw + 2);
+        if (sa->sync_protocol) {
+            if (pl[1] & 2u) {
+                sa->receiving_keyframe = 1u;
+            } else if (seq != sa->next_rx_seq) {
+                sa->need_keyframe = 1u;
+                sa->receiving_keyframe = 0u;
+                sa->has_frame = 0u;
+            }
+            sa->next_rx_seq = (uint16_t)(seq + 1u);
+            sa->last_rx_frame = frame;
+            if (sa->need_keyframe && !sa->receiving_keyframe) return;
+        }
         for (uint32_t i = 0u; i < n_tiles; ++i) {
-            if (off + 2u > plen) { sa->crc_errs++; break; }
+            if (off + 2u > plen) { sa->crc_errs++; valid = 0u; break; }
             uint8_t tidx = pl[off++], enc = pl[off++]; uint32_t used = 0u;
-            if (!psc_apply_tile(fb, tidx, enc, &pl[off], plen - off, &used)) { sa->crc_errs++; break; }
+            if (!psc_apply_tile(fb, tidx, enc, &pl[off], plen - off, &used)) { sa->crc_errs++; valid = 0u; break; }
             psc_cache_tile(sa, fb, tidx);
             off += used; sa->tiles_rx++;
         }
-        sa->connected = 1u; sa->has_frame = 1u; sa->need_keyframe = 0u;
         sa->bytes_rx += raw_len; sa->win_bytes += raw_len;
-        if (frame_end) { sa->frames_rx++; sa->win_frames++; }
+        if (!valid || off != plen) {
+            sa->need_keyframe = 1u;
+            sa->receiving_keyframe = 0u;
+            sa->has_frame = 0u;
+        } else if (frame_end) {
+            sa->frames_rx++; sa->win_frames++; sa->has_frame = 1u;
+            sa->need_keyframe = 0u; sa->receiving_keyframe = 0u;
+        }
     } else if (typ == PSC_PING && plen >= 4u) psc_send_pkt(sa, PSC_PONG, pl, 4u);
+    sa->last_rx_frame = frame;
 }
 
-static void screen_app_enter(const EcoConfig *c) {
+static uint32_t screen_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c); prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(ScreenArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     ScreenArena *sa = (ScreenArena *)(uintptr_t)mem;
     sa->baud_code = 0u; sa->baud = 460800u; sa->show_hud = 1u; sa->need_keyframe = 1u;
     eco_uart1_open(&sa->uart_bak, sa->baud);
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void screen_app_exit(const EcoConfig *c, uint32_t *obj) {
@@ -218,7 +247,7 @@ static void screen_app_update(const EcoConfig *c, uint32_t *obj) {
     if (fell & PIN_BIT_C) { screen_app_exit(c, obj); return; }
     uint8_t edges = 0u;
     if (fell & PIN_BIT_A) edges |= 0x01u;
-    if (fell & PIN_BIT_B) { edges |= 0x02u; sa->show_hud ^= 1u; if (!sa->show_hud && sa->connected) sa->need_keyframe = 1u; }
+    if (fell & PIN_BIT_B) { edges |= 0x02u; sa->show_hud ^= 1u; }
     if (fell & PIN_BIT_DIAL_CLICK) edges |= 0x08u;
     uint32_t p0 = REG_GPIO_P0_DATA;
     uint8_t held = ((!(p0 & PIN_BIT_A)) ? 1u : 0u) | ((!(p0 & PIN_BIT_B)) ? 2u : 0u) | ((!(p0 & PIN_BIT_DIAL_CLICK)) ? 8u : 0u);
@@ -232,11 +261,16 @@ static void screen_app_update(const EcoConfig *c, uint32_t *obj) {
         if (b == 0u) {
             if (!sa->rx_overflow && sa->rx_len > 0u) {
                 uint32_t rlen = eco_cobs_decode(sa->rx_cobs, sa->rx_len, sa->rx_raw, PSC_RAW_CAP);
-                if (rlen > 0u) psc_handle_frame(c, sa, rlen); else sa->crc_errs++;
+                if (rlen > 0u) psc_handle_frame(c, sa, rlen, ps->frame_cnt); else sa->crc_errs++;
             }
             sa->rx_len = 0u; sa->rx_overflow = 0u;
         } else if (sa->rx_len < PSC_RX_CAP) sa->rx_cobs[sa->rx_len++] = b;
         else sa->rx_overflow = 1u;
+    }
+    if (sa->connected && sa->sync_protocol && (uint16_t)(ps->frame_cnt - sa->last_rx_frame) >= 160u) {
+        sa->connected = 0u; sa->has_frame = 0u; sa->rx_len = 0u; sa->rx_overflow = 0u;
+        sa->baud_code = 0u; sa->baud = 460800u;
+        eco_uart1_set_baud(sa->baud);
     }
     sa->win_ticks++;
     if (sa->win_ticks >= 30u) {
@@ -244,7 +278,7 @@ static void screen_app_update(const EcoConfig *c, uint32_t *obj) {
         sa->kbps = (uint16_t)(sa->win_bytes / 1024u);
         sa->kbs_hist[sa->hist_head % 12u] = sa->kbps;
         sa->hist_head = (uint8_t)((sa->hist_head + 1u) % 12u);
-        if (sa->connected && sa->need_keyframe) psc_send_stats(sa, 1u);
+        if (sa->connected) psc_send_stats(sa, sa->need_keyframe && !sa->receiving_keyframe);
         sa->win_ticks = 0u; sa->win_frames = 0u; sa->win_bytes = 0u;
     }
     ps->frame_cnt++;
@@ -286,7 +320,7 @@ static void screen_app_draw(const EcoConfig *c) {
         eco_fb_rectfill(fb, 83, 44, 105, 62, 0x0000u);
         prog_text5x7(fb, 85, 50, P_COL_CYAN, 0u, 0u, "128");
 
-        prog_text5x7_center(fb, 80, sa->connected ? P_COL_GREEN : 0xFFFFu, sa->connected ? "Linking..." : "Awaiting Mac");
+        prog_text5x7_center(fb, 80, sa->connected ? P_COL_GREEN : 0xFFFFu, sa->connected ? "LINKING" : "WAITING FOR HOST");
         char buf[20]; prog_fmt_u32(buf, sa->baud / 1000u); prog_fmt_str_cat(buf, sizeof(buf), "k  8x OSR");
         prog_text5x7_center(fb, 92, 0x9CD3u, buf);
         eco_fb_rectfill(fb, 14, 105, 113, 116, 0x3140u);

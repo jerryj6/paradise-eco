@@ -104,11 +104,11 @@ static void focus_apply_preset(FocusState *fs, uint8_t preset) {
     fs->dirty_full = 1u;
 }
 
-static void focus_app_enter(const EcoConfig *c) {
+static uint32_t focus_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(FocusState));
-    if (!mem) return;
+    if (!mem) return 0u;
     FocusState *fs = (FocusState *)(uintptr_t)mem;
     fs->saved_bl = (uint8_t)((*reg32(c->reg_save_cfg) >> V2_BL_SHIFT) & 0x0Fu);
     fs->cur_bl = fs->saved_bl;
@@ -121,6 +121,7 @@ static void focus_app_enter(const EcoConfig *c) {
     ps->view = 0u;
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void focus_app_exit(const EcoConfig *c, uint32_t *obj) {

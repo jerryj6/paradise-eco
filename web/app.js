@@ -495,21 +495,21 @@
     let buildError = false;
     if (state.spaceAnalyzer && state.inspection) {
       try {
-        sp = state.spaceAnalyzer.compute(opts);
+        sp = state.spaceAnalyzer.compute(opts, opts.app_pico8 ? bankSize() : 0);
       } catch (err) {
         buildError = true;
         setStatus(err.message || String(err), 'error');
       }
     }
     if (sp) {
-      if (opts.app_pico8) {
-        // Match the builder's small-font fallback when the bank just fits.
-        const free = sp.xip_slack_total_bytes - sp.xip_slack_added_bytes;
-        const fallback = bankSize() > free ? sp.optional_font_bytes || 0 : 0;
-        const capacity = Math.max(0, free + fallback);
-        if (renderP8Budget(capacity)) buildError = true;
-        sp = { ...sp, xip_slack_added_bytes: sp.xip_slack_added_bytes + bankSize() - fallback,
-          total_space_saved_bytes: sp.total_space_saved_bytes - bankSize() + fallback };
+      const layout = sp.xip_layout;
+      if (opts.app_pico8 && layout) renderP8Budget(layout.cartCapacity);
+      if (layout && layout.used > layout.capacity) {
+        buildError = true;
+        setStatus('Programs exceed code space by ' + fmtSizeCompact(layout.used - layout.capacity) +
+          '. Remove a cartridge, deck or clip.', 'error');
+      } else if (el.statusBanner.textContent.startsWith('Programs exceed code space by ')) {
+        setStatus('Choose your settings, then save a copy or prepare an update.');
       }
       const lz4Supported = sp.has_lz4_sprites;
 
@@ -557,6 +557,25 @@
       el.xipFreeInfo.textContent = fmtSizeCompact(xipFreeAfter);
       const netPrefix = sp.total_space_saved_bytes >= 0 ? '+' : '';
       el.xipDeltaInfo.textContent = `${prefix}${netPrefix}${fmtSizeCompact(sp.total_space_saved_bytes)}`;
+      const breakdown = document.getElementById('storage-layout');
+      const entries = [
+        ['Flash image', window.ParadiseEcoEngine.ROM_SIZE],
+        ['Save region', window.ParadiseEcoEngine.ROM_SIZE - sp.save_area_start],
+        ['Resource archive', sp.exact ? sp.new_arc2_bytes : state.builtArtifact?.report?.new_arc2_bytes],
+        ['Resource space remaining', sp.exact ? sp.free_flash_before_saves : state.builtArtifact?.report?.free_flash_before_saves],
+        ['Stock XIP footprint', state.inspection.xip_used_bytes],
+        ['ECO executable', layout ? layout.payload + layout.prefix : 0],
+        ['Program font', layout?.font || 0], ['PICO-8 bank', layout?.p8 || 0],
+        ['Flashcard deck', layout?.anki || 0], ['Media clip', layout?.media || 0],
+        ['App bank padding', layout?.padding || 0], ['Code space remaining', xipFreeAfter],
+      ];
+      breakdown.replaceChildren(...entries.flatMap(([key, amount]) => {
+        const term = document.createElement('dt');
+        const value = document.createElement('dd');
+        term.textContent = key;
+        value.textContent = Number.isFinite(amount) ? amount.toLocaleString() + ' B' : 'Build to measure';
+        return [term, value];
+      }));
     }
     document.querySelector('.meter-block').hidden = !sp;
     for (const node of document.querySelectorAll('.opt-savings, #lang-savings-est')) node.hidden = !sp || !sp.exact;
@@ -1982,7 +2001,7 @@
   }
 
   function bankSize() {
-    return state.p8Carts.reduce((n, c) => n + c.compiledLen, state.p8Carts.length ? 72 : 0);
+    return window.ParadiseP8.planP8Bank(state.p8Carts.map(c => c.compiledLen)).bytes;
   }
 
   function renderP8Budget(available = null) {
@@ -2083,6 +2102,12 @@
       sub.className = 'p8-cart-sub';
       sub.textContent = c.name + ' · ' + fmtSizeCompact(c.compiledLen) + ' compiled';
       meta.append(title, sub);
+      if (c.usesAudio) {
+        const audio = document.createElement('span');
+        audio.className = 'p8-cart-sub';
+        audio.textContent = 'Tama plays this cartridge without its sound.';
+        meta.append(audio);
+      }
 
       const rm = document.createElement('button');
       rm.type = 'button';
@@ -2126,6 +2151,7 @@
           title: compiled.title,
           rawBytes,
           compiledLen: compiled.bytes.length,
+          usesAudio: compiled.usesAudio,
           gfx: compiled.gfx,
           cover: parsed.cover,
           funcCount: compiled.funcCount,

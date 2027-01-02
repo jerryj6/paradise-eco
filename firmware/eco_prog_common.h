@@ -29,23 +29,24 @@
 #define P_COL_BLACK    0x0000u
 #define P_COL_WHITE    0xFFFFu
 
-/* ---- Shared Modal Program Arena (reuses idle 16 KiB LZ4 staging RAM) ---- */
-#define PROG_ARENA_MAX 16384u
+/* Application allocations belong to the stock heap. Resource decoding can
+ * use the LZ4 staging area even while a modal application owns the screen. */
+#define PROG_ARENA_MAX 16384u  /* Application RAM budget, excluding guards. */
+#define PROG_GUARD 0xEC0A11C0u
 
-/* Header stored at the start of EcoScratch.app_buf[22] (88 B) by suite apps */
+/* Application state lives before the lifecycle fields in EcoScratch. */
 typedef struct {
     uint32_t arena_ptr;
     uint32_t arena_size;
-    uint8_t  arena_heap;     /* 1 if allocated via fn_malloc, 0 if reg_lz4_stage_buf */
+    uint8_t  reserved;
     uint8_t  view;           /* active screen/tab */
     uint8_t  last_detent;
     uint8_t  pad0;
     uint16_t prev_p0;
     uint16_t frame_cnt;
-    uint32_t custom[18];     /* 72 B app-specific small state (total 88 B) */
 } ProgScratch;
 
-_Static_assert(sizeof(ProgScratch) == 88u, "ProgScratch must match EcoScratch.app_buf (88 B)");
+_Static_assert(sizeof(ProgScratch) <= 80u, "ProgScratch exceeds application storage");
 
 static inline ProgScratch *prog_sc(const EcoConfig *c) {
     return (ProgScratch *)(uintptr_t)&eco_scratch(c)->app_buf[0];
@@ -62,45 +63,47 @@ static inline void prog_memcpy(void *dst, const void *src, uint32_t n) {
     for (uint32_t i = 0u; i < n; ++i) d[i] = s[i];
 }
 
+static uint32_t prog_heap_alloc(const EcoConfig *c, uint32_t size) {
+    uint32_t *raw = eco_app_malloc(c, size + 8u);
+    if (!raw) return 0u;
+    raw[0] = PROG_GUARD;
+    uint32_t ptr = (uint32_t)(uintptr_t)(raw + 1);
+    *reg32(ptr + size) = PROG_GUARD;
+    prog_memzero(raw + 1, size);
+    return ptr;
+}
+
+static inline uint32_t prog_heap_valid(uint32_t ptr, uint32_t size) {
+    return ptr && *reg32(ptr - 4u) == PROG_GUARD && *reg32(ptr + size) == PROG_GUARD;
+}
+
+static void prog_heap_free(const EcoConfig *c, uint32_t ptr, uint32_t size, uint32_t wipe) {
+    if (!ptr) return;
+    if (wipe) {
+        volatile uint8_t *p = reg8(ptr);
+        for (uint32_t i = 0u; i < size; ++i) p[i] = 0u;
+    }
+    ((free_fn)c->fn_free)((void *)(uintptr_t)(ptr - 4u));
+}
+
 static inline uint32_t prog_arena_alloc(const EcoConfig *c, ProgScratch *ps, uint32_t size) {
-    ps->arena_ptr = 0u;
-    ps->arena_size = 0u;
-    ps->arena_heap = 0u;
-    if (size <= PROG_ARENA_MAX && c->reg_lz4_stage_buf != 0u) {
-        ps->arena_ptr = c->reg_lz4_stage_buf;
-        ps->arena_size = size;
-        ps->arena_heap = 0u;
-        prog_memzero((void *)(uintptr_t)ps->arena_ptr, size);
-        return ps->arena_ptr;
-    }
-    if (c->fn_malloc != 0u) {
-        void *p = ((malloc_fn)c->fn_malloc)(size, 0u);
-        if (p) {
-            ps->arena_ptr = (uint32_t)(uintptr_t)p;
-            ps->arena_size = size;
-            ps->arena_heap = 1u;
-            prog_memzero(p, size);
-            return ps->arena_ptr;
-        }
-    }
-    return 0u;
+    ps->arena_size = (size + 3u) & ~3u;
+    ps->arena_ptr = prog_heap_alloc(c, ps->arena_size);
+    return ps->arena_ptr;
 }
 
 static inline void prog_arena_free(const EcoConfig *c, ProgScratch *ps, uint32_t zero_wipe) {
-    if (ps->arena_ptr != 0u) {
-        if (zero_wipe) {
-            prog_memzero((void *)(uintptr_t)ps->arena_ptr, ps->arena_size);
-        }
-        if (ps->arena_heap && c->fn_free != 0u) {
-            ((free_fn)c->fn_free)((void *)(uintptr_t)ps->arena_ptr);
-        }
-        ps->arena_ptr = 0u;
-        ps->arena_size = 0u;
-        ps->arena_heap = 0u;
-    }
+    prog_heap_free(c, ps->arena_ptr, ps->arena_size, zero_wipe);
+    ps->arena_ptr = 0u;
+    ps->arena_size = 0u;
 }
 
 static inline void prog_exit_to_menu(const EcoConfig *c, uint32_t *obj) {
+    if (!obj) return;
+    if (eco_scratch(c)->app_owner) {
+        eco_scratch(c)->app_owner = 0u;
+        v2_apply_idle_timeouts();
+    }
     if (c->fn_sfx_play) ((sfx_play_fn)c->fn_sfx_play)(1u, 100u);
     ((state_set_fn)c->fn_state_set)(obj, 0xBD0u);
     ((substate_set_fn)c->fn_substate_set)(obj, 0);
@@ -273,21 +276,50 @@ static void prog_fill_screen(uint16_t *fb, uint16_t col) {
     eco_fb_rectfill(fb, 0, 0, 127, 127, col);
 }
 
+static uint32_t prog_text_length(const char *text, uint32_t max) {
+    uint32_t len = 0;
+    while (len < max && text[len]) ++len;
+    return len;
+}
+
+static void prog_text_fit(uint16_t *fb, int32_t x, int32_t y, uint16_t fg,
+                          const char *text, uint32_t cells) {
+    uint32_t len = prog_text_length(text, cells + 1u);
+    uint32_t shown = len <= cells ? len : cells > 3u ? cells - 3u : 0u;
+    for (uint32_t i = 0; i < shown; ++i) prog_char5x7(fb, x + 6 * (int32_t)i, y, text[i], fg, 0u, 0u);
+    if (len > cells)
+        for (uint32_t i = shown; i < cells; ++i) prog_char5x7(fb, x + 6 * (int32_t)i, y, '.', fg, 0u, 0u);
+}
+
 static void prog_draw_header(uint16_t *fb, const char *title, const char *badge, uint16_t accent) {
     eco_fb_rectfill(fb, 0, 0, 127, 12, P_COL_PANEL2);
     eco_fb_rectfill(fb, 0, 12, 127, 12, accent);
-    prog_text5x7(fb, 3, 3, P_COL_TEXT, P_COL_PANEL2, 0u, title);
-    if (badge && badge[0]) {
-        int32_t n = 0;
-        while (badge[n]) n++;
-        prog_text5x7(fb, 125 - (n * 6 - 1), 3, accent, P_COL_PANEL2, 0u, badge);
-    }
+    uint32_t badge_len = badge ? prog_text_length(badge, 8u) : 0u;
+    prog_text_fit(fb, 3, 3, P_COL_TEXT, title, badge_len ? 19u - badge_len : 20u);
+    if (badge_len)
+        prog_text_fit(fb, 126 - (int32_t)badge_len * 6, 3, accent, badge, badge_len);
 }
 
 static void prog_draw_footer(uint16_t *fb, const char *hint) {
     eco_fb_rectfill(fb, 0, 117, 127, 127, P_COL_PANEL);
     eco_fb_rectfill(fb, 0, 116, 127, 116, P_COL_BORDER);
-    eco_fb_text(fb, 3, 120, P_COL_MUTED, 1u, hint);
+    char line[31];
+    uint32_t n = prog_text_length(hint, sizeof(line));
+    for (uint32_t i = 0; i < n && i < sizeof(line) - 1u; ++i) line[i] = hint[i];
+    if (n == sizeof(line)) {
+        line[27] = '.'; line[28] = '.'; line[29] = '.';
+        n = 30;
+    }
+    line[n] = 0;
+    eco_fb_text(fb, 3, 120, P_COL_MUTED, 1u, line);
+}
+
+static void prog_draw_disconnected(uint16_t *fb, const char *title) {
+    prog_fill_screen(fb, P_COL_BG);
+    prog_draw_header(fb, title, 0, P_COL_CYAN);
+    prog_text5x7_center(fb, 45, P_COL_TEXT, "WAITING FOR HOST");
+    prog_text5x7_center(fb, 66, P_COL_MUTED, "CONNECT USB UART");
+    prog_draw_footer(fb, "C BACK");
 }
 
 static void prog_draw_hbar(uint16_t *fb, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t val, uint32_t max_v, uint16_t fg, uint16_t bg) {

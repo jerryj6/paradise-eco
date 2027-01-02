@@ -192,17 +192,18 @@ static void arcade_scores_save(const EcoConfig *c, const ArcadeArena *aa) {
     __asm volatile("msr primask, %0" :: "r"(mask) : "memory");
 }
 
-static void arcade_app_enter(const EcoConfig *c) {
+static uint32_t arcade_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(ArcadeArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     ArcadeArena *aa = (ArcadeArena *)(uintptr_t)mem;
     uint32_t seed = focus_read_epoch(c);
     aa->rng = seed ? (seed ^ 0x9E3779B9u) : 0xCAFEBABEu;
     arcade_scores_load(c, aa);
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void arcade_app_exit(const EcoConfig *c, uint32_t *obj) {

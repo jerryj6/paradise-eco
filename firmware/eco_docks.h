@@ -71,7 +71,8 @@ typedef struct {
     char     agent_summary[36];
 
     uint8_t  tab, connected, last_act, art_valid, alert_flash;
-    uint8_t  pad[3];
+    uint8_t  media_valid;
+    uint16_t last_rx;
 } DocksArena;
 
 _Static_assert(sizeof(DocksArena) <= PROG_ARENA_MAX, "DocksArena must fit inside 16 KiB arena");
@@ -87,21 +88,6 @@ static void pdk_send_action(DocksArena *da, uint8_t action, int8_t arg) {
     uint8_t pl[4] = { action, (uint8_t)arg, da->tab, 0u };
     da->last_act = action;
     eco_tmm_send(PDK_ACTION, da->tx_seq++, pl, sizeof(pl), da->tx_raw, sizeof(da->tx_raw), da->tx_cobs, sizeof(da->tx_cobs));
-}
-
-static void pdk_gen_demo_art(uint16_t *art) {
-    for (uint32_t y = 0u; y < PDK_ART_SZ; ++y) for (uint32_t x = 0u; x < PDK_ART_SZ; ++x) {
-        int32_t dx = (int32_t)x - 24, dy = (int32_t)y - 22;
-        uint16_t col;
-        if (y < 30u) {
-            if (dx * dx + dy * dy <= 144 && ((y & 3u) != 2u || y < 20u)) col = (y < 18u) ? P_COL_GOLD : DK_AMBER;
-            else col = (uint16_t)(((2u + (y >> 1)) << 11) | (2u << 5) | (12u + (y >> 2)));
-        } else {
-            uint32_t grid = (((y - 30u) % 4u) == 0u) || (((x + y) % 8u) == 0u);
-            col = grid ? P_COL_PINK : 0x1044u;
-        }
-        art[y * PDK_ART_SZ + x] = col;
-    }
 }
 
 /* Crisp integer circular arc/ring gauge (Braun industrial instrument look!) */
@@ -128,14 +114,16 @@ static void pdk_handle_frame(const EcoConfig *c, DocksArena *da, uint32_t raw_le
     uint16_t rx_crc = (uint16_t)((uint16_t)da->rx_raw[6u + plen] | ((uint16_t)da->rx_raw[7u + plen] << 8));
     if (rx_crc != eco_crc16_ccitt(da->rx_raw, 6u + plen)) { da->crc_errs++; return; }
     const uint8_t *pl = &da->rx_raw[6];
-    da->connected = 1u;
     if (typ == PDK_SYS_STATS && plen >= 28u) {
+        da->connected = 1u;
+        da->last_rx = prog_sc(c)->frame_cnt;
         da->cpu_pct = pl[0]; da->ram_pct = pl[1]; da->batt_pct = pl[2]; da->sys_flags = pl[3];
         da->hour = pl[4]; da->minute = pl[5];
         da->mtg_mins = (uint16_t)((uint16_t)pl[6] | ((uint16_t)pl[7] << 8));
         pdk_copy_cstr(da->mtg_title, sizeof(da->mtg_title), &pl[8], 20u);
     } else if (typ == PDK_NOW_PLAYING && plen >= 48u) {
-        da->playing = pl[0]; da->progress = pl[1];
+        da->media_valid = 1u;
+        da->playing = !!pl[0]; da->progress = pl[1] > 100u ? 100u : pl[1];
         pdk_copy_cstr(da->track, sizeof(da->track), &pl[4], 24u);
         pdk_copy_cstr(da->artist, sizeof(da->artist), &pl[28], 20u);
     } else if (typ == PDK_ART_CHUNK && plen >= 4u) {
@@ -159,26 +147,15 @@ static void pdk_handle_frame(const EcoConfig *c, DocksArena *da, uint32_t raw_le
     }
 }
 
-static void docks_app_enter(const EcoConfig *c) {
+static uint32_t docks_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c); prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(DocksArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     DocksArena *da = (DocksArena *)(uintptr_t)mem;
-    da->cpu_pct = 28u; da->ram_pct = 61u; da->batt_pct = 84u; da->sys_flags = 1u;
-    da->hour = 14u; da->minute = 30u; da->mtg_mins = 12u;
-    pdk_copy_cstr(da->mtg_title, sizeof(da->mtg_title), (const uint8_t *)"Design Sync", 11u);
-    da->playing = 1u; da->progress = 42u;
-    pdk_copy_cstr(da->track, sizeof(da->track), (const uint8_t *)"Midnight City", 13u);
-    pdk_copy_cstr(da->artist, sizeof(da->artist), (const uint8_t *)"M83", 3u);
-    da->ci_status = 2u;
-    pdk_copy_cstr(da->ci_branch, sizeof(da->ci_branch), (const uint8_t *)"main", 4u);
-    pdk_copy_cstr(da->ci_label, sizeof(da->ci_label), (const uint8_t *)"18/18 PASS", 10u);
-    pdk_copy_cstr(da->agent_title, sizeof(da->agent_title), (const uint8_t *)"No Pending Gate", 15u);
-    pdk_copy_cstr(da->agent_summary, sizeof(da->agent_summary), (const uint8_t *)"Agents idle. Ready.", 19u);
-    pdk_gen_demo_art(da->art); da->art_valid = 1u;
     eco_uart1_open(&da->uart_bak, 460800u);
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void docks_app_exit(const EcoConfig *c, uint32_t *obj) {
@@ -198,19 +175,29 @@ static void docks_app_update(const EcoConfig *c, uint32_t *obj) {
         int32_t nt = ((int32_t)da->tab + dial) % 3; if (nt < 0) nt += 3;
         da->tab = (uint8_t)nt; prog_sfx(c, 0u);
     }
-    if (da->tab == 2u && da->agent_waiting) {
+    if (da->connected && (uint16_t)(ps->frame_cnt - da->last_rx) >= 160u) {
+        da->connected = 0u;
+        da->agent_waiting = 0u;
+        da->media_valid = 0u;
+        da->art_valid = 0u;
+        da->ci_status = 0u;
+    }
+    if (da->connected && da->tab == 2u && da->agent_waiting) {
         if (fell & PIN_BIT_B) {
-            pdk_send_action(da, PDK_ACT_APPROVE, 1); da->agent_waiting = 0u;
-            pdk_copy_cstr(da->agent_title, sizeof(da->agent_title), (const uint8_t *)"APPROVED", 8u); prog_sfx(c, 0u);
+            pdk_send_action(da, PDK_ACT_APPROVE, 1);
+            da->agent_waiting = 0u;
+            pdk_copy_cstr(da->agent_title, sizeof(da->agent_title), (const uint8_t *)"REPLY SENT", 10u);
         } else if (fell & PIN_BIT_C) {
-            pdk_send_action(da, PDK_ACT_DENY, 0); da->agent_waiting = 0u;
-            pdk_copy_cstr(da->agent_title, sizeof(da->agent_title), (const uint8_t *)"DENIED", 6u); prog_sfx(c, 1u); return;
+            pdk_send_action(da, PDK_ACT_DENY, 0);
+            da->agent_waiting = 0u;
+            pdk_copy_cstr(da->agent_title, sizeof(da->agent_title), (const uint8_t *)"REPLY SENT", 10u);
+            return;
         }
     } else if (fell & PIN_BIT_C) { docks_app_exit(c, obj); return; }
-    if (da->tab == 0u) {
-        if (fell & PIN_BIT_A) { da->playing ^= 1u; pdk_send_action(da, PDK_ACT_PLAY_PAUSE, (int8_t)da->playing); prog_sfx(c, 0u); }
-        if (fell & PIN_BIT_B) { pdk_send_action(da, PDK_ACT_NEXT, 1); prog_sfx(c, 0u); }
-    } else if (da->tab == 1u && (fell & (PIN_BIT_A | PIN_BIT_B))) { pdk_send_action(da, PDK_ACT_REFRESH, 0); prog_sfx(c, 0u); }
+    if (da->connected && da->tab == 0u && da->media_valid) {
+        if (fell & PIN_BIT_A) pdk_send_action(da, PDK_ACT_PLAY_PAUSE, (int8_t)!da->playing);
+        if (fell & PIN_BIT_B) pdk_send_action(da, PDK_ACT_NEXT, 1);
+    }
     uint32_t budget = 4096u;
     while (budget-- > 0u && eco_uart1_rx_ready()) {
         uint8_t b = eco_uart1_rx_get();
@@ -233,6 +220,8 @@ static void docks_app_draw(const EcoConfig *c) {
     DocksArena *da = (DocksArena *)(uintptr_t)ps->arena_ptr;
     prog_fill_screen(fb, DK_BLACK);
     if (!da) return;
+    if (!da->connected) { prog_draw_disconnected(fb, "PARADOCKS"); return; }
+    if (da->sys_flags & 0x80u) prog_text5x7(fb, 94, 13, DK_AMBER, 0u, 0u, "DEMO");
 
     /* Minimalist Braun OLED top dot indicator (no boxy tab bar!) */
     for (int i = 0; i < 3; ++i) {
@@ -249,23 +238,22 @@ static void docks_app_draw(const EcoConfig *c) {
     char mb[6]; prog_fmt_u32_pad(mb, da->minute, 2u, '0'); prog_fmt_str_cat(clk, sizeof(clk), mb);
 
     if (da->tab == 0u) {
+        if (!da->media_valid) {
+            prog_text5x7_center(fb, 53, DK_DIM, "NO MEDIA DATA");
+            prog_draw_footer(fb, "DIAL TABS   C BACK");
+            return;
+        }
         prog_text5x7(fb, 94, 2, DK_DIM, 0u, 0u, clk);
         /* Floating 48x48 art */
         eco_fb_rect(fb, 7, 17, 56, 66, DK_HAIR);
-        for (uint32_t y = 0u; y < PDK_ART_SZ; ++y) {
+        for (uint32_t y = 0u; da->art_valid && y < PDK_ART_SZ; ++y) {
             uint16_t *row = fb + (18u + y) * 128u + 8u;
             const uint16_t *src = &da->art[y * PDK_ART_SZ];
             for (uint32_t x = 0u; x < PDK_ART_SZ; ++x) row[x] = src[x];
         }
-        /* Animated 7-bar Braun equalizer beside artwork */
-        for (uint32_t i = 0u; i < 7u; ++i) {
-            uint32_t h = da->playing ? (4u + (((ps->frame_cnt * 3u + i * 7u) % 13u) * 2u)) : 3u;
-            int32_t ex = 66 + (int32_t)i * 8;
-            eco_fb_rectfill(fb, ex, 60 - (int32_t)h, ex + 4, 60, (i == 6u) ? DK_AMBER : DK_CREAM);
-        }
         prog_text5x7(fb, 66, 22, da->playing ? DK_AMBER : DK_DIM, 0u, 0u, da->playing ? "ON AIR" : "PAUSED");
-        prog_text5x7(fb, 8, 76, DK_CREAM, 0u, 0u, da->track);
-        prog_text5x7(fb, 8, 87, DK_DIM, 0u, 0u, da->artist);
+        prog_text_fit(fb, 8, 76, DK_CREAM, da->track, 19u);
+        prog_text_fit(fb, 8, 87, DK_DIM, da->artist, 19u);
         /* Thin hairline scrub bar with glowing amber dot */
         eco_fb_rectfill(fb, 8, 103, 119, 104, DK_HAIR);
         int32_t px = 8 + (int32_t)((111u * da->progress) / 100u);
@@ -278,15 +266,18 @@ static void docks_app_draw(const EcoConfig *c) {
         eco_fb_rectfill(fb, 16, 33, 111, 33, DK_HAIR);
         pdk_draw_ring_gauge(fb, 24, 56, da->cpu_pct, DK_CYAN, "CPU");
         pdk_draw_ring_gauge(fb, 64, 56, da->ram_pct, DK_AMBER, "RAM");
-        pdk_draw_ring_gauge(fb, 104, 56, da->batt_pct, da->batt_pct < 25u ? DK_RED : DK_GREEN, "BAT");
+        if (da->batt_pct <= 100u) pdk_draw_ring_gauge(fb, 104, 56, da->batt_pct, da->batt_pct < 25u ? DK_RED : DK_GREEN, "BAT");
+        else prog_text5x7(fb, 96, 53, DK_DIM, 0u, 0u, "--");
         eco_fb_rectfill(fb, 8, 86, 119, 86, DK_HAIR);
-        prog_text5x7(fb, 8, 92, DK_AMBER, 0u, 0u, da->mtg_title);
+        prog_text_fit(fb, 8, 92, DK_AMBER, da->mtg_title, 15u);
         char b[10]; prog_fmt_u32(b, da->mtg_mins); prog_fmt_str_cat(b, sizeof(b), "m");
-        prog_text5x7(fb, 102, 92, DK_CREAM, 0u, 0u, b);
+        if (da->mtg_title[0]) prog_text5x7(fb, 102, 92, DK_CREAM, 0u, 0u, b);
         uint16_t ci_col = da->ci_status == 2u ? DK_GREEN : (da->ci_status == 3u ? DK_RED : DK_AMBER);
-        eco_fb_rectfill(fb, 8, 105, 11, 111, ci_col);
-        prog_text5x7(fb, 16, 105, ci_col, 0u, 0u, da->ci_status == 2u ? "PASS" : (da->ci_status == 3u ? "FAIL" : "RUN"));
-        prog_text5x7(fb, 48, 105, DK_DIM, 0u, 0u, da->ci_branch);
+        if (da->ci_status) {
+            eco_fb_rectfill(fb, 8, 105, 11, 111, ci_col);
+            prog_text5x7(fb, 16, 105, ci_col, 0u, 0u, da->ci_status == 2u ? "PASS" : (da->ci_status == 3u ? "FAIL" : "RUN"));
+            prog_text_fit(fb, 48, 105, DK_DIM, da->ci_branch, 12u);
+        }
         prog_text5x7(fb, 8, 118, DK_DIM, 0u, 0u, "A:SYNC  DL:VIEW  C");
     } else {
         /* Glowing amber approval card */
@@ -295,13 +286,13 @@ static void docks_app_draw(const EcoConfig *c) {
         prog_char5x7(fb, 62, 16, da->agent_waiting ? '!' : '*', DK_BLACK, 0u, 0u);
         eco_fb_rect(fb, 6, 28, 121, 90, ring);
         prog_text5x7_center(fb, 34, da->agent_waiting ? DK_AMBER : DK_GREEN,
-                            da->agent_waiting ? "APPROVAL GATE" : "AGENT IDLE");
+                            da->agent_waiting ? "APPROVAL GATE" : "NO REQUEST");
         prog_text5x7_center(fb, 48, DK_CREAM, da->agent_title);
         const char *sp = da->agent_summary; int32_t line = 0;
         while (*sp && line < 2) {
             while (*sp == ' ') sp++;
             int32_t len = 0, lsp = -1;
-            while (sp[len] && len < 18) { if (sp[len] == ' ') lsp = len; len++; }
+            while (len < 18 && sp[len]) { if (sp[len] == ' ') lsp = len; len++; }
             int32_t take = (!sp[len] || lsp <= 0) ? len : lsp;
             for (int32_t k = 0; k < take; ++k) prog_char5x7(fb, 10 + k * 6, 63 + line * 10, sp[k], DK_DIM, 0u, 0u);
             sp += take; if (*sp == ' ') sp++; line++;

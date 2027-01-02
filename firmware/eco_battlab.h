@@ -99,11 +99,11 @@ static void battlab_classify(BattLabState *bs) {
     bs->sweeps++;
 }
 
-static void battlab_app_enter(const EcoConfig *c) {
+static uint32_t battlab_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(BattLabState));
-    if (!mem) return;
+    if (!mem) return 0u;
     BattLabState *bs = (BattLabState *)(uintptr_t)mem;
     bs->saved_bl = (uint8_t)((*reg32(c->reg_save_cfg) >> V2_BL_SHIFT) & 0x0Fu);
     bs->cal_ma = 35u;
@@ -111,6 +111,7 @@ static void battlab_app_enter(const EcoConfig *c) {
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
     battlab_start_sweep(c, bs);
+    return 1u;
 }
 
 static void battlab_app_exit(const EcoConfig *c, uint32_t *obj) {

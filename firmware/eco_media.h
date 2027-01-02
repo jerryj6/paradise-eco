@@ -116,10 +116,10 @@ static void media_select_clip(MediaArena *ma, uint16_t idx) {
     ma->frame_count = cl ? cl->frame_count : 60u;
 }
 
-static void media_app_enter(const EcoConfig *c) {
+static uint32_t media_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c); prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(MediaArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     MediaArena *ma = (MediaArena *)(uintptr_t)mem;
     ma->bank_va = c->media_bank_va;
     if (ma->bank_va) {
@@ -132,6 +132,7 @@ static void media_app_enter(const EcoConfig *c) {
     media_select_clip(ma, 0u);
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void media_app_exit(const EcoConfig *c, uint32_t *obj) {

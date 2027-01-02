@@ -138,11 +138,11 @@ static void chirp_build_slot_msg(const EcoConfig *c, ChirpState *cs, char out[17
     }
 }
 
-static void chirp_app_enter(const EcoConfig *c) {
+static uint32_t chirp_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(ChirpState));
-    if (!mem) return;
+    if (!mem) return 0u;
     ChirpState *cs = (ChirpState *)(uintptr_t)mem;
     cs->bak_tcr  = CHIRP_TCR;
     cs->bak_pr   = CHIRP_PR;
@@ -158,6 +158,7 @@ static void chirp_app_enter(const EcoConfig *c) {
     ps->view = 0u;
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void chirp_app_exit(const EcoConfig *c, uint32_t *obj) {
