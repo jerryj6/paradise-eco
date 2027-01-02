@@ -1429,7 +1429,7 @@ impl ParadiseDevice {
         &mut self,
         addr: usize,
         data: &[u8],
-        want: u32,
+        previous: Option<&[u8]>,
         phase_label: &str,
         on_progress: &mut F,
     ) -> Result<bool>
@@ -1461,19 +1461,28 @@ impl ParadiseDevice {
             });
             return Ok(true);
         }
+        if previous != Some(live.as_slice()) {
+            let message = if previous.is_some() {
+                "The sector contains unexpected bytes."
+            } else {
+                "The original sector bytes are unavailable for a safe retry."
+            };
+            return Err(EcoError::Uart(format!(
+                "Write interrupted at 0x{addr:06X}. {message} Keep device powered on."
+            )));
+        }
         on_progress(UartProgress {
             phase: "recover_check".into(),
             done: 1,
             total: 1,
             message: format!(
-                "Sector 0x{addr:06X} readback differs after ACK timeout (CRC 0x{:08X} != 0x{want:08X}) — running 1 controlled chunked retry...",
-                crc32_slice(&live)
+                "Sector 0x{addr:06X} still matches the verified recovery copy."
             ),
         });
         Ok(false)
     }
 
-    fn put_sector<F>(&mut self, addr: usize, data: &[u8], fast: bool, on_progress: &mut F) -> Result<()>
+    fn put_sector<F>(&mut self, addr: usize, data: &[u8], previous: Option<&[u8]>, on_progress: &mut F) -> Result<()>
     where
         F: FnMut(UartProgress),
     {
@@ -1481,7 +1490,7 @@ impl ParadiseDevice {
             return Err(EcoError::Uart(format!("Short sector buffer at 0x{addr:06X}")));
         }
         let want = crc32_slice(&data[..SECTOR]);
-        if fast && (self.info.capabilities & CAP_FAST_WRITE) != 0 && addr != 0 {
+        if (self.info.capabilities & CAP_FAST_WRITE) != 0 && addr != 0 {
             if let Some(c) = self.link.request(
                 CMD_WRITE_SECTOR,
                 addr as u32,
@@ -1504,10 +1513,13 @@ impl ParadiseDevice {
                     "Sector 0x{addr:06X} verification mismatch (status={st}, crc=0x{dev_crc:08X} != 0x{want:08X}). Keep device powered on and inspect before retrying."
                 )));
             }
-            if self.inspect_sector_after_timeout(addr, data, want, "fast write", on_progress)? {
+            if self.inspect_sector_after_timeout(addr, data, previous, "fast write", on_progress)? {
                 return Ok(());
             }
             let Some((dev_crc, st)) = self.write_chunked_once(addr, data, want)? else {
+                if self.inspect_sector_after_timeout(addr, data, previous, "retry", on_progress)? {
+                    return Ok(());
+                }
                 return Err(EcoError::Uart(format!(
                     "Controlled retry timed out at 0x{addr:06X}. Stopping immediately (no further retries)."
                 )));
@@ -1534,7 +1546,7 @@ impl ParadiseDevice {
                     return Ok(());
                 }
                 None => {
-                    if self.inspect_sector_after_timeout(addr, data, want, "commit", on_progress)? {
+                    if self.inspect_sector_after_timeout(addr, data, previous, "commit", on_progress)? {
                         return Ok(());
                     }
                     if attempt == 1 {
@@ -2081,7 +2093,8 @@ impl ParadiseDevice {
                     "Write cancelled after {i}/{total_write} sectors! Keep device powered on; inspect flash before next write."
                 )));
             }
-            self.put_sector(s, &image[s..s + SECTOR], true, &mut on_progress)?;
+            let previous = studio_live.as_ref().map(|live| &live[s..s + SECTOR]);
+            self.put_sector(s, &image[s..s + SECTOR], previous, &mut on_progress)?;
             if mode == FlashMode::Studio { std::thread::sleep(Duration::from_millis(25)); }
             if mode == FlashMode::Studio && self.read_bytes(s, SECTOR)? != image[s..s + SECTOR] {
                 return Err(EcoError::Uart(format!("Immediate readback mismatch at 0x{s:06X}. Keep power on.")));
@@ -2642,6 +2655,25 @@ mod tests {
         assert_eq!(rep.sectors_written, 2);
         assert_eq!(rep.verified_written_sectors, 2);
         assert_eq!(rep.protected_before, rep.protected_after);
+    }
+
+    #[test]
+    fn native_retry_requires_exact_original_sector() {
+        let addr = 0x111000;
+        let rom = synthetic_neon_rom(0x11, 0x77);
+        let old = rom[addr..addr + SECTOR].to_vec();
+        let target: Vec<u8> = old.iter().map(|byte| !byte).collect();
+        let mut dev = mock_device(rom.clone(), MockFaults::default());
+        assert!(!dev.inspect_sector_after_timeout(addr, &target, Some(&old), "test", &mut |_| {}).unwrap());
+        let unknown = dev.inspect_sector_after_timeout(addr, &target, None, "test", &mut |_| {}).unwrap_err();
+        assert!(unknown.to_string().contains("original sector bytes"));
+        assert!(dev.inspect_sector_after_timeout(addr, &old, None, "test", &mut |_| {}).unwrap());
+
+        let mut torn = rom;
+        torn[addr] = target[0];
+        let mut dev = mock_device(torn, MockFaults::default());
+        let unexpected = dev.inspect_sector_after_timeout(addr, &target, Some(&old), "test", &mut |_| {}).unwrap_err();
+        assert!(unexpected.to_string().contains("unexpected bytes"));
     }
 
     #[test]
