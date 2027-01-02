@@ -69,6 +69,16 @@ def test_crc_corruption_rejected():
     assert ps.unpack_frame(raw) is None
 
 
+def test_solid_keyframe_does_not_overflow_tile_count():
+    enc = ps.ParaScreenEncoder()
+    pixels = [0x1234] * (128 * 128)
+    packets = enc.encode_frame(pixels, force_keyframe=True)
+    msgs = [ps.unpack_frame(ps.cobs_decode(pkt[:-1])) for pkt in packets]
+    assert [(seq, payload[0], payload[1]) for _, seq, payload in msgs] == [(0, 255, 2), (1, 1, 1)]
+    assert enc.encode_frame(pixels) == []
+    assert len(enc.encode_frame(pixels, force_keyframe=True)) == 2
+
+
 def test_bayer_dither_smooth_gradient():
     from PIL import Image
     im = Image.new("RGB", (128, 128))

@@ -416,6 +416,9 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
+                for warning in &report.warnings {
+                    eprintln!("Warning: {warning}");
+                }
                 println!("Patched:            {} -> {}", input.display(), output.display());
                 println!("Edition:            {} ({})", report.edition, report.wave_label);
                 println!("Output SHA-256:     {}", report.output_sha256);

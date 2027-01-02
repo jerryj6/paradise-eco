@@ -99,7 +99,7 @@ typedef struct {
     uint8_t      pad_end;
 } TamaArena;
 
-_Static_assert(sizeof(TamaArena) <= PROG_ARENA_MAX, "TamaArena must fit inside 16 KiB staging RAM");
+_Static_assert(sizeof(TamaArena) <= PROG_ARENA_MAX, "TamaArena must fit inside the application RAM budget");
 
 typedef uint32_t (*tm_batch_fn)(void *ctx, uint32_t nonce_start_le, uint32_t count);
 
@@ -331,11 +331,11 @@ static void tm_submit_candidate(TamaArena *ar) {
     }
 }
 
-static void tamamine_app_enter(const EcoConfig *c) {
+static uint32_t tamamine_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(TamaArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     TamaArena *ar = (TamaArena *)(uintptr_t)mem;
     uint32_t ksz = (uint32_t)((uintptr_t)&tamamine_mine_batch_end - ((uintptr_t)tamamine_mine_batch & ~1u));
     if (ksz > 0u && ksz <= TMM_KERNEL_MAX_SZ) {
@@ -352,6 +352,7 @@ static void tamamine_app_enter(const EcoConfig *c) {
     ps->view = 0u;
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void tamamine_app_exit(const EcoConfig *c, uint32_t *obj) {

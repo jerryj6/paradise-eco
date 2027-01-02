@@ -47,7 +47,7 @@ fn call(m: &mut Machine, addr: u32, args: [u32; 3], mock: (u32, u32, usize)) -> 
             "stop at {pc:x}"
         );
     }
-    panic!("timeout in {addr:x}");
+    panic!("timeout in {addr:x} at {:x}, mock hits {hits}", m.cpu.regs.pc);
 }
 // Recovered adult Neon fixture. Drive the stock menu with buttons and supply
 // 23:00 at its time check. No scene, menu result or sleep flag is forced.
@@ -164,6 +164,7 @@ fn main() {
     let (controls, map, p8_update, totp_update) = (next(), next(), next(), next());
     let care_tick = next();
     let (bl_set, settings_draw, dial_tick) = (next(), next(), next());
+    let (app_launch, app_sync, settings_update) = (next(), next(), next());
     let mut m = Machine::new();
     m.instructions_per_frame = 400000;
     let key = fs::read_to_string(env::var("CAPY_KEY").unwrap()).unwrap();
@@ -219,6 +220,59 @@ fn main() {
     let sc = off(field(0x50));
     let base = off(field(0x18));
     let battery = off(field(0x28));
+    if env::var_os("CHECK_APP_LIFECYCLE").is_some() {
+        let obj = field(0x448) + 0x3f00;
+        let obj_ptr = off(field(0x40));
+        let owner = sc + 0xf4;
+        let arena = sc + 0xa0;
+        let put = |m: &mut Machine, a: usize, x: u32| {
+            m.bus.sram.data[a..a + 4].copy_from_slice(&x.to_le_bytes());
+        };
+        let state = [0xbc0, 0xbc8, 0xbd8, 0xbf0, 0xbe0, 0xbe8, 0xbf8, 0xc00, 0xc08, 0xc10, 0xc18, 0xc20, 0xc28, 0xc30, 0xc38];
+        let scene = word(&m.bus.sram.data, base);
+        put(&mut m, obj_ptr, obj);
+        m.bus.sram.data[off(obj)..off(obj) + 0x80].fill(0);
+        put(&mut m, off(obj), 0xbd0);
+        put(&mut m, owner, 0);
+        call(&mut m, timeouts, [0;3], none);
+        let original_timeout = word(&m.bus.sram.data, base + 14) as u16;
+        let (result, visits) = call(&mut m, app_launch, [va, 3, obj], (field(0x330), 0, 1));
+        assert_eq!((result, visits), (0, 1), "failed heap allocation must leave Programs open");
+        assert_eq!(word(&m.bus.sram.data, off(obj)), 0xbd0);
+        assert_eq!(word(&m.bus.sram.data, owner), 0);
+        for id in (0..15).chain(std::iter::repeat(3usize).take(100)) {
+            if id != 3 { println!("Testing lifecycle {id}"); }
+            put(&mut m, base, scene);
+            assert_eq!(call(&mut m, app_launch, [va, id as u32, obj], none).0, 1, "launch {id}");
+            assert_eq!(word(&m.bus.sram.data, off(obj)), state[id]);
+            let ptr = word(&m.bus.sram.data, arena);
+            assert!(ptr >= 0x18000000 && ptr < 0x1801f000);
+            assert!(!(field(0x448)..field(0x448) + 16384).contains(&ptr));
+            m.bus.sram.data[base + 10..base + 12].copy_from_slice(&0x7fffu16.to_le_bytes());
+            assert_eq!(call(&mut m, app_sync, [va, 0, 0], none).0, 1);
+            assert_eq!(word(&m.bus.sram.data, base + 14) as u16, 0x7fff);
+            assert!((word(&m.bus.sram.data, base + 10) as u16) < 0x7fffu16);
+            // Simulate a forced transition while the settings object still
+            // points to the old application. The new scene must survive.
+            put(&mut m, base, scene ^ 1);
+            assert_eq!(call(&mut m, app_sync, [va, 0, 0], none).0, 0);
+            assert_eq!(word(&m.bus.sram.data, arena), 0, "release arena {id}");
+            assert_eq!(word(&m.bus.sram.data, owner), 0);
+            assert_eq!(word(&m.bus.sram.data, off(obj)), state[id]);
+            assert_eq!(word(&m.bus.sram.data, base + 14) as u16, original_timeout);
+        }
+        put(&mut m, base, scene);
+        assert_eq!(call(&mut m, app_launch, [va, 3, obj], none).0, 1);
+        let ptr = word(&m.bus.sram.data, arena);
+        let size = word(&m.bus.sram.data, arena + 4);
+        put(&mut m, off(ptr + size), 0);
+        call(&mut m, settings_update, [0;3], none);
+        assert_eq!(word(&m.bus.sram.data, off(obj)), 0xbd0);
+        assert_eq!(word(&m.bus.sram.data, owner), 0);
+        println!("PASS allocation failure, 15 launches, 100 repeat lifecycles, idle clamp, forced exits and heap guard");
+        return;
+    }
+
     let delay = |o: usize| word(&b, p + o) & 0xffff;
     for dim in 0..6u32 {
         for sleep in 0..6u32 {

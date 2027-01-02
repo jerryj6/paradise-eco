@@ -155,8 +155,8 @@ def capture_live_frame(mode: str, region: tuple[int, int, int, int] | None, imag
                 from PIL import ImageGrab
                 bbox = (region[0], region[1], region[0] + region[2], region[1] + region[3]) if region else None
                 return ImageGrab.grab(bbox=bbox).convert("RGB")
-            except Exception:
-                pass
+            except Exception as error:
+                raise RuntimeError("Screen capture failed. Check screen recording permission and bounds.") from error
     return render_mock_mac_frame(frame_idx)
 
 
@@ -242,11 +242,11 @@ class ParaScreenEncoder:
         packets: list[bytes] = []
         chunk = bytearray([0, 0])
         n_in_chunk = 0
-        for i, (tidx, enc, blob) in enumerate(dirty):
+        for tidx, enc, blob in dirty:
             entry = bytes([tidx, enc]) + blob
-            if n_in_chunk > 0 and len(chunk) + len(entry) > MAX_RAW_CHUNK:
+            if n_in_chunk == 255 or (n_in_chunk and len(chunk) + len(entry) > MAX_RAW_CHUNK):
                 chunk[0] = n_in_chunk
-                chunk[1] = 0
+                chunk[1] = 2 if force_keyframe and not packets else 0
                 pkt = pack_frame(PSC_TILE_DELTA, self.seq, bytes(chunk))
                 self.seq += 1
                 packets.append(pkt)
@@ -258,7 +258,7 @@ class ParaScreenEncoder:
             self.stats.tiles_sent += 1
 
         chunk[0] = n_in_chunk
-        chunk[1] = 1  # end-of-frame marker
+        chunk[1] = 3 if force_keyframe and not packets else 1
         pkt = pack_frame(PSC_TILE_DELTA, self.seq, bytes(chunk))
         self.seq += 1
         packets.append(pkt)
@@ -298,6 +298,35 @@ def estimate_fps_table(avg_wire_bytes_per_frame: float) -> dict[int, float]:
     return {baud: round((baud / 10.0) / max(1.0, avg_wire_bytes_per_frame), 2) for baud in BAUD_CODES}
 
 
+class SerialFrames:
+    def __init__(self, port):
+        self.port = port
+        self.buffer = bytearray()
+        self.overflow = False
+
+    def read(self):
+        for byte in self.port.read(min(512, self.port.in_waiting or 1)):
+            if byte:
+                if len(self.buffer) >= 128:
+                    self.overflow = True
+                if not self.overflow:
+                    self.buffer.append(byte)
+                continue
+            msg = unpack_frame(cobs_decode(self.buffer)) if self.buffer and not self.overflow else None
+            self.buffer.clear()
+            self.overflow = False
+            if msg:
+                yield msg
+
+    def expect(self, kind, prefix):
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            for found, _, data in self.read():
+                if found == kind and data.startswith(prefix):
+                    return
+        raise RuntimeError("ParaScreen did not acknowledge setup. Open ParaScreen on the Tama and check the port.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="PARASCREEN UART1 sub-display streamer")
     ap.add_argument("--port", help="Serial device (e.g. /dev/cu.usbserial-0001)")
@@ -306,49 +335,69 @@ def main():
     ap.add_argument("--image", help="Image path for --mode image")
     ap.add_argument("--region", help="Capture bbox LEFT,TOP,WIDTH,HEIGHT for --mode region")
     ap.add_argument("--dither", action="store_true", help="Enable Bayer 4x4 ordered dithering for RGB565")
-    ap.add_argument("--frames", type=int, default=30)
+    ap.add_argument("--frames", type=int, help="Stop after this many frames. Default is 30 offline, continuous with a port.")
     args = ap.parse_args()
 
-    region = tuple(int(x) for x in args.region.split(",")) if args.region else None
+    try:
+        region = tuple(int(x) for x in args.region.split(",")) if args.region else None
+    except ValueError:
+        ap.error("--region needs four integers")
+    if region is not None and (len(region) != 4 or min(region[2:]) <= 0):
+        ap.error("--region needs left,top,width,height with positive dimensions")
+    if args.frames is not None and args.frames <= 0:
+        ap.error("--frames must be positive")
+    if args.mode == "image" and not args.image:
+        ap.error("--mode image requires --image")
     enc = ParaScreenEncoder()
-    for i in range(args.frames):
-        rgb = img_to_rgb565_grid(capture_live_frame(args.mode, region, args.image, i), dither=args.dither)
-        enc.encode_frame(rgb, force_keyframe=(i == 0))
+    def capture(i):
+        return img_to_rgb565_grid(capture_live_frame(args.mode, region, args.image, i), dither=args.dither)
 
-    avg_b = enc.stats.wire_bytes / max(1, enc.stats.frames)
-    ratio = enc.stats.raw_frame_bytes / max(1, enc.stats.wire_bytes)
-    print(f"Frames: {enc.stats.frames}, avg wire/frame: {avg_b:.1f} B ({ratio:.2f}x smaller than raw 32768 B)")
-    for b, fps in estimate_fps_table(avg_b).items():
-        print(f"  {b:>7} baud -> {fps:6.2f} FPS theoretical (LCD cap ~30 FPS)")
     if args.port:
         import serial  # type: ignore
 
-        with serial.Serial(args.port, 460800, timeout=0.02) as ser:
-            ser.write(pack_frame(PSC_HELLO, 0, b"\x00\x00"))
-            time.sleep(0.05)
-            code = BAUD_CODES[args.baud]
-            ser.write(pack_frame(PSC_SET_BAUD, 1, bytes([code])))
-            time.sleep(0.05)
-            ser.baudrate = args.baud
-            enc.reset()
-            rx_buf = bytearray()
-            for i in range(args.frames):
-                rgb = img_to_rgb565_grid(capture_live_frame(args.mode, region, args.image, i), dither=args.dither)
-                for pkt in enc.encode_frame(rgb, force_keyframe=(i == 0)):
+        with serial.Serial(args.port, 460800, timeout=0.02, write_timeout=1) as ser:
+            link = SerialFrames(ser)
+            ser.write(pack_frame(PSC_HELLO, 0, b"\x01\x00"))
+            link.expect(PSC_HELLO_ACK, bytes((128, 128, 8, 0, PSC_VER)))
+            if args.baud != 460800:
+                baud_code = bytes([BAUD_CODES[args.baud]])
+                ser.write(pack_frame(PSC_SET_BAUD, 1, baud_code))
+                link.expect(PSC_BAUD_ACK, baud_code)
+                ser.baudrate = args.baud
+            i, next_sync, next_ping = 0, 0.0, 0.0
+            print(f"ParaScreen connected at {args.baud} baud.")
+            while args.frames is None or i < args.frames:
+                now = time.monotonic()
+                sync = now >= next_sync
+                if sync:
+                    next_sync = now + 10
+                if now >= next_ping:
+                    ser.write(pack_frame(PSC_PING, 0, struct.pack("<I", int(now * 1000) & 0xFFFFFFFF)))
+                    next_ping = now + 1
+                for pkt in enc.encode_frame(capture(i), force_keyframe=sync):
                     ser.write(pkt)
-                waiting = ser.read(256)
-                if waiting:
-                    rx_buf.extend(waiting)
-                    while b"\x00" in rx_buf:
-                        idx = rx_buf.index(0)
-                        raw = cobs_decode(bytes(rx_buf[:idx]))
-                        del rx_buf[: idx + 1]
-                        msg = unpack_frame(raw)
-                        if msg and msg[0] == PSC_INPUT_EVT and len(msg[2]) >= 4:
-                            d = struct.unpack("<b", msg[2][0:1])[0]
-                            print(f"  INPUT_EVT dial={d:+d} edges=0x{msg[2][1]:02x} held=0x{msg[2][2]:02x}")
-                time.sleep(1.0 / 24.0)
+                for kind, _, data in link.read():
+                    if kind == PSC_STATS and len(data) >= 16 and data[14] & 1 and not sync:
+                        next_sync = 0.0
+                    if kind == PSC_INPUT_EVT and len(data) == 4:
+                        dial, edges, held, _ = struct.unpack("<bBBB", data)
+                        print(f"INPUT_EVT dial={dial:+d} edges=0x{edges:02x} held=0x{held:02x}")
+                i += 1
+                time.sleep(max(0, 1 / 24 - (time.monotonic() - now)))
+        return
+
+    for i in range(args.frames or 30):
+        enc.encode_frame(capture(i), force_keyframe=(i == 0))
+    avg_b = enc.stats.wire_bytes / max(1, enc.stats.frames)
+    print(f"Frames: {enc.stats.frames}, avg wire/frame: {avg_b:.1f} B")
+    for baud, fps in estimate_fps_table(avg_b).items():
+        print(f"  {baud:>7} baud -> {fps:6.2f} FPS theoretical")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RuntimeError as error:
+        raise SystemExit(str(error)) from error
+    except KeyboardInterrupt:
+        pass

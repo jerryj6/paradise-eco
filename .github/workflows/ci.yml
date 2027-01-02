@@ -46,6 +46,16 @@ jobs:
       - name: Test browser flash safeguards with synthetic data
         run: node scripts/test_web_flash.mjs
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test companion codecs and ARM helpers
+        run: |
+          python -m pip install pytest Pillow unicorn
+          python -m pytest -q tests
+
       - name: Verify clean-room repository hygiene
         run: |
           # Ensure no 16 MiB Bandai ROM dumps exist in repo

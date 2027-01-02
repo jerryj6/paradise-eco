@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import argparse
 import struct
+import subprocess
+import sys
 import time
+from datetime import datetime
 
 from PIL import Image, ImageDraw
 from parascreen_host import cobs_decode, crc16_ccitt, cobs_encode
@@ -43,8 +46,9 @@ def fix_str(s: str, n: int) -> bytes:
 
 
 def encode_sys_stats(cpu: int, ram: int, batt: int, charging: bool, hour: int, minute: int,
-                     mtg_mins: int, mtg_title: str, seq: int = 0) -> bytes:
-    pl = struct.pack("<BBBBBBH", cpu, ram, batt, 1 if charging else 0, hour, minute, mtg_mins)
+                     mtg_mins: int, mtg_title: str, seq: int = 0, *, demo: bool = False) -> bytes:
+    flags = int(charging) | (0x80 if demo else 0)
+    pl = struct.pack("<BBBBBBH", cpu, ram, batt, flags, hour, minute, mtg_mins)
     pl += fix_str(mtg_title, 20)
     return pack_pdk(PDK_SYS_STATS, seq, pl)
 
@@ -91,21 +95,98 @@ def make_demo_cover() -> Image.Image:
     return im
 
 
-def main():
-    ap = argparse.ArgumentParser(description="PARADOCKS UART1 desk companion daemon")
-    ap.add_argument("--port", required=True)
-    ap.add_argument("--baud", type=int, default=460800)
-    args = ap.parse_args()
-    import serial  # type: ignore
+def read_music() -> tuple[bool, int, str, str] | None:
+    # Ask Music only when the user enables the integration. An unavailable
+    # app, inaccessible track or denied Apple Events permission yields no data.
+    script = """
+    if application "Music" is not running then return ""
+    tell application "Music"
+        if player state is stopped then return ""
+        set activeTrack to current track
+        set trackDuration to duration of activeTrack
+        set trackProgress to 0
+        if trackDuration > 0 then set trackProgress to ((player position / trackDuration) * 100) as integer
+        set playingFlag to (player state is playing) as text
+        return playingFlag & linefeed & (trackProgress as text) & linefeed & (name of activeTrack) & linefeed & (artist of activeTrack)
+    end tell
+    """
+    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=3, check=False)
+    fields = result.stdout.splitlines()
+    if result.returncode or len(fields) != 4:
+        return None
+    try:
+        return fields[0] == "true", max(0, min(100, int(fields[1]))), fields[2], fields[3]
+    except ValueError:
+        return None
 
-    with serial.Serial(args.port, args.baud, timeout=0.05) as ser:
-        for pkt in encode_art_chunks(make_demo_cover()):
-            ser.write(pkt)
-        ser.write(encode_now_playing(True, 55, "Resonance", "HOME", 1))
-        ser.write(encode_sys_stats(34, 58, 91, True, 16, 45, 25, "Standup", 2))
-        ser.write(encode_ci_status(2, "feat/suite", "ALL TESTS PASS", 3))
-        time.sleep(0.2)
+
+def live_stats(psutil, seq: int = 0) -> bytes:
+    battery = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
+    clock = datetime.now()
+    return encode_sys_stats(round(psutil.cpu_percent()), round(psutil.virtual_memory().percent),
+                            round(battery.percent) if battery else 255,
+                            bool(battery and battery.power_plugged),
+                            clock.hour, clock.minute, 0, "", seq)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Send live computer metrics to ParaDocks")
+    ap.add_argument("--port", required=True)
+    ap.add_argument("--baud", type=int, choices=(460800,), default=460800)
+    ap.add_argument("--music", action="store_true", help="Include current track and playback progress from Music on macOS")
+    ap.add_argument("--album-art", help="Optional local album-art image to display with the media status")
+    ap.add_argument("--demo", action="store_true", help="Send explicitly labeled sample data")
+    args = ap.parse_args()
+    if args.music and sys.platform != "darwin":
+        ap.error("--music requires macOS")
+    import serial
+    if not args.demo:
+        import psutil
+        psutil.cpu_percent()
+
+    art = None
+    if args.demo:
+        art = make_demo_cover()
+    elif args.album_art:
+        with Image.open(args.album_art) as cover:
+            art = cover.copy()
+
+    with serial.Serial(args.port, args.baud, timeout=0.5, write_timeout=1) as ser:
+        print(f"ParaDocks is sending {'demo data' if args.demo else 'live metrics'} on {args.port}.")
+        seq = 0
+        last_track = None
+        last_art = -60.0
+        next_music = 0.0
+        while True:
+            if args.demo:
+                ser.write(encode_sys_stats(34, 58, 91, True, 16, 45, 25, "Example", seq, demo=True))
+                track = (True, 55, "Demo track", "Demo artist")
+            else:
+                ser.write(live_stats(psutil, seq))
+                track = last_track
+                if args.music and time.monotonic() >= next_music:
+                    try:
+                        track = read_music()
+                    except subprocess.TimeoutExpired:
+                        track = None
+                    next_music = time.monotonic() + 2
+            if track:
+                ser.write(encode_now_playing(*track, seq + 1))
+            elif last_track:
+                ser.write(encode_now_playing(False, 0, "No track", "", seq + 1))
+            now = time.monotonic()
+            if art and track and (now - last_art >= 5 or not last_track or track[2:] != last_track[2:]):
+                for packet in encode_art_chunks(art, seq_start=seq + 2):
+                    ser.write(packet)
+                    time.sleep(0.025)
+                last_art = now
+            last_track = track
+            seq += 32
+            time.sleep(0.6)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

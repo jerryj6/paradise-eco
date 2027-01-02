@@ -441,6 +441,7 @@
       throw new Error('Invalid cartridge controls. Choose six bindings and a 1–12 frame dial hold.');
     }
     const toks = lexP8Lua(cart.luaSrc);
+    const usesAudio = toks.some(t => t.k === 'id' && (t.v === 'sfx' || t.v === 'music'));
     let pos = 0;
     const constNums = [], numMap = new Map();
     const constStrs = [], strMap = new Map();
@@ -1072,6 +1073,7 @@
     for (const p of parts) { out.set(p, o); o += p.length; }
     return {
       title: cart.title,
+      usesAudio,
       bytes: out,
       gfx: cart.gfx,
       funcCount: funcs.length,
@@ -1081,16 +1083,22 @@
     };
   }
 
-  function buildP8Bank(compiledCarts) {
-    if (compiledCarts.length > P8_MAX_CARTS) throw new Error(`Max ${P8_MAX_CARTS} PICO-8 carts`);
+  function planP8Bank(lengths) {
+    if (lengths.length > P8_MAX_CARTS) throw new Error(`Max ${P8_MAX_CARTS} PICO-8 carts`);
     let total = 0x48;
-    const offsets = new Uint32Array(16);
-    for (let i = 0; i < compiledCarts.length; i++) {
+    const offsets = lengths.map((length) => {
       total = (total + 3) & ~3;
-      offsets[i] = total;
-      total += compiledCarts[i].bytes.length;
-    }
-    const out = new Uint8Array(total);
+      const offset = total;
+      total += length;
+      return offset;
+    });
+    return { bytes: lengths.length ? total : 0, offsets };
+  }
+
+  function buildP8Bank(compiledCarts) {
+    const { bytes, offsets } = planP8Bank(compiledCarts.map(cart => cart.bytes.length));
+    if (!bytes) return new Uint8Array(0);
+    const out = new Uint8Array(bytes);
     const dv = new DataView(out.buffer);
     out[0] = 0x50; out[1] = 0x38; out[2] = 0x42; out[3] = 0x4B; // "P8BK"
     dv.setUint16(4, 1, true);
@@ -1102,7 +1110,7 @@
     return out;
   }
 
-  const api = { parseP8Cart, compileP8Cart, buildP8Bank, P8_PALETTE_RGB, P8_MAX_CARTS };
+  const api = { parseP8Cart, compileP8Cart, planP8Bank, buildP8Bank, P8_PALETTE_RGB, P8_MAX_CARTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.ParadiseP8 = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,13 +4,23 @@ cd "$(dirname "$0")"
 
 python3 flashapp_src/gen_eco_assets.py
 
+PROFILE_FLAGS=()
+FLASHAPP_OUTPUT=flashapp.bin
+if [[ "${1:-}" == "--profile" ]]; then
+    if [[ "$#" != 2 || "$2" != /* ]]; then
+        echo "Usage: $0 --profile /absolute/path/to/capture.bin" >&2
+        exit 2
+    fi
+    PROFILE_FLAGS=(-DFW_FLASH_PROFILE)
+    FLASHAPP_OUTPUT="$2"
+fi
 TMPDIR_BUILD="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR_BUILD"' EXIT
 
 # Exact Cortex-M3 flags from upstream mameise/Paramix-Studio flash/src/build.sh (GPL-3.0)
 /usr/bin/clang --target=thumbv7m-none-eabi -mcpu=cortex-m3 -mthumb -ffreestanding -nostdlib \
     -Os -fno-common -DFW_PRECHECK -DFAST_UART -DFW_IDLE -DFW_BAUD -DFW_BATCH_READ \
-    -c flashapp_src/fw.c -o "$TMPDIR_BUILD/fw.o"
+    "${PROFILE_FLAGS[@]}" -c flashapp_src/fw.c -o "$TMPDIR_BUILD/fw.o"
 
 LLD=""
 for cand in \
@@ -33,7 +43,7 @@ else
     "$LLD" -T flashapp_src/link.ld --no-rosegment "$TMPDIR_BUILD/fw.o" -o "$TMPDIR_BUILD/fw.elf"
 fi
 
-python3 - "$TMPDIR_BUILD/fw.elf" "flashapp.bin" <<'PY'
+python3 - "$TMPDIR_BUILD/fw.elf" "$FLASHAPP_OUTPUT" <<'PY'
 import sys, struct, hashlib
 from pathlib import Path
 from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
@@ -91,4 +101,6 @@ print(f"OK! Built English Paradise Eco flashapp.bin ({len(out_bytes)} B, sha256=
 print(f"    Cortex-M3 instruction audit PASSED across {len(text_secs)} executable section(s)")
 PY
 
-cp flashapp.bin ../web/assets/flashapp.bin
+if [[ "$FLASHAPP_OUTPUT" == flashapp.bin ]]; then
+    cp flashapp.bin ../web/assets/flashapp.bin
+fi

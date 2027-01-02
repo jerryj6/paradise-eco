@@ -73,41 +73,41 @@ const TOTP_VAULT_FLASH_ADDR: usize = 0x00D20000;
 
 const OFF_V2_DMA_START_GUARD: u32 = 1260;
 const OFF_V2_DIRTY_SYNC_AND_BLIT: u32 = 1340;
-const OFF_V2_W1_DMA_BUSY_WFI: u32 = 2208;
-const OFF_V2_W1_DMA_START_DIRTY: u32 = 2226;
-const OFF_V2_IDLE_DIM_HOOK: u32 = 2346;
-const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 2948;
-const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 3214;
-const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3302;
-const OFF_V2_BL_SET: u32 = 3448;
-const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3546;
-const OFF_V2_AUDIO_SET: u32 = 3564;
-const OFF_V2_BOOT_APPLY_SOUND: u32 = 3620;
-const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 3780;
-const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 3946;
-const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 3988;
-const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 4220;
-const OFF_V2_SITTER_BUTTONS: u32 = 53882;
-const OFF_V2_SETTINGS_BACK: u32 = 54044;
-const OFF_V2_NIGHT_MENU: u32 = 53748;
-const OFF_V2_SOUND_INIT_HOOK: u32 = 4684;
-const OFF_V2_SOUND_UPDATE_HOOK: u32 = 4748;
-const OFF_V2_SOUND_DRAW_HOOK: u32 = 5024;
-const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5374;
-const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5502;
-const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5542;
-const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 5660;
-const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 5756;
-const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 5808;
-const OFF_V2_QOL_TICK_HOOK: u32 = 5912;
-const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6508;
-const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6546;
-const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7516;
-const OFF_V2_OEM_MENU_STR_HOOK: u32 = 7940;
-const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 9114;
-const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 9344;
-const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 11944;
-const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 29620;
+const OFF_V2_W1_DMA_BUSY_WFI: u32 = 2536;
+const OFF_V2_W1_DMA_START_DIRTY: u32 = 2554;
+const OFF_V2_IDLE_DIM_HOOK: u32 = 2674;
+const OFF_V2_ADC_POWER_GATE_HOOK: u32 = 3312;
+const OFF_V2_DIAL_SYSTICK_HOOK: u32 = 3578;
+const OFF_V2_AUDIO_SYSTICK_HOOK: u32 = 3666;
+const OFF_V2_BL_SET: u32 = 3812;
+const OFF_V2_BOOT_APPLY_CONTRAST: u32 = 3910;
+const OFF_V2_AUDIO_SET: u32 = 3928;
+const OFF_V2_BOOT_APPLY_SOUND: u32 = 3984;
+const OFF_V2_APPLY_IDLE_TIMEOUTS: u32 = 4144;
+const OFF_V2_BRIGHTNESS_INIT_HOOK: u32 = 4310;
+const OFF_V2_BRIGHTNESS_UPDATE_HOOK: u32 = 4352;
+const OFF_V2_BRIGHTNESS_DRAW_HOOK: u32 = 4584;
+const OFF_V2_SITTER_BUTTONS: u32 = 60746;
+const OFF_V2_SETTINGS_BACK: u32 = 60908;
+const OFF_V2_NIGHT_MENU: u32 = 60612;
+const OFF_V2_SOUND_INIT_HOOK: u32 = 5048;
+const OFF_V2_SOUND_UPDATE_HOOK: u32 = 5112;
+const OFF_V2_SOUND_DRAW_HOOK: u32 = 5388;
+const OFF_V2_QOL_TIME_BUCKET_HOOK: u32 = 5738;
+const OFF_V2_QOL_SITTER_NOW_EPOCH_HOOK: u32 = 5866;
+const OFF_V2_QOL_SITTER_GP_CHECK_HOOK: u32 = 5906;
+const OFF_V2_QOL_SITTER_SPEND_HOOK: u32 = 6024;
+const OFF_V2_QOL_ALERT_SFX_HOOK: u32 = 6120;
+const OFF_V2_QOL_DEFER_WAKE_DONE_HOOK: u32 = 6172;
+const OFF_V2_QOL_TICK_HOOK: u32 = 6276;
+const OFF_V2_QOL_ROLLOVER_HOOK: u32 = 6872;
+const OFF_V2_QOL_CATCHUP_ENTRY_HOOK: u32 = 6910;
+const OFF_V2_STR_LOOKUP_LANG_HOOK: u32 = 7880;
+const OFF_V2_OEM_MENU_STR_HOOK: u32 = 8304;
+const OFF_V2_SETTINGS_SELECT_HOOK: u32 = 9478;
+const OFF_V2_LZ4_OR_DEFLATE_DISPATCH: u32 = 9708;
+const OFF_V2_SETTINGS_SWITCH_TAIL: u32 = 18004;
+const OFF_V2_SETTINGS_DRAW_HOOK: u32 = 36040;
 
 const APP_F_DEFLATE_CODEC: u32 = 1 << 0;
 const APP_F_TOTP_VAULT: u32 = 1 << 1;
@@ -366,6 +366,7 @@ pub struct PatchReport {
     pub dropped_languages: Vec<String>,
     pub primary_fallback_lang: String,
     pub hooks_applied: Vec<String>,
+    pub warnings: Vec<String>,
     pub safety_audit: SafetyAudit,
 }
 
@@ -1072,6 +1073,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         resolve_symbols(orig_rom).ok()
     };
 
+    let mut warnings = Vec::new();
     let mut xip_slack_added_bytes = 0usize;
     let mut deflate_hook_installed = false;
 
@@ -1175,6 +1177,9 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             for (i, (name, blob)) in opts.p8_cart_blobs.iter().enumerate() {
                 let parsed = parse_p8_cart(blob, name)?;
                 let mut cart = compile_p8_cart(&parsed)?;
+                if cart.uses_audio {
+                    warnings.push(format!("{} runs without cartridge audio on Tama.", cart.title));
+                }
                 if let Some(map) = opts.p8_controls.get(i) {
                     if map[..6].iter().any(|&b| b > 6) || !(1..=12).contains(&map[6]) {
                         return Err(EcoError::Pico8("Invalid cartridge controls.".into()));
@@ -1195,10 +1200,17 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
             wr_u32(&mut payload, OFF_P8_BANK_VA, p8_bank_va);
         }
 
-        if opts.has_programs()
-            && slack_file_start + slack.len() + payload.len() + 38 * 24 + p8_bank_bytes.len() <= slack_file_end
-        {
-            if let Some(font) = program_font(orig_sec0, orig_sec1) {
+        if opts.has_programs() {
+            if let Some(font) = program_font(orig_sec0, orig_sec1).filter(|font| {
+                let mut used = slack.len() + payload.len() + font.len() + p8_bank_bytes.len();
+                for bank in [&opts.anki_bank_bytes, &opts.media_bank_bytes].into_iter().flatten() {
+                    if !bank.is_empty() {
+                        used = (used + 3) & !3;
+                        used += bank.len();
+                    }
+                }
+                used <= slack_file_end - slack_file_start
+            }) {
                 let font_va = payload_va + payload.len() as u32;
                 wr_u32(&mut payload, 0x45c, font_va);
                 payload.extend_from_slice(&font);
@@ -1850,6 +1862,7 @@ pub fn patch_rom(orig_rom: &[u8], opts: &PatchOptions) -> Result<(Vec<u8>, Patch
         dropped_languages: loc_stats.dropped_languages,
         primary_fallback_lang: loc_stats.primary_fallback,
         hooks_applied,
+        warnings,
         safety_audit,
     };
 

@@ -183,6 +183,7 @@ pub struct CompiledP8Cart {
     pub code_len: usize,
     pub const_nums: usize,
     pub const_strs: usize,
+    pub uses_audio: bool,
 }
 
 // ============================================================================
@@ -2258,6 +2259,8 @@ impl Compiler {
 /// Compile a parsed `.p8` / `.p8.png` cartridge into a self-contained `P8CT` binary blob.
 pub fn compile_p8_cart(cart: &ParsedP8Cart) -> Result<CompiledP8Cart> {
     let toks = lex_p8_lua(&cart.lua_src)?;
+    let uses_audio = toks.iter().any(|token|
+        matches!(&token.kind, TokKind::Ident(name) if name == "sfx" || name == "music"));
     let mut comp = Compiler::new(toks);
     comp.compile_chunk()?;
 
@@ -2343,6 +2346,7 @@ pub fn compile_p8_cart(cart: &ParsedP8Cart) -> Result<CompiledP8Cart> {
         code_len: code_len as usize,
         const_nums: comp.const_nums.len(),
         const_strs: comp.const_strs.len(),
+        uses_audio,
     })
 }
 

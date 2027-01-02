@@ -495,21 +495,21 @@
     let buildError = false;
     if (state.spaceAnalyzer && state.inspection) {
       try {
-        sp = state.spaceAnalyzer.compute(opts);
+        sp = state.spaceAnalyzer.compute(opts, opts.app_pico8 ? bankSize() : 0);
       } catch (err) {
         buildError = true;
         setStatus(err.message || String(err), 'error');
       }
     }
     if (sp) {
-      if (opts.app_pico8) {
-        // Match the builder's small-font fallback when the bank just fits.
-        const free = sp.xip_slack_total_bytes - sp.xip_slack_added_bytes;
-        const fallback = bankSize() > free ? sp.optional_font_bytes || 0 : 0;
-        const capacity = Math.max(0, free + fallback);
-        if (renderP8Budget(capacity)) buildError = true;
-        sp = { ...sp, xip_slack_added_bytes: sp.xip_slack_added_bytes + bankSize() - fallback,
-          total_space_saved_bytes: sp.total_space_saved_bytes - bankSize() + fallback };
+      const layout = sp.xip_layout;
+      if (opts.app_pico8 && layout) renderP8Budget(layout.cartCapacity);
+      if (layout && layout.used > layout.capacity) {
+        buildError = true;
+        setStatus('Programs exceed code space by ' + fmtSizeCompact(layout.used - layout.capacity) +
+          '. Remove a cartridge, deck or clip.', 'error');
+      } else if (el.statusBanner.textContent.startsWith('Programs exceed code space by ')) {
+        setStatus('Choose your settings, then save a copy or prepare an update.');
       }
       const lz4Supported = sp.has_lz4_sprites;
 
@@ -557,6 +557,25 @@
       el.xipFreeInfo.textContent = fmtSizeCompact(xipFreeAfter);
       const netPrefix = sp.total_space_saved_bytes >= 0 ? '+' : '';
       el.xipDeltaInfo.textContent = `${prefix}${netPrefix}${fmtSizeCompact(sp.total_space_saved_bytes)}`;
+      const breakdown = document.getElementById('storage-layout');
+      const entries = [
+        ['Flash image', window.ParadiseEcoEngine.ROM_SIZE],
+        ['Save region', window.ParadiseEcoEngine.ROM_SIZE - sp.save_area_start],
+        ['Resource archive', sp.exact ? sp.new_arc2_bytes : state.builtArtifact?.report?.new_arc2_bytes],
+        ['Resource space remaining', sp.exact ? sp.free_flash_before_saves : state.builtArtifact?.report?.free_flash_before_saves],
+        ['Stock XIP footprint', state.inspection.xip_used_bytes],
+        ['ECO executable', layout ? layout.payload + layout.prefix : 0],
+        ['Program font', layout?.font || 0], ['PICO-8 bank', layout?.p8 || 0],
+        ['Flashcard deck', layout?.anki || 0], ['Media clip', layout?.media || 0],
+        ['App bank padding', layout?.padding || 0], ['Code space remaining', xipFreeAfter],
+      ];
+      breakdown.replaceChildren(...entries.flatMap(([key, amount]) => {
+        const term = document.createElement('dt');
+        const value = document.createElement('dd');
+        term.textContent = key;
+        value.textContent = Number.isFinite(amount) ? amount.toLocaleString() + ' B' : 'Build to measure';
+        return [term, value];
+      }));
     }
     document.querySelector('.meter-block').hidden = !sp;
     for (const node of document.querySelectorAll('.opt-savings, #lang-savings-est')) node.hidden = !sp || !sp.exact;
@@ -741,6 +760,25 @@
     if (rememberedRom) useRemembered.textContent = `Use ${rememberedRom.name}`;
   }
 
+  const journalKey = 'interrupted-update';
+  const resumeUpdate = document.getElementById('resume-update');
+  const runResume = document.getElementById('dialog-run-resume');
+
+  async function refreshJournal() {
+    if (isTauri) return null;
+    const entry = await studioFiles('readonly', store => store.get(journalKey));
+    resumeUpdate.hidden = !entry;
+    return entry;
+  }
+
+  function withBrowserFlashLock(task) {
+    if (!navigator.locks) return task();
+    return navigator.locks.request('paradise-eco-flash', {ifAvailable:true}, lock => {
+      if (!lock) throw new Error('Studio is updating a Tama in another tab.');
+      return task();
+    });
+  }
+
   async function refreshRecoveryList() {
     const list = document.getElementById('recovery-list');
     const keys = await studioFiles('readonly', store => store.getAllKeys(IDBKeyRange.bound('backup:', 'backup;')));
@@ -767,7 +805,14 @@
       remove.onclick = async () => {
         if (!window.confirm(`Remove the Studio copy of ${name}?`)) return;
         try {
-          await studioFiles('readwrite', store => store.delete(key));
+          const removed = await studioFiles('readwrite', store => {
+            const request = store.get(journalKey);
+            request.onsuccess = () => {
+              if (request.result?.backupKey !== key) store.delete(key);
+            };
+            return request;
+          });
+          if (removed?.backupKey === key) throw new Error('This copy belongs to an interrupted update. Keep it for recovery.');
           for (const b of state.liveBackups.values()) if (b.filename === name && b.recoveryLocation === 'in Studio') b.recoveryLocation = null;
           await refreshRecoveryList();
           refreshUI();
@@ -1038,10 +1083,30 @@
   /* ---- UART Modal & Progress Handling ---- */
   const speedSelect = document.getElementById('uart-speed');
   const linkStats = document.getElementById('uart-stats');
+  const downloadLinkReport = document.getElementById('save-link-report');
+  let linkReport = null;
+  downloadLinkReport.addEventListener('click', () => {
+    if (!linkReport) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(linkReport, null, 2)], {type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'paradise-eco-serial.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  });
   const chooseAdapter = document.getElementById('choose-adapter');
   const maxBaud = () => Number(speedSelect.value);
   function connectBrowser(port) {
+    const startedAt = performance.now();
     return window.ParadiseEcoFlash.connectWebSerial(updateUartProgress, undefined, port, maxBaud(), stats => {
+      const duration = performance.now() - startedAt;
+      linkReport = {
+        schema: 1,
+        elapsed_ms: Math.round(duration),
+        session_bytes_per_second: Math.round(stats.write_bytes * 1000 / Math.max(duration, 1)),
+        ...stats,
+      };
+      downloadLinkReport.hidden = false;
       linkStats.textContent = `${stats.baud.toLocaleString()} baud · ${stats.completedWrites} sectors verified · ${stats.timeouts} timeouts · ${stats.shortReplies} wrong lengths · ${stats.badCrc} CRC errors · ${stats.rejectedFrames - stats.badCrc} malformed · ${stats.reopens} reopens · ${stats.recoveredReads} recovered`;
     });
   }
@@ -1091,7 +1156,7 @@
     for (const button of el.uartDialog.querySelectorAll('form[method="dialog"] button')) {
       button.disabled = busy;
     }
-    el.dialogRunDump.disabled = busy;
+    el.dialogRunDump.disabled = runResume.disabled = busy;
     el.dialogRunPreflight.disabled = busy || !canFlashInStudio();
     el.dialogRunFlash.disabled = busy || !canFlashInStudio() || !hasValidPreflightForCurrentBuild();
     el.btnRefreshPorts.disabled = busy;
@@ -1099,19 +1164,22 @@
     el.btnDownloadBackup.disabled = busy;
   }
 
-  function openUartDialog(focusFlash) {
+  function openUartDialog(focusFlash, resume = false) {
     if (state.uartBusy) return;
     state.flashDialog = focusFlash;
     linkStats.textContent = '';
-    el.dialogRunDump.hidden = focusFlash;
+    el.dialogRunDump.hidden = focusFlash || resume;
+    runResume.hidden = !resume;
     el.dialogRunPreflight.hidden = el.dialogRunFlash.hidden = !focusFlash;
     document.getElementById('flash-options-box').hidden = !focusFlash;
     document.getElementById('wiring-guide').open = !hasValidPreflightForCurrentBuild();
     document.getElementById('connection-next').textContent = focusFlash
       ? 'Select Check device. Studio will prepare the update and show what will change.'
       : 'Select Read 16 MiB to copy the device into Studio. This leaves the device storage unchanged.';
+    if (resume) document.getElementById('connection-next').textContent =
+      'Connect the same Tama in Download mode. Studio checks the installed bytes and the original recovery copy before resuming.';
     el.uartProgressWrap.hidden = true;
-    document.getElementById('uart-dialog-title').textContent = focusFlash ? 'Update your Tama' : 'Connect your Tama';
+    document.getElementById('uart-dialog-title').textContent = resume ? 'Resume update' : focusFlash ? 'Update your Tama' : 'Connect your Tama';
     setUartLog(state.inspection?.wave === 'MyLab' ? 'Direct MyLab flashing is disabled in Studio.' : '');
     renderPreflightBox();
     el.dialogRunPreflight.disabled = state.uartBusy || !canFlashInStudio();
@@ -1126,6 +1194,7 @@
       }
     }
     el.uartDialog.showModal();
+    if (resume) runResume.focus();
     if (focusFlash && canFlashInStudio()) {
       (hasValidPreflightForCurrentBuild() ? el.dialogRunFlash : el.dialogRunPreflight).focus();
     }
@@ -1204,6 +1273,10 @@
 
   async function runUartPreflight() {
     if (state.uartBusy || !canFlashInStudio()) return;
+    if (!resumeUpdate.hidden) {
+      setUartLog('Resume the interrupted update from the firmware panel before checking a new update.', 'warning');
+      return;
+    }
     setUartBusy(true);
     try {
       // Call the chooser while the click still grants permission to open it.
@@ -1292,6 +1365,84 @@
     }
   }
 
+  async function openBrowserDevice(port) {
+    state.selectedSerialPort = port;
+    try {
+      return await connectBrowser(port);
+    } catch (error) {
+      state.selectedSerialPort = null;
+      throw error;
+    }
+  }
+
+  async function flashBrowserDevice(dev, candidate, plan, snapshot, journal, resume) {
+    const checkpoint = journal ? async next => {
+      await studioFiles('readwrite', store => store.put({...journal, checkpoint: next}, journalKey));
+    } : undefined;
+    try {
+      const report = await dev.flash(candidate, {plan, snapshot, checkpoint, resume: resume ? journal.checkpoint : null},
+        updateUartProgress);
+      if (journal && report.finalization === 'acknowledged') {
+        await studioFiles('readwrite', store => store.delete(journalKey));
+        resumeUpdate.hidden = true;
+      }
+      return report;
+    } catch (error) {
+      // If the flash operation stopped before the first sector was attempted,
+      // there is no interrupted image. Keep the full recovery copy regardless.
+      if (journal && !resume) {
+        const live = await refreshJournal();
+        if (live?.checkpoint.verified === 0 && live.checkpoint.pending === null) {
+          await studioFiles('readwrite', store => store.delete(journalKey));
+          resumeUpdate.hidden = true;
+        }
+      }
+      throw error;
+    }
+  }
+
+  function showFlashResult(report) {
+    const secs = (report.elapsed_ms / 1000).toFixed(1);
+    const summary = report.sectors_written
+      ? `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. Your current save matched byte for byte. `
+      : 'Your Tama already matches this update. Your current save matched. ';
+    const finished = report.finalization === 'acknowledged';
+    const detail = report.finalization === 'rejected' ? 'The device rejected the finish command.' : 'Studio could not confirm the finish command.';
+    const result = summary + (finished
+      ? 'Hold C to leave the flash tool. Choose CONTINUE to check your save.'
+      : `${detail} Keep your Tama powered on and retain the verified backup. Studio confirmed the flash bytes.`);
+    setUartLog(result, finished ? 'success' : 'warning');
+    setStatus(result, finished ? 'success' : 'warning');
+  }
+
+  async function resumeBrowserUpdate() {
+    if (state.uartBusy || isTauri) return;
+    setUartBusy(true);
+    setUartLog('Checking the original copy and the interrupted update…');
+    try {
+      const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
+      const report = await withBrowserFlashLock(async () => {
+        const journal = await refreshJournal();
+        if (journal?.version !== 1) throw new Error('Studio could not load the update journal.');
+        const backup = await studioFiles('readonly', store => store.get(journal.backupKey));
+        if (!backup || backup.sha256 !== journal.plan.backup_sha256) throw new Error('The original recovery copy is missing.');
+        const dev = await openBrowserDevice(port);
+        try {
+          return await flashBrowserDevice(dev, journal.candidate, journal.plan, backup.bytes, journal, true);
+        } finally {
+          await dev.close();
+        }
+      });
+      showFlashResult(report);
+      runResume.hidden = resumeUpdate.hidden;
+    } catch (error) {
+      setUartLog(`Studio stopped while resuming. ${error.message || error} Keep your Tama powered on.`, 'error');
+    } finally {
+      el.uartProgressWrap.hidden = true;
+      setUartBusy(false);
+    }
+  }
+
   async function runUartFlash() {
     if (state.uartBusy || !canFlashInStudio()) return;
     if (!hasValidPreflightForCurrentBuild()) {
@@ -1326,38 +1477,31 @@
         });
       } else {
         const port = state.selectedSerialPort || await window.ParadiseEcoFlash.requestWebSerialPort();
-        state.selectedSerialPort = port;
-        let dev;
-        try {
-          dev = await connectBrowser(port);
-        } catch (connErr) {
-          state.selectedSerialPort = null;
-          throw connErr;
-        }
-        try {
-          report = await dev.flash(artifact.patchedBytes, {
-            studio: true,
-            only_changed: plan.only_changed,
-            keep_saves: true,
-            verify_after: true,
-            snapshot: backup.bytes,
-            plan,
-          }, updateUartProgress, undefined);
-        } finally {
-          await dev.close();
-        }
+        report = await withBrowserFlashLock(async () => {
+          const pending = await refreshJournal().catch(() => null);
+          if (pending) throw new Error('Resume the interrupted update from the firmware panel first.');
+          const dev = await openBrowserDevice(port);
+          try {
+            let journal = null;
+            if (plan.order.length && backup.recoveryLocation === 'in Studio') {
+              const {backup_bytes, target_rom, ...savedPlan} = plan;
+              journal = {
+                version: 1,
+                plan: savedPlan,
+                candidate: artifact.patchedBytes,
+                backupKey: 'backup:' + backup.filename,
+                checkpoint: {verified: 0, pending: null},
+              };
+              await studioFiles('readwrite', store => store.add(journal, journalKey));
+              resumeUpdate.hidden = false;
+            }
+            return await flashBrowserDevice(dev, artifact.patchedBytes, plan, backup.bytes, journal, false);
+          } finally {
+            await dev.close();
+          }
+        });
       }
-      const secs = (report.elapsed_ms / 1000).toFixed(1);
-      const summary = report.sectors_written
-        ? `Studio verified ${report.sectors_written} written sectors on ${report.device.edition_name} in ${secs} seconds at ${Number(report.device.baud_rate).toLocaleString()} baud. Your current save matched byte for byte. `
-        : 'Your Tama already matches this update. Your current save matched. ';
-      const finished = report.finalization === 'acknowledged';
-      const detail = report.finalization === 'rejected' ? 'The device rejected the finish command.' : 'Studio could not confirm the finish command.';
-      const result = summary + (finished
-        ? 'Hold C to leave the flash tool. Choose CONTINUE to check your save.'
-        : `${detail} Keep your Tama powered on and retain the verified backup. Studio confirmed the flash bytes.`);
-      setUartLog(result, finished ? 'success' : 'warning');
-      setStatus(result, finished ? 'success' : 'warning');
+      showFlashResult(report);
       // Invalidate old preflight plan after write completes so any future write re-preflights live flash
       state.preflightPlan = null;
       renderPreflightBox();
@@ -1762,6 +1906,8 @@
     el.dialogRunDump.addEventListener('click', runUartDump);
     el.dialogRunPreflight.addEventListener('click', runUartPreflight);
     el.dialogRunFlash.addEventListener('click', runUartFlash);
+    resumeUpdate.addEventListener('click', () => openUartDialog(false, true));
+    runResume.addEventListener('click', resumeBrowserUpdate);
 
     // Native <dialog> clean close value reset + Safari closedby="any" fallback
     el.uartDialog.addEventListener('close', () => {
@@ -1855,7 +2001,7 @@
   }
 
   function bankSize() {
-    return state.p8Carts.reduce((n, c) => n + c.compiledLen, state.p8Carts.length ? 72 : 0);
+    return window.ParadiseP8.planP8Bank(state.p8Carts.map(c => c.compiledLen)).bytes;
   }
 
   function renderP8Budget(available = null) {
@@ -1956,6 +2102,12 @@
       sub.className = 'p8-cart-sub';
       sub.textContent = c.name + ' · ' + fmtSizeCompact(c.compiledLen) + ' compiled';
       meta.append(title, sub);
+      if (c.usesAudio) {
+        const audio = document.createElement('span');
+        audio.className = 'p8-cart-sub';
+        audio.textContent = 'Tama plays this cartridge without its sound.';
+        meta.append(audio);
+      }
 
       const rm = document.createElement('button');
       rm.type = 'button';
@@ -1999,6 +2151,7 @@
           title: compiled.title,
           rawBytes,
           compiledLen: compiled.bytes.length,
+          usesAudio: compiled.usesAudio,
           gfx: compiled.gfx,
           cover: parsed.cover,
           funcCount: compiled.funcCount,
@@ -2036,4 +2189,5 @@
     if (!state.analyzerToken) await openRememberedRom();
   }).catch(() => {});
   refreshRecoveryList().catch(() => {});
+  refreshJournal().catch(() => {});
 })();

@@ -45,11 +45,11 @@ typedef struct {
 
 _Static_assert(sizeof(ThermoState) <= PROG_ARENA_MAX, "ThermoState must fit arena");
 
-static void thermo_app_enter(const EcoConfig *c) {
+static uint32_t thermo_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(ThermoState));
-    if (!mem) return;
+    if (!mem) return 0u;
     ThermoState *ts = (ThermoState *)(uintptr_t)mem;
     ts->base_ticks_per_sec = 96000000u;
     ts->sens_ppm_per_c = 500u;
@@ -59,6 +59,7 @@ static void thermo_app_enter(const EcoConfig *c) {
     for (uint32_t i = 0u; i < TH_SAMPLES; ++i) ts->spark[i] = 2000u;
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void thermo_app_exit(const EcoConfig *c, uint32_t *obj) {

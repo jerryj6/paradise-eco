@@ -48,6 +48,8 @@ On the supported Neon Planets revision, enable **Power saving** and **ECO menu a
 
 ### Install programs
 
+[Program controls and computer setup](docs/programs.md)
+
 In **Programs**, turn on the apps you want. The 13 additional switches default to off. ParaFocus runs a timer, TamAnki reviews flashcards, Paracade offers 36 games and ParaMedia plays short clips. TamaBeat and ParaMorse use the speaker. BattLab, ThermoDrift, ParaChirp and TamaMine are experimental hardware tools. ParaKnob, ParaScreen and ParaDocks have [computer companions](host/). ParaScreen keeps eight colors per 8 × 8 tile to fit the device memory.
 
 Use [the deck importer](host/tamanki_import.py) for TAD1 files and [the clip packer](host/paramedia_pack.py) for PMV1 files. Select the resulting file under its program in Studio. These files share space with cartridges. The larger program runtime reduces available cartridge space even with the switches off. Flashcard progress and arcade scores are temporary. Both extra flash save addresses stay disabled.

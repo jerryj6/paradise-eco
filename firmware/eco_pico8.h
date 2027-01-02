@@ -215,7 +215,6 @@ typedef struct {
     uint16_t arr_len;
     uint8_t  used;
     uint8_t  mark;
-    uint16_t _p;
 } P8Tbl;
 
 typedef struct {
@@ -287,7 +286,7 @@ typedef struct {
     P8MsetEntry msets[P8_MSET_MAX];
 } P8VmArena;
 
-_Static_assert(sizeof(P8VmArena) <= 16384u, "P8VmArena must fit inside 16 KiB staging RAM");
+_Static_assert(sizeof(P8VmArena) <= 16384u, "P8VmArena must fit within the application RAM budget");
 
 static inline P8Val p8_nil(void) { P8Val x; x.v = 0; x.t = P8_NIL; x._p[0]=0; x._p[1]=0; x._p[2]=0; return x; }
 static inline P8Val p8_bool(uint32_t b) { P8Val x; x.v = b ? 1 : 0; x.t = P8_BOOL; x._p[0]=0; x._p[1]=0; x._p[2]=0; return x; }
@@ -1574,7 +1573,7 @@ static void p8_vm_tick_and_draw(P8VmArena *vm, uint16_t *fb, uint8_t btn_mask) {
  * TAMAGOTCHI PARADISE SPLORE MULTI-CART LAUNCHER + HARDWARE CONTROL MAPPER
  * ============================================================================ */
 typedef struct {
-    uint32_t vm_ptr;        /* points to reg_lz4_stage_buf (16 KiB, 0 heap!) */
+    uint32_t vm_ptr;        /* owned PICO-8 virtual machine allocation */
     uint8_t  mode;          /* 0 = SPLORE, 1 = RUNNING CART, 2 = PAUSE MENU */
     uint8_t  sel_cart;
     uint8_t  pause_sel;
@@ -1593,7 +1592,7 @@ typedef struct {
     uint8_t short_turn;
 } Pico8ShellState;
 
-_Static_assert(sizeof(Pico8ShellState) <= 88u, "Pico8ShellState must fit in EcoScratch.app_buf");
+_Static_assert(sizeof(Pico8ShellState) <= 80u, "Pico8ShellState must fit in EcoScratch.app_buf");
 
 static inline Pico8ShellState *p8_shell(const EcoConfig *c) {
     return (Pico8ShellState *)(uintptr_t)&eco_scratch(c)->app_buf[0];
@@ -1606,20 +1605,23 @@ static const P8BankHdr *p8_get_bank(const EcoConfig *c) {
     return bk;
 }
 
-static void pico8_app_enter(const EcoConfig *c) {
+static uint32_t pico8_app_enter(const EcoConfig *c) {
     Pico8ShellState *st = p8_shell(c);
     uint8_t *raw = (uint8_t *)st;
     for (uint32_t i = 0u; i < sizeof(Pico8ShellState); ++i) raw[i] = 0u;
-    st->vm_ptr = c->reg_lz4_stage_buf;
+    st->vm_ptr = prog_heap_alloc(c, sizeof(P8VmArena));
+    if (!st->vm_ptr) return 0u;
     st->mode = 0u;
     st->last_detent = app_dial_position(c);
     st->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void pico8_app_exit(const EcoConfig *c, uint32_t *obj) {
-    ((sfx_play_fn)c->fn_sfx_play)(1u, 100u);
-    ((state_set_fn)c->fn_state_set)(obj, 0xBD0u); /* Return to PROGRAMS menu */
-    ((substate_set_fn)c->fn_substate_set)(obj, 0);
+    Pico8ShellState *st = p8_shell(c);
+    prog_heap_free(c, st->vm_ptr, sizeof(P8VmArena), 0u);
+    st->vm_ptr = 0u;
+    prog_exit_to_menu(c, obj);
 }
 
 /* Flag 2 denotes a per-cart map after the word-aligned code. Older carts

@@ -92,10 +92,10 @@ static void mr_push_tape(MorseArena *ma, char ch) {
     ma->tape[ma->tape_len] = '\0';
 }
 
-static void morse_app_enter(const EcoConfig *c) {
+static uint32_t morse_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c); prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(MorseArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     MorseArena *ma = (MorseArena *)(uintptr_t)mem;
     mr_bz_save(ma);
     ma->rng = 0xC05EA5E5u;
@@ -104,6 +104,7 @@ static void morse_app_enter(const EcoConfig *c) {
     ma->target_idx = 18u; /* 'S' */
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void morse_app_exit(const EcoConfig *c, uint32_t *obj) {

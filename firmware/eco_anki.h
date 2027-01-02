@@ -378,11 +378,11 @@ static void anki_draw_wrapped(uint16_t *fb, int32_t x0, int32_t y0, int32_t max_
     }
 }
 
-static void anki_app_enter(const EcoConfig *c) {
+static uint32_t anki_app_enter(const EcoConfig *c) {
     ProgScratch *ps = prog_sc(c);
     prog_memzero(ps, sizeof(*ps));
     uint32_t mem = prog_arena_alloc(c, ps, sizeof(AnkiArena));
-    if (!mem) return;
+    if (!mem) return 0u;
     AnkiArena *aa = (AnkiArena *)(uintptr_t)mem;
     aa->bank_va = c->anki_bank_va;
     if (aa->bank_va != 0u) {
@@ -407,6 +407,7 @@ static void anki_app_enter(const EcoConfig *c) {
     aa->mode = 0u;
     ps->last_detent = app_dial_position(c);
     ps->prev_p0 = (uint16_t)(REG_GPIO_P0_DATA & 0xFFFFu);
+    return 1u;
 }
 
 static void anki_app_exit(const EcoConfig *c, uint32_t *obj) {

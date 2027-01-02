@@ -433,7 +433,9 @@ typedef struct {
     uint16_t prev_scene_id;    /* +0x98: scene transition detector for smart auto-dim */
     uint16_t sfx_hold_frames;  /* +0x9A: audio activity hold for smart auto-dim */
     uint32_t sitter_str_buf;   /* +0x9C: lazily allocated 160B Sitter 0 GP string buf */
-    uint32_t app_buf[22];      /* +0xA0..0xF7 (88 B, modal app state for 2FA/PICO-8) */
+    uint32_t app_buf[20];      /* +0xA0..0xEF: private to the foreground application */
+    uint32_t app_notice;        /* +0xF0: launch or memory error awaiting display */
+    uint32_t app_owner;         /* +0xF4: settings state and outer scene */
     uint16_t lcd_cmd;          /* +0xF8: persistent until SPI is ready again */
     uint16_t sleep_limit;      /* Original frame deadline before animation grace */
     uint16_t motion_ticks;     /* Elapsed 80 Hz ticks since the dim threshold */
@@ -449,6 +451,8 @@ static inline volatile EcoScratch *eco_scratch(const EcoConfig *c) {
 static inline volatile uint32_t *reg32(uint32_t addr) { return (volatile uint32_t *)(uintptr_t)addr; }
 static inline volatile uint16_t *reg16(uint32_t addr) { return (volatile uint16_t *)(uintptr_t)addr; }
 static inline volatile uint8_t  *reg8(uint32_t addr)  { return (volatile uint8_t  *)(uintptr_t)addr; }
+
+static uint32_t eco_app_sync(const EcoConfig *c);
 
 /* eco_clk_set_ihrc stubbed above (96 MHz PLL retained for real-silicon stability) */
 
@@ -595,6 +599,7 @@ __attribute__((used))
 void v2_dirty_sync_and_blit(void) {
     const EcoConfig *c = eco_cfg();
     volatile EcoScratch *sc = eco_scratch(c);
+    const uint32_t app_active = eco_app_sync(c);
     const uint16_t *fb = (const uint16_t *)(uintptr_t)(*reg32(c->reg_fb_ptr));
     uint32_t s_min = 32u, s_max = 0u;
     compute_dirty_strips(c, fb, &s_min, &s_max);
@@ -621,7 +626,7 @@ void v2_dirty_sync_and_blit(void) {
         uint32_t cfg = *save_cfg;
         uint32_t stock = c->feature_flags & FEAT_STOCK_VISUALS;
         uint32_t target = stock ? 3u : get_active_fps_div(cfg);
-        if (!stock && !(hold && (sc->anim_score >= 6u || sc->sfx_hold_frames || !sc->prev_idle)) && (*idle_flags & dim_mask) != 0u) {
+        if (!stock && !app_active && !(hold && (sc->anim_score >= 6u || sc->sfx_hold_frames || !sc->prev_idle)) && (*idle_flags & dim_mask) != 0u) {
             uint32_t imode = (cfg >> V2_IDLE_SHIFT) & 3u;
             if (imode <= 1u) target = idle_div;
         }
@@ -979,6 +984,7 @@ void v2_idle_dim_hook(void) {
     uint32_t snd_raw   = (*reg8(c->reg_adc_ready_flag + 4u) != 0u);
     uint32_t snd_on    = snd_raw && (eff_gain != 0u);
 
+    const uint32_t app_active = eco_app_sync(c);
     const uint32_t dpd_req  = (*reg8(c->reg_idle_base + 6u) & 0x40u) != 0u;
     const uint32_t idle_cnt = *reg16(c->reg_idle_base + 0x0Au);
     const uint32_t dpd_lim  = *reg16(c->reg_idle_base + 0x0Eu);
@@ -1000,12 +1006,12 @@ void v2_idle_dim_hook(void) {
         const uint32_t wave1 = c->feature_flags & FEAT_WAVE1_PRAM;
         sc->motion_frame = 0u;
         if (!panel_idle || idle_cnt < dim_lim) {
-            if (!wave1 && sc->motion_ticks && sc->sleep_limit)
+            if (!app_active && !wave1 && sc->motion_ticks && sc->sleep_limit)
                 *reg16(c->reg_idle_base + 14u) = sc->sleep_limit;
             sc->motion_ticks = 0u;
         }
         uint32_t grace = 160u / get_active_fps_div(cfg);
-        if (panel_idle && !near_dpd && !bypass_on && idle_cnt >= dim_lim) {
+        if (!app_active && panel_idle && !near_dpd && !bypass_on && idle_cnt >= dim_lim) {
             /* Keep accounting for the entire dim tail, including quiet
              * intervals. Motion may resume after the backlight has dimmed. */
             uint32_t moving = sc->anim_score >= 6u || sc->sfx_hold_frames;
@@ -2150,10 +2156,38 @@ uint32_t v2_settings_select_hook(void) {
 }
 
 /* ---- Modular Subsystems (Deflate + 2FA + PICO-8 + Programs Suite) ---- */
+/* Neon allocator calls the stock fatal handler on exhaustion. Validate its
+ * forward gap list and reserve the header before calling it. The instruction
+ * signature binds this layout to the allocator used by this revision. */
+static void *eco_app_malloc(const EcoConfig *c, uint32_t size) {
+    if (!c->fn_malloc || !c->fn_free) return 0;
+    const uint32_t va = c->fn_malloc & ~1u;
+    if (*reg32(va + 0x74u) != 0x40A8F245u || *reg32(va + 0x78u) != 0x0000F6C1u ||
+        *reg32(va + 0x7Cu) != 0x90016880u) return 0;
+    uint32_t mask;
+    __asm volatile("mrs %0, primask\ncpsid i" : "=r"(mask) :: "memory");
+    uint32_t node = *reg32(0x180054B0u);
+    void *ptr = 0;
+    const uint32_t requested = ((size + 3u) & ~3u) + 12u;
+    for (uint32_t count = 0u; node >= 0x18005500u && node <= 0x1800D4E0u && !(node & 3u) && count < 2048u; ++count) {
+        const uint32_t next = *reg32(node);
+        const uint32_t used = *reg32(node + 8u);
+        if (next <= node || next > 0x1800D4E0u || (next & 3u) || *reg32(next + 4u) != node ||
+            used < 12u || used > next - node) break;
+        if (next - node - used >= requested) {
+            ptr = ((malloc_fn)c->fn_malloc)(size, 0u);
+            break;
+        }
+        node = next;
+    }
+    __asm volatile("msr primask, %0" :: "r"(mask) : "memory");
+    return ptr;
+}
+
 #include "eco_deflate.h"
 #include "eco_totp.h"
-#include "eco_pico8.h"
 #include "eco_prog_common.h"
+#include "eco_pico8.h"
 #include "eco_uart1.h"
 #include "eco_hw_aes.h"
 #include "eco_sha256.h"
@@ -2287,6 +2321,90 @@ static void v2_power_ui_update(const EcoConfig *c, uint32_t *obj) {
     }
 }
 
+/* Keep dispatch position-independent on the target. Numeric states remain
+ * compatible with the settings hooks in every supported image. */
+#define ECO_APPS(X) \
+    X( 0u, 0xBC0u, totp) \
+    X( 1u, 0xBC8u, pico8) \
+    X( 2u, 0xBD8u, tamamine) \
+    X( 3u, 0xBF0u, focus) \
+    X( 4u, 0xBE0u, battlab) \
+    X( 5u, 0xBE8u, chirp) \
+    X( 6u, 0xBF8u, thermo) \
+    X( 7u, 0xC00u, anki) \
+    X( 8u, 0xC08u, screen) \
+    X( 9u, 0xC10u, docks) \
+    X(10u, 0xC18u, arcade) \
+    X(11u, 0xC20u, media) \
+    X(12u, 0xC28u, knob) \
+    X(13u, 0xC30u, beat) \
+    X(14u, 0xC38u, morse)
+
+__attribute__((used, noinline))
+static uint32_t eco_app_launch(const EcoConfig *c, uint32_t id, uint32_t *obj) {
+    uint32_t st = 0u;
+    switch (id) {
+#define ECO_START(id, state, name) case id: if (name##_app_enter(c)) st = state; break;
+        ECO_APPS(ECO_START)
+#undef ECO_START
+        default: break;
+    }
+    volatile EcoScratch *sc = eco_scratch(c);
+    if (!st) {
+        sc->app_notice = 1u;
+        return 0u;
+    }
+    sc->app_notice = 0u;
+    sc->app_owner = (*reg16(c->reg_idle_base) << 16) | st;
+    *reg16(c->reg_idle_base + 0x0Eu) = 0x7FFFu;
+    ((state_set_fn)c->fn_state_set)(obj, st);
+    return 1u;
+}
+
+__attribute__((used, noinline))
+static uint32_t eco_app_sync(const EcoConfig *c) {
+    if (!(c->apps_flags & APP_F_PROGRAMS_MASK)) return 0u;
+    volatile EcoScratch *sc = eco_scratch(c);
+    uint32_t owner = sc->app_owner;
+    if (!owner) return 0u;
+    uint16_t state = (uint16_t)owner;
+    uint32_t *obj = (uint32_t *)(uintptr_t)*reg32(c->ptr_settings_obj);
+    if (*reg16(c->reg_idle_base) == (owner >> 16) && obj && obj[0] == state) {
+        *reg16(c->reg_idle_base + 0x0Eu) = 0x7FFFu;
+        volatile uint16_t *idle = reg16(c->reg_idle_base + 0x0Au);
+        if (*idle >= 0x7FF0u) *idle = 0x7FE0u;
+        return 1u;
+    }
+    sc->app_owner = 0u;
+    switch (state) {
+#define ECO_STOP(id, st, name) case st: name##_app_exit(c, 0); break;
+        ECO_APPS(ECO_STOP)
+#undef ECO_STOP
+        default: return 0u;
+    }
+    v2_apply_idle_timeouts();
+    return 0u;
+}
+
+static uint32_t eco_app_check_memory(const EcoConfig *c, uint32_t *obj) {
+    uint32_t owner = eco_scratch(c)->app_owner;
+    if (!owner || (uint16_t)owner != obj[0] || obj[0] == 0xBC0u) return 1u;
+    uint32_t p8 = obj[0] == 0xBC8u;
+    ProgScratch *ps = prog_sc(c);
+    uint32_t ptr = p8 ? p8_shell(c)->vm_ptr : ps->arena_ptr;
+    uint32_t size = p8 ? sizeof(P8VmArena) : ps->arena_size;
+    if (prog_heap_valid(ptr, size)) return 1u;
+    eco_scratch(c)->app_notice = 2u;
+    // The guard protects the payload boundary. Stop application logic and
+    // use its shutdown path to restore any peripheral it acquired.
+    switch (obj[0]) {
+#define ECO_STOP(id, st, name) case st: name##_app_exit(c, obj); break;
+        ECO_APPS(ECO_STOP)
+#undef ECO_STOP
+    }
+    return 0u;
+}
+
 /* Separate Native Bandai OEM "PROGRAMS" Page in SETTINGS (state 0xBD0) */
 __attribute__((noinline))
 static void v2_programs_ui_update(const EcoConfig *c, uint32_t *obj) {
@@ -2333,21 +2451,7 @@ static void v2_programs_ui_update(const EcoConfig *c, uint32_t *obj) {
                     ((free_fn)c->fn_free)((void *)(uintptr_t)sc->oem_str_buf);
                     sc->oem_str_buf = 0u;
                 }
-                if (pid == 0u)       { totp_app_enter(c);     ((state_set_fn)c->fn_state_set)(obj, 0xBC0u); }
-                else if (pid == 1u)  { pico8_app_enter(c);    ((state_set_fn)c->fn_state_set)(obj, 0xBC8u); }
-                else if (pid == 2u)  { tamamine_app_enter(c); ((state_set_fn)c->fn_state_set)(obj, 0xBD8u); }
-                else if (pid == 3u)  { focus_app_enter(c);    ((state_set_fn)c->fn_state_set)(obj, 0xBF0u); }
-                else if (pid == 4u)  { battlab_app_enter(c);  ((state_set_fn)c->fn_state_set)(obj, 0xBE0u); }
-                else if (pid == 5u)  { chirp_app_enter(c);    ((state_set_fn)c->fn_state_set)(obj, 0xBE8u); }
-                else if (pid == 6u)  { thermo_app_enter(c);   ((state_set_fn)c->fn_state_set)(obj, 0xBF8u); }
-                else if (pid == 7u)  { anki_app_enter(c);     ((state_set_fn)c->fn_state_set)(obj, 0xC00u); }
-                else if (pid == 8u)  { screen_app_enter(c);   ((state_set_fn)c->fn_state_set)(obj, 0xC08u); }
-                else if (pid == 9u)  { docks_app_enter(c);    ((state_set_fn)c->fn_state_set)(obj, 0xC10u); }
-                else if (pid == 10u) { arcade_app_enter(c);   ((state_set_fn)c->fn_state_set)(obj, 0xC18u); }
-                else if (pid == 11u) { media_app_enter(c);    ((state_set_fn)c->fn_state_set)(obj, 0xC20u); }
-                else if (pid == 12u) { knob_app_enter(c);     ((state_set_fn)c->fn_state_set)(obj, 0xC28u); }
-                else if (pid == 13u) { beat_app_enter(c);     ((state_set_fn)c->fn_state_set)(obj, 0xC30u); }
-                else                 { morse_app_enter(c);    ((state_set_fn)c->fn_state_set)(obj, 0xC38u); }
+                eco_app_launch(c, pid, obj);
                 ((substate_set_fn)c->fn_substate_set)(obj, 0);
                 return;
             }
@@ -2368,43 +2472,15 @@ void v2_settings_switch_tail(void) {
     const EcoConfig *c = eco_cfg();
     uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
     if (!obj) return;
-    uint32_t st = obj[0];
-    if (st == 0x7FF0u) {
-        obj[0x0C / 4] = 1u;
-    } else if (st == 0xBB8u) {
-        v2_power_ui_update(c, obj);
-    } else if (st == 0xBD0u) {
-        v2_programs_ui_update(c, obj);
-    } else if (st == 0xBC0u) {
-        totp_app_update(c, obj);
-    } else if (st == 0xBC8u) {
-        pico8_app_update(c, obj);
-    } else if (st == 0xBD8u) {
-        tamamine_app_update(c, obj);
-    } else if (st == 0xBE0u) {
-        battlab_app_update(c, obj);
-    } else if (st == 0xBE8u) {
-        chirp_app_update(c, obj);
-    } else if (st == 0xBF0u) {
-        focus_app_update(c, obj);
-    } else if (st == 0xBF8u) {
-        thermo_app_update(c, obj);
-    } else if (st == 0xC00u) {
-        anki_app_update(c, obj);
-    } else if (st == 0xC08u) {
-        screen_app_update(c, obj);
-    } else if (st == 0xC10u) {
-        docks_app_update(c, obj);
-    } else if (st == 0xC18u) {
-        arcade_app_update(c, obj);
-    } else if (st == 0xC20u) {
-        media_app_update(c, obj);
-    } else if (st == 0xC28u) {
-        knob_app_update(c, obj);
-    } else if (st == 0xC30u) {
-        beat_app_update(c, obj);
-    } else if (st == 0xC38u) {
-        morse_app_update(c, obj);
+    if (!eco_app_check_memory(c, obj)) return;
+    switch (obj[0]) {
+        case 0x7FF0u: obj[0x0C / 4] = 1u; break;
+        case 0xBB8u: v2_power_ui_update(c, obj); break;
+        case 0xBD0u: v2_programs_ui_update(c, obj); break;
+#define ECO_UPDATE(id, st, name) case st: name##_app_update(c, obj); break;
+        ECO_APPS(ECO_UPDATE)
+#undef ECO_UPDATE
+        default: break;
     }
 }
 
@@ -2521,72 +2597,25 @@ uint32_t v2_settings_draw_hook(void) {
     const EcoConfig *c = eco_cfg();
     uint32_t *obj = (uint32_t *)(uintptr_t)(*reg32(c->ptr_settings_obj));
     if (obj != 0) {
-        if (obj[0] == 0xBC0u) {
-            totp_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xBC8u) {
-            pico8_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xBD8u) {
-            tamamine_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xBE0u) {
-            battlab_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xBE8u) {
-            chirp_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xBF0u) {
-            focus_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xBF8u) {
-            thermo_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC00u) {
-            anki_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC08u) {
-            screen_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC10u) {
-            docks_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC18u) {
-            arcade_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC20u) {
-            media_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC28u) {
-            knob_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC30u) {
-            beat_app_draw(c);
-            return 0u;
-        }
-        if (obj[0] == 0xC38u) {
-            morse_app_draw(c);
-            return 0u;
+        switch (obj[0]) {
+#define ECO_DRAW(id, st, name) case st: name##_app_draw(c); return 0u;
+            ECO_APPS(ECO_DRAW)
+#undef ECO_DRAW
+            default: break;
         }
         if (obj[0] == 0xBB8u && ((c->feature_flags & FEAT_MYLAB) != 0u || c->fn_menu_create == 0u)) {
             v2_power_ui_draw(c, obj);
             return 0u;
         }
     }
-    if (obj) ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+    if (obj) {
+        ((scene_draw_fn)c->fn_scene_draw)((void *)(uintptr_t)obj[0x18 / 4]);
+        if (obj[0] == 0xBD0u && eco_scratch(c)->app_notice) {
+            const char *label = eco_scratch(c)->app_notice == 1u ? "Not enough RAM" : "Program stopped";
+            fb_fill_rect(c, 0, 116, 128, 12, P_COL_PANEL);
+            fb_draw_stock_text(c, 64, 118, P_COL_TEXT, 1u, 0u, label);
+        }
+    }
     return 0u;
 }
 

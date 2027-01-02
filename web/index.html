@@ -47,6 +47,7 @@
 <button class="mini-chip" id="remember-rom" type="button" hidden>Remember original on this computer</button>
 <button class="mini-chip" id="use-remembered" type="button" hidden>Use remembered original</button>
 <button class="mini-chip" id="forget-rom" type="button" hidden>Forget original</button>
+<button class="mini-chip" id="resume-update" type="button" hidden>Resume interrupted update</button>
 <details id="recovery-files" hidden>
 <summary>Local recovery copies</summary>
 <p>Studio stores these on this computer. Download a copy to keep it outside Studio.</p>
@@ -158,10 +159,12 @@
 <label class="program-switch"><svg viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="#161753" d="M6 1h8v2h2v5h3v11H1V8h3V3h2z"/><path fill="#fff" d="M7 4h6v4H7z"/><path fill="#ffdd69" d="M3 10h14v7H3z"/><path fill="#161753" d="M8 11h4v3h-1v2H9v-2H8z"/><path fill="#fff" d="M4 11h2v4H4z"/></svg><span><strong>2FA vault</strong>
 <small>Set up accounts, PIN and time zone on your Tama under Settings → Programs → 2FA OPEN. Keep a separate recovery method.</small></span>
 <input type="checkbox" id="opt-app-totp" role="switch" aria-label="Enable 2FA vault"></label>
+<details class="program-help"><summary>2FA vault setup</summary><p>Add up to eight accounts on the Tama. Set its clock and UTC offset before comparing a code with your existing authenticator. The four-digit PIN locks the menu. Keep recovery codes or another trusted authenticator and store your Tama backup privately.</p></details>
 <div id="cart-editor">
 <label class="program-switch"><svg viewBox="0 0 20 20" aria-hidden="true" shape-rendering="crispEdges"><path fill="#161753" d="M3 1h12v2h2v2h2v14H1V1z"/><path fill="#7ee1f9" d="M3 3h2v6h10V5h2v12H3z"/><path fill="#fff" d="M7 3h6v4H7zM5 11h10v6H5z"/><path fill="#fd61a7" d="M7 13h6v2H7z"/></svg><span><strong>PICO-8</strong>
 <small>Press C during a game for controls, frame skipping and the FPS counter. Some cartridges use unsupported features.</small></span>
 <input type="checkbox" id="opt-app-pico8" role="switch" aria-label="Enable PICO-8"></label>
+<details class="program-help"><summary>PICO-8 setup</summary><p>Choose a local cartridge, then set the dial and buttons for that game. In the on-device cart list, turn the dial to scroll. In a game, press C to change controls, frame skip and the FPS display. Cartridge audio and parts of the PICO-8 API are unavailable.</p></details>
 <div class="prog-subpanel" hidden id="pico8-config-panel">
 <div class="cart-add">
 <div aria-label="Choose PICO-8 cartridges" class="p8-dropzone" id="p8-dropzone" role="button" tabindex="0">
@@ -178,20 +181,33 @@
 </div>
 <div class="extras"><h3>More programs</h3><p>Experimental on Neon. Flashcard progress and game scores last for this session.</p>
 <label class="program-switch"><span><strong>ParaFocus</strong><small>Run a focus timer with short breaks.</small></span><input type="checkbox" role="switch" aria-label="ParaFocus" data-program="focus" id="app-focus"></label>
+<details class="program-help"><summary>ParaFocus setup</summary><p>Before starting, turn the dial to adjust the minutes. Press A to start or pause and B to choose a preset. The timer runs for this session.</p></details>
 <label class="program-switch"><span><strong>TamAnki</strong><small>Study the starter flashcards or load a TAD1 deck.</small></span><input type="checkbox" role="switch" aria-label="TamAnki" data-program="anki" id="app-anki"></label>
 <div class="bank" id="bank-anki" hidden><label>Optional TAD1 file <input type="file" data-bank="anki" accept=".tad1,.bin"></label><button type="button" id="remove-anki" hidden>Remove</button></div>
+<details class="program-help"><summary>TamAnki setup</summary><p>Use the starter cards or convert an Anki export, CSV or TSV with tamanki_import.py. Select the TAD1 here. In review, use the dial to reveal the answer and A or B to grade it. Progress lasts for this session.</p></details>
 <label class="program-switch"><span><strong>Paracade</strong><small>Play 36 games, including chess, sudoku and solitaire.</small></span><input type="checkbox" role="switch" aria-label="Paracade" data-program="arcade" id="app-arcade"></label>
+<details class="program-help"><summary>Paracade setup</summary><p>Turn the dial to browse the game list. Choose a game and read its controls on the Tama. Scores last for this session.</p></details>
 <label class="program-switch"><span><strong>ParaMedia</strong><small>Watch the demos or load a PMV1 clip.</small></span><input type="checkbox" role="switch" aria-label="ParaMedia" data-program="media" id="app-media"></label>
 <div class="bank" id="bank-media" hidden><label>Optional PMV1 file <input type="file" data-bank="media" accept=".pmv1,.bin"></label><button type="button" id="remove-media" hidden>Remove</button></div>
+<details class="program-help"><summary>ParaMedia setup</summary><p>Use the demos or convert a short clip with paramedia_pack.py and select the PMV1 file here. Press A to pause, turn the dial to seek and press B to change speed. Playback is silent.</p></details>
 <label class="program-switch"><span><strong>TamaBeat</strong><small>Program a 16-step drum pattern.</small></span><input type="checkbox" role="switch" aria-label="TamaBeat" data-program="beat" id="app-beat"></label>
+<details class="program-help"><summary>TamaBeat setup</summary><p>Turn the dial to choose a step, press A to toggle it and click the dial to change tracks. Press B to cycle the presets. Patterns last for this session.</p></details>
 <label class="program-switch"><span><strong>ParaMorse</strong><small>Practice sending and reading Morse code.</small></span><input type="checkbox" role="switch" aria-label="ParaMorse" data-program="morse" id="app-morse"></label>
+<details class="program-help"><summary>ParaMorse setup</summary><p>Press B to switch between free keying and practice. In free keying, tap or hold A for dots and dashes. Use the Tama speaker for practice playback.</p></details>
 <label class="program-switch"><span><strong>BattLab</strong><small>Measure battery voltage under load.</small></span><input type="checkbox" role="switch" aria-label="BattLab" data-program="battlab" id="app-battlab"></label>
+<details class="program-help"><summary>BattLab setup</summary><p>Press A for a voltage sweep and B to change views. The resistance estimate depends on the entered load current. Use a meter if you need calibrated readings.</p></details>
 <label class="program-switch"><span><strong>ThermoDrift</strong><small>Compare oscillator drift. This is not a thermometer.</small></span><input type="checkbox" role="switch" aria-label="ThermoDrift" data-program="thermo" id="app-thermo"></label>
-<label class="program-switch"><span><strong>ParaChirp</strong><small>Send short data packets through the speaker.</small></span><input type="checkbox" role="switch" aria-label="ParaChirp" data-program="chirp" id="app-chirp"></label><h3>Computer companions</h3><p>Use the matching host tool and a 3.3 V UART adapter. Disconnect Studio before using the serial port.</p>
+<details class="program-help"><summary>ThermoDrift setup</summary><p>Press B to reset the oscillator baseline and A to switch the warm-up load. Compare drift during one session. Temperature estimates need reference calibration.</p></details>
+<label class="program-switch"><span><strong>ParaChirp</strong><small>Send short data packets through the speaker.</small></span><input type="checkbox" role="switch" aria-label="ParaChirp" data-program="chirp" id="app-chirp"></label>
+<details class="program-help"><summary>ParaChirp setup</summary><p>Choose a packet with the dial and send it with A. Record mono 16-bit PCM WAV on a computer and use parachirp_rx.py to decode it. Keep the microphone close and choose the decoder timing for the selected speed.</p></details><h3>Computer companions</h3><p>Use the matching host tool and a 3.3 V UART adapter. Disconnect Studio before using the serial port. <a href="https://github.com/jerryj6/paradise-eco/blob/codex/eco-stability/docs/programs.md">Host commands and wiring</a></p>
 <label class="program-switch"><span><strong>ParaScreen</strong><small>Display a region of your computer screen.</small></span><input type="checkbox" role="switch" aria-label="ParaScreen" data-program="screen" id="app-screen"></label>
-<label class="program-switch"><span><strong>ParaDocks</strong><small>Show a clock and status gauges. The supplied host sends demo data.</small></span><input type="checkbox" role="switch" aria-label="ParaDocks" data-program="docks" id="app-docks"></label>
-<label class="program-switch"><span><strong>ParaKnob</strong><small>Send dial events over serial. The supplied host shows demo levels.</small></span><input type="checkbox" role="switch" aria-label="ParaKnob" data-program="knob" id="app-knob"></label>
-<label class="program-switch"><span><strong>TamaMine</strong><small>Run a hash benchmark or connect to a host bridge.</small></span><input type="checkbox" role="switch" aria-label="TamaMine" data-program="miner" id="app-miner"></label></div>
+<details class="program-help"><summary>ParaScreen setup</summary><p>Open ParaScreen and run parascreen_host.py with your serial port and a screen region. Grant screen recording access if the host requests it. Press B for transfer stats.</p></details>
+<label class="program-switch"><span><strong>ParaDocks</strong><small>Show your computer’s clock and resource gauges.</small></span><input type="checkbox" role="switch" aria-label="ParaDocks" data-program="docks" id="app-docks"></label>
+<details class="program-help"><summary>ParaDocks setup</summary><p>Open ParaDocks and run paradocks_host.py with your serial port. The host sends CPU, memory, battery and time. Use --music for optional Music metadata on macOS.</p></details>
+<label class="program-switch"><span><strong>ParaKnob</strong><small>View or control your Mac’s volume with the dial.</small></span><input type="checkbox" role="switch" aria-label="ParaKnob" data-program="knob" id="app-knob"></label>
+<details class="program-help"><summary>ParaKnob setup</summary><p>Open ParaKnob and run paraknob_host.py with your serial port on macOS. It reads volume by default. Add --control-volume to enable dial adjustment and click to mute.</p></details>
+<label class="program-switch"><span><strong>TamaMine</strong><small>Run a hash benchmark or connect to a host bridge.</small></span><input type="checkbox" role="switch" aria-label="TamaMine" data-program="miner" id="app-miner"></label>
+<details class="program-help"><summary>TamaMine setup</summary><p>Press A for the on-device benchmark. For a host connection test, run tamamine_bridge.py in mock mode. Use the companion guide for job modes and how results are checked.</p></details></div>
 </section><section hidden="" id="storage"><h2>Storage</h2><div class="pill-list"><label class="opt-pill" for="opt-compact-arc2">
 <input id="opt-compact-arc2" type="checkbox">
 <span>
@@ -284,10 +300,14 @@
 <span class="leg-free">Original free <strong id="leg-free">—</strong></span>
 </div>
 <div class="xip-meta">
-<span>Code added <strong id="xip-used-info">—</strong></span>
+<span>Code and app data <strong id="xip-used-info">—</strong></span>
 <span>Code space <strong id="xip-free-info">—</strong></span>
-<span>Total saved <strong id="xip-delta-info">—</strong></span>
+<span>Net space saved <strong id="xip-delta-info">—</strong></span>
 </div>
+<details class="storage-breakdown">
+<summary>Storage breakdown</summary>
+<dl id="storage-layout"></dl>
+</details>
 </div>
 <div aria-live="polite" class="status-banner" id="status-banner" role="status">A device update keeps the current save on your Tama.</div>
 <p id="selected-options"></p>
@@ -358,6 +378,7 @@
 <small>Use Compatibility if reads have failed. Higher speeds depend on your adapter and wiring.</small>
 <button class="mini-chip" id="choose-adapter" type="button" hidden>Choose USB adapter</button>
 <output id="uart-stats" aria-live="off"></output>
+<button class="mini-chip" id="save-link-report" type="button" hidden>Download serial log</button>
 </div></details>
 
 <div class="flash-opts" id="flash-options-box">
@@ -387,6 +408,7 @@
 <button autofocus="" class="btn-pill uart-btn" id="dialog-run-dump" type="button">Read 16 MiB</button>
 <button class="btn-pill primary" disabled="" id="dialog-run-preflight" type="button">Check device</button>
 <button class="btn-pill flash-btn" disabled="" id="dialog-run-flash" type="button">Install update</button>
+<button class="btn-pill flash-btn" id="dialog-run-resume" type="button" hidden>Check device and resume</button>
 <form method="dialog">
 <button class="btn-pill" id="dialog-cancel-btn" type="submit" value="cancel">Close</button>
 </form>
